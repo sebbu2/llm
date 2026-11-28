@@ -1,4 +1,10 @@
 #include "arcidx/archive_fingerprint.hpp"
+#include "arcidx/archive_reader.hpp"
+#include <archive.h>
+#include <archive_entry.h>
+#include "arcidx/archive_reader.hpp"
+#include <archive.h>
+#include <archive_entry.h>
 #include "arcidx/checkpoint_manager.hpp"
 #include "arcidx/checkpoint_store.hpp"
 #include "arcidx/seekable_decoder.hpp"
@@ -38,5 +44,24 @@ int main(){
  auto got=seek.read_at(4321,512,Bytes(8,0));
  assert(got.size()==512);
  for(std::size_t i=0;i<got.size();++i)assert(got[i]==data[4321+i]);
+
+ // Exercise libarchive-backed listing, extraction and range-read fallback.
+ auto tarpath=dir/"reader-test.tar";
+ struct archive* wa=archive_write_new(); assert(wa);
+ assert(archive_write_set_format_pax_restricted(wa)==ARCHIVE_OK);
+ assert(archive_write_open_filename(wa,tarpath.string().c_str())==ARCHIVE_OK);
+ struct archive_entry* we=archive_entry_new(); assert(we);
+ archive_entry_set_pathname(we,"payload.txt");
+ archive_entry_set_filetype(we,AE_IFREG); archive_entry_set_perm(we,0644);
+ archive_entry_set_size(we,11);
+ assert(archive_write_header(wa,we)==ARCHIVE_OK);
+ assert(archive_write_data(wa,"hello world",11)==11);
+ archive_entry_free(we);
+ assert(archive_write_close(wa)==ARCHIVE_OK); archive_write_free(wa);
+ ArchiveReader ar(tarpath);
+ auto listed=ar.list(); assert(listed.size()==1 && listed[0].pathname=="payload.txt");
+ auto all=ar.read_entry(0); assert(std::string(all.begin(),all.end())=="hello world");
+ auto range=ar.read_at(0,6,5);
+ assert(std::string(range.data.begin(),range.data.end())=="world");
  std::cout<<"arcidx infrastructure tests passed\n";
 }

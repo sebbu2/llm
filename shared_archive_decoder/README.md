@@ -48,3 +48,19 @@ ctest --test-dir build --output-on-failure
 Requires C++20 and OpenSSL Crypto. The test suite uses a deterministic fake
 codec solely to test the checkpoint manager; it does not test LZMA, PPMd, 7z,
 or RAR decoding.
+
+
+## Added: libarchive extraction backend
+
+`ArchiveReader` now provides format auto-detection, entry listing, full-entry
+extraction, password configuration, and range reads. Range reads reopen the
+archive and discard bytes up to the requested offset. This is a correctness
+fallback, not random-access solid seeking.
+
+Capabilities depend on the installed libarchive build. Upstream documents ZIP,
+ZIP64, traditional PKZIP encryption, WinZip AES, ZIPX methods including BZIP2,
+Zstandard, PPMd, LZMA and XZ, plus 7z and RAR/RAR5 with format limitations:
+https://github.com/libarchive/libarchive
+
+This integration does not add decoder state serialization to libarchive.
+Therefore it does not meet the persistent solid 7z/RAR checkpoint requirement.
