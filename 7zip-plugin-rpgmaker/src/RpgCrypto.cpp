@@ -355,31 +355,134 @@ bool RpgCrypto::ZlibInflate(const uint8_t* src, size_t srcLen, std::vector<uint8
     return true;
 }
 
-bool RpgCrypto::ZlibDeflate(const uint8_t* src, size_t srcLen, int /*level*/, std::vector<uint8_t>& dst) {
+namespace {
+
+struct BitWriter {
+    std::vector<uint8_t>& out;
+    uint32_t acc = 0;
+    int n = 0;
+    explicit BitWriter(std::vector<uint8_t>& o) : out(o) {}
+    // LSB-first (header bits, extra bits)
+    void bits(uint32_t v, int c) {
+        acc |= v << n;
+        n += c;
+        while (n >= 8) { out.push_back(static_cast<uint8_t>(acc & 0xFFu)); acc >>= 8; n -= 8; }
+    }
+    // Huffman codes are packed MSB-first
+    void code(uint32_t c, int len) {
+        uint32_t r = 0;
+        for (int i = 0; i < len; ++i) r = (r << 1) | ((c >> i) & 1u);
+        bits(r, len);
+    }
+    void flush() { if (n > 0) { out.push_back(static_cast<uint8_t>(acc & 0xFFu)); acc = 0; n = 0; } }
+};
+
+void PutFixedLitLen(BitWriter& w, int sym) {
+    if (sym < 144) w.code(0x30u + static_cast<uint32_t>(sym), 8);
+    else if (sym < 256) w.code(0x190u + static_cast<uint32_t>(sym - 144), 9);
+    else if (sym < 280) w.code(static_cast<uint32_t>(sym - 256), 7);
+    else w.code(0xC0u + static_cast<uint32_t>(sym - 280), 8);
+}
+
+const uint16_t kLenBase[29] = {3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258};
+const uint8_t kLenExtra[29] = {0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0};
+const uint16_t kDistBase[30] = {1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577};
+const uint8_t kDistExtra[30] = {0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13};
+
+void PutMatch(BitWriter& w, int len, int dist) {
+    int lc = 28;
+    while (lc > 0 && kLenBase[lc] > len) --lc;
+    PutFixedLitLen(w, 257 + lc);
+    if (kLenExtra[lc]) w.bits(static_cast<uint32_t>(len - kLenBase[lc]), kLenExtra[lc]);
+    int dc = 29;
+    while (dc > 0 && kDistBase[dc] > dist) --dc;
+    w.code(static_cast<uint32_t>(dc), 5);
+    if (kDistExtra[dc]) w.bits(static_cast<uint32_t>(dist - kDistBase[dc]), kDistExtra[dc]);
+}
+
+} // namespace
+
+// level <= 0: stored blocks. Otherwise one fixed-Huffman block with LZ77 (hash chains, 32 KiB window).
+bool RpgCrypto::ZlibDeflate(const uint8_t* src, size_t srcLen, int level, std::vector<uint8_t>& dst) {
     dst.clear();
     if (!src && srcLen > 0) return false;
 
+    const bool stored = (level <= 0);
     uint8_t cmf = 0x78;
-    uint8_t flg = 0x01;
+    uint8_t flg = stored ? 0x01 : 0x80; // FLEVEL bits; FCHECK fixed below
     while (((static_cast<uint16_t>(cmf) << 8) + flg) % 31 != 0) flg++;
     dst.push_back(cmf);
     dst.push_back(flg);
 
-    size_t offset = 0;
-    while (offset < srcLen || dst.size() == 2) {
-        uint16_t chunk = static_cast<uint16_t>(std::min<size_t>(srcLen - offset, 65535u));
-        bool isLast = (offset + chunk >= srcLen);
-        dst.push_back(isLast ? 0x01u : 0x00u);
-        uint16_t nlen = static_cast<uint16_t>(~chunk);
-        dst.push_back(static_cast<uint8_t>(chunk & 0xFFu));
-        dst.push_back(static_cast<uint8_t>((chunk >> 8) & 0xFFu));
-        dst.push_back(static_cast<uint8_t>(nlen & 0xFFu));
-        dst.push_back(static_cast<uint8_t>((nlen >> 8) & 0xFFu));
-        if (chunk > 0) {
-            dst.insert(dst.end(), src + offset, src + offset + chunk);
-            offset += chunk;
+    if (stored) {
+        size_t offset = 0;
+        while (offset < srcLen || dst.size() == 2) {
+            uint16_t chunk = static_cast<uint16_t>(std::min<size_t>(srcLen - offset, 65535u));
+            bool isLast = (offset + chunk >= srcLen);
+            dst.push_back(isLast ? 0x01u : 0x00u);
+            uint16_t nlen = static_cast<uint16_t>(~chunk);
+            dst.push_back(static_cast<uint8_t>(chunk & 0xFFu));
+            dst.push_back(static_cast<uint8_t>((chunk >> 8) & 0xFFu));
+            dst.push_back(static_cast<uint8_t>(nlen & 0xFFu));
+            dst.push_back(static_cast<uint8_t>((nlen >> 8) & 0xFFu));
+            if (chunk > 0) {
+                dst.insert(dst.end(), src + offset, src + offset + chunk);
+                offset += chunk;
+            }
+            if (isLast) break;
         }
-        if (isLast) break;
+    } else {
+        BitWriter w(dst);
+        w.bits(1, 1); // BFINAL
+        w.bits(1, 2); // BTYPE = fixed Huffman
+        const size_t kWindow = 32768, kHashSize = 1u << 15;
+        const int maxChain = 8 + 8 * std::min(level, 9);
+        std::vector<int32_t> head(kHashSize, -1);
+        std::vector<int32_t> prev(srcLen ? srcLen : 1, -1);
+        auto hashAt = [&](size_t i) {
+            return ((static_cast<uint32_t>(src[i]) << 10) ^ (static_cast<uint32_t>(src[i + 1]) << 5) ^ src[i + 2]) & (kHashSize - 1);
+        };
+        auto insert = [&](size_t i) {
+            if (i + 2 < srcLen) {
+                uint32_t h = hashAt(i);
+                prev[i] = head[h];
+                head[h] = static_cast<int32_t>(i);
+            }
+        };
+        size_t i = 0;
+        while (i < srcLen) {
+            int bestLen = 0, bestDist = 0;
+            if (i + 2 < srcLen) {
+                const size_t maxLen = std::min<size_t>(258, srcLen - i);
+                int32_t cand = head[hashAt(i)];
+                for (int chain = 0; cand >= 0 && chain < maxChain; ++chain) {
+                    size_t dist = i - static_cast<size_t>(cand);
+                    if (dist > kWindow) break;
+                    size_t l = 0;
+                    while (l < maxLen && src[static_cast<size_t>(cand) + l] == src[i + l]) ++l;
+                    if (static_cast<int>(l) > bestLen) {
+                        bestLen = static_cast<int>(l);
+                        bestDist = static_cast<int>(dist);
+                        if (l == maxLen) break;
+                    }
+                    cand = prev[static_cast<size_t>(cand)];
+                }
+            }
+            if (bestLen >= 3) {
+                PutMatch(w, bestLen, bestDist);
+                for (int k = 0; k < bestLen; ++k) insert(i + static_cast<size_t>(k));
+                i += static_cast<size_t>(bestLen);
+            } else {
+                PutFixedLitLen(w, src[i]);
+                insert(i);
+                ++i;
+            }
+        }
+        PutFixedLitLen(w, 256); // end of block
+        w.flush();
+        // Incompressible data: stored blocks are smaller than fixed-Huffman literals.
+        const size_t storedSize = 2 + srcLen + 5 * (srcLen / 65535 + 1) + 4;
+        if (dst.size() > storedSize) return ZlibDeflate(src, srcLen, 0, dst);
     }
 
     uint32_t adler = Adler32(src, srcLen);

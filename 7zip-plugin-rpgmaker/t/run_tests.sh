@@ -26,8 +26,13 @@ PY
 # Ruby Marshal <-> JSON (byte-exact round trips against known Marshal.dump vectors)
 $CXX t/mjtool.cpp src/MarshalJson.cpp src/RpgCrypto.cpp -o t/mjtool
 python3 t/marshal_test.py | tail -1
+python3 t/scripts_test.py
+
+# zlib deflate/inflate (output validated with Python zlib)
+$CXX t/zlib_test.cpp src/RpgCrypto.cpp src/MarshalJson.cpp -o t/zlib_test $LIBS
+python3 t/zlib_test.py | tail -1
 
 # Container level: JSON siblings, edits, errors, deletions, Scripts
 $CXX t/container_test.cpp $SRC -o t/ctest $LIBS
 python3 t/container_test.py | tail -1
-rm -f t/h t/h.exe t/mjtool t/mjtool.exe t/ctest t/ctest.exe t/out_* t/a?.rgss* t/a2v2.rgss2a t/c3*.rgss3a t/mjtool_user*
+rm -f t/zlib_test t/zlib_test.exe t/h t/h.exe t/mjtool t/mjtool.exe t/ctest t/ctest.exe t/out_* t/a?.rgss* t/a2v2.rgss2a t/c3*.rgss3a t/mjtool_user*

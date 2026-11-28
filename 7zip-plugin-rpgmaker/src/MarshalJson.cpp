@@ -41,7 +41,7 @@ struct Node {
     int symEnc = -1;             // symbol with 'I' wrapper: -1 none, 0 E=false, 1 E=true
     int id = -1;                 // object-table index (reader) or JSON $id (importer)
     bool referenced = false;
-    bool zlibText = false;       // exporter only: string holds a zlib stream that inflates to `inflated`
+    int zlibMode = 0;            // exporter only: 1 = zlib stream inflating to UTF-8 text, 2 = to other bytes
     std::string inflated;
 };
 
@@ -892,17 +892,20 @@ std::string BigHex(const Node& n) {
     return std::string(n.neg ? "-0x" : "0x") + h;
 }
 
+// 0 = no encoding ivar (binary / plain), 1 = UTF-8 (E=true), 2 = US-ASCII (E=false), 3 = other ivars
+int EncKindOf(const Node& n) {
+    if (n.ivars.empty()) return 0;
+    if (n.ivars.size() == 1 && n.ivars[0].first == "E") {
+        if (n.ivars[0].second->k == K::True) return 1;
+        if (n.ivars[0].second->k == K::False) return 2;
+    }
+    return 3;
+}
+
 struct Exporter {
     bool defUtf8 = true;
 
-    int EncKind(const Node& n) const {
-        if (n.ivars.empty()) return 0;
-        if (n.ivars.size() == 1 && n.ivars[0].first == "E") {
-            if (n.ivars[0].second->k == K::True) return 1;
-            if (n.ivars[0].second->k == K::False) return 2;
-        }
-        return 3;
-    }
+    int EncKind(const Node& n) const { return EncKindOf(n); }
     int DefKind() const { return defUtf8 ? 1 : 0; }
 
     void AddId(JV& o, const Node& n) const {
@@ -933,10 +936,13 @@ struct Exporter {
     }
 
     JV StringJ(const Node& n, bool isRegexp) {
-        if (n.zlibText) {
+        if (n.zlibMode) {
             JV z = JV::obj();
             AddId(z, n);
-            z.put("$zlib", JV::str(n.inflated));
+            if (n.zlibMode == 1) z.put("$zlib", JV::str(n.inflated));
+            else z.put("$zlib64", JV::str(B64Encode(n.inflated))); // inflated, but not UTF-8 text
+            int zk = EncKind(n);
+            if (zk != DefKind()) z.put("$enc", JV::str(zk == 0 ? "plain" : zk == 1 ? "utf8" : "ascii"));
             return z;
         }
         int ek = EncKind(n);
@@ -1072,27 +1078,26 @@ struct Exporter {
     }
 };
 
-// Scripts.* layout: Array of [Integer id, String title, String zlib(code)].
-// If every row matches and every code string inflates to valid UTF-8, mark the code strings
-// so they are exported as readable {"$zlib": "..."} text.
+// Scripts.* layout: Array of [id, String title, String zlib(code)].
+// The file is "scripts-like" if every row has that shape. Each code string is then handled on its own:
+//   inflates to UTF-8 text      -> {"$zlib": "source"}
+//   inflates to other bytes     -> {"$zlib64": "<base64 of the inflated bytes>"}  (e.g. Shift-JIS comments)
+//   does not inflate            -> left as an ordinary (binary) string
 void MarkScripts(Node& root) {
     if (root.k != K::Array || root.a.empty() || root.referenced) return;
-    std::vector<std::string> texts;
     for (const auto& row : root.a) {
         if (row->k != K::Array || row->a.size() != 3 || !row->ivars.empty() || row->referenced) return;
-        if (row->a[0]->k != K::Fixnum || row->a[1]->k != K::String) return;
+        if ((row->a[0]->k != K::Fixnum && row->a[0]->k != K::Bignum) || row->a[1]->k != K::String) return;
         const Node& code = *row->a[2];
-        if (code.k != K::String || !code.ivars.empty() || code.referenced) return;
-        std::vector<uint8_t> out;
-        if (!RpgCrypto::ZlibInflate(reinterpret_cast<const uint8_t*>(code.s.data()), code.s.size(), out)) return;
-        std::string text(out.begin(), out.end());
-        if (!ValidUtf8(text)) return;
-        texts.push_back(std::move(text));
+        // Real VX Ace files carry the UTF-8 flag on the compressed code string too, so allow it.
+        if (code.k != K::String || EncKindOf(code) == 3 || code.referenced) return;
     }
-    for (size_t k = 0; k < root.a.size(); ++k) {
-        Node& code = *root.a[k]->a[2];
-        code.zlibText = true;
-        code.inflated = std::move(texts[k]);
+    for (auto& row : root.a) {
+        Node& code = *row->a[2];
+        std::vector<uint8_t> out;
+        if (!RpgCrypto::ZlibInflate(reinterpret_cast<const uint8_t*>(code.s.data()), code.s.size(), out)) continue;
+        code.inflated.assign(out.begin(), out.end());
+        code.zlibMode = ValidUtf8(code.inflated) ? 1 : 2;
     }
 }
 
@@ -1255,13 +1260,24 @@ struct Importer {
             ApplyId(*x, o);
             return x;
         }
+        if (const JV* z = o.find("$zlib64")) {
+            std::string text = B64Decode(Text(z, "$zlib64"));
+            std::vector<uint8_t> packed;
+            if (!RpgCrypto::ZlibDeflate(reinterpret_cast<const uint8_t*>(text.data()), text.size(), zlibLevel, packed)) fail("zlib compression failed");
+            NP x = MakeNode(K::String);
+            x->s.assign(packed.begin(), packed.end());
+            ApplyId(*x, o);
+            ApplyStrEnc(*x, o);
+            return x;
+        }
         if (const JV* z = o.find("$zlib")) {
             const std::string& text = Text(z, "$zlib");
             std::vector<uint8_t> packed;
             if (!RpgCrypto::ZlibDeflate(reinterpret_cast<const uint8_t*>(text.data()), text.size(), zlibLevel, packed)) fail("zlib compression failed");
-            NP x = MakeNode(K::String); // compressed data is a binary string (no encoding ivar)
+            NP x = MakeNode(K::String);
             x->s.assign(packed.begin(), packed.end());
             ApplyId(*x, o);
+            ApplyStrEnc(*x, o); // keeps the original encoding flag (UTF-8 in VX Ace files)
             return x;
         }
         if (o.find("$s") || o.find("$b64")) {

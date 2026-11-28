@@ -11,7 +11,7 @@ A C++ 7-Zip format plugin implementing read/write support for **RGSS1 (`.rgssad`
   - RGSS3: `baseKey = rawKey*9+3`; table fields and file names are XORed with the constant `baseKey` (names cycle its 4 bytes); the table ends at `offset == 0`; file data uses the per-entry key advancing `*7+3` per 32-bit word.
 - **Dual-Entry Virtual Listing with Identical Timestamps:**
   - Every entry is listed under its archive path with the real stored (RGSS-decrypted) bytes, plus a readable sibling sharing the same `FILETIME`.
-  - `Data/Actors.rvdata2` (also `.rvdata` / `.rxdata`) gets a sibling **`Data/Actors.json`**: a lossless JSON conversion of the Ruby Marshal 4.8 data (`src/MarshalJson.cpp`). `Scripts.*` appears the same way, with each script's code as readable text (`{"$zlib": "..."}`).
+  - `Data/Actors.rvdata2` (also `.rvdata` / `.rxdata`) gets a sibling **`Data/Actors.json`**: a lossless JSON conversion of the Ruby Marshal 4.8 data (`src/MarshalJson.cpp`). `Scripts.*` appears the same way, with each script's code as readable text (`{"$zlib": "..."}`). A script whose code is not valid UTF-8 (e.g. Shift-JIS comments in XP projects) uses `{"$zlib64": "<base64>"}` for that script only.
   - MV/MZ `foo.png_` assets get a clean sibling `foo.png` (key read from `System.json` when present).
   - Marshal data the converter cannot represent is listed as a plain file without a `.json` sibling.
 - **Bidirectional Sync on Add/Update (`IOutArchive::UpdateItems`):**

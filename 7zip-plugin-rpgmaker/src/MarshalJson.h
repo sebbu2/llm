@@ -17,7 +17,8 @@ namespace RpgMakerPlugin {
 //   Array                      -> JSON array
 //   Hash                       -> JSON object (all keys plain strings) or {"$hash": [[k, v], ...]}
 //   Object (RPG::Actor, ...)   -> {"$class": "RPG::Actor", "@id": 1, ...}
-//   zlib text (Scripts.*)      -> {"$zlib": "source code"}  (rows of [id, title, deflated code])
+//   zlib text (Scripts.*)      -> {"$zlib": "source code"}  (rows of [id, title, deflated code]);
+//                                 {"$zlib64": "..."} if the inflated code is not valid UTF-8
 //   Table/Color/Tone/Rect      -> {"$user": "Table", "dim": 2, ...}  (decoded)
 //   shared references          -> {"$id": n, ...} on first use, {"$ref": n} afterwards
 // The document is wrapped as {"$marshal": "4.8", "$strings": "utf8|plain", "$root": ...}.
