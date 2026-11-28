@@ -6,6 +6,16 @@ namespace RpgMakerPlugin {
 
 namespace {
 
+#if HAS_SEVENZIP_SDK
+constexpr Int32 kAskExtractVal = NArchive::NExtract::NAskMode::kExtract;
+constexpr Int32 kAskTestVal    = NArchive::NExtract::NAskMode::kTest;
+constexpr Int32 kOpOkVal       = NArchive::NExtract::NOperationResult::kOK;
+#else
+constexpr Int32 kAskExtractVal = kRpgAskExtract;
+constexpr Int32 kAskTestVal    = kRpgAskTest;
+constexpr Int32 kOpOkVal       = kRpgOpOK;
+#endif
+
 std::string NarrowFromWide(const wchar_t* ws) {
     if (!ws) return {};
     std::string out;
@@ -27,8 +37,7 @@ uint64_t U64FromFileTime(const FILETIME& ft) noexcept {
 }
 
 void SetPropU64(PROPVARIANT* value, uint64_t v) noexcept {
-    value->vt = VT_UI8;
-    value->uhVal = v;
+    AssignPropU64(value, v);
 }
 
 void SetPropFileTime(PROPVARIANT* value, uint64_t ft) noexcept {
@@ -170,7 +179,7 @@ HRESULT CRpgArchiveHandler::Extract(const UInt32* indices, UInt32 numItems, Int3
         const VirtualListingItem& item = _listing[idx];
 
         ISequentialOutStream* outStream = nullptr;
-        Int32 askMode = testMode ? NArchive_NExtract_NAskMode_kTest : NArchive_NExtract_NAskMode_kExtract;
+        Int32 askMode = testMode ? kAskTestVal : kAskExtractVal;
         HRESULT hr = extractCallback->GetStream(idx, &outStream, askMode);
         if (hr != S_OK) return hr;
 
@@ -191,7 +200,7 @@ HRESULT CRpgArchiveHandler::Extract(const UInt32* indices, UInt32 numItems, Int3
 
         completed += item.size;
         extractCallback->SetCompleted(&completed);
-        extractCallback->SetOperationResult(NArchive_NExtract_NOperationResult_kOK);
+        extractCallback->SetOperationResult(kOpOkVal);
     }
 
     return S_OK;
@@ -278,7 +287,7 @@ HRESULT CRpgArchiveHandler::UpdateItems(ISequentialOutStream* outStream, UInt32 
 
             UInt64 done = i + 1;
             updateCallback->SetCompleted(&done);
-            updateCallback->SetOperationResult(NArchive_NExtract_NOperationResult_kOK);
+            updateCallback->SetOperationResult(kOpOkVal);
         }
 
         std::vector<uint8_t> packed = _container.SerializeToBytes(_version, 0);

@@ -51,6 +51,20 @@ enum HandlerPropID : PROPID {
     kHandlerPropFlags = 11
 };
 
+// Fallback operation / ask mode constants when 7-Zip SDK does not define top-level macros
+enum RpgAskModeFallback {
+    kRpgAskExtract = 0,
+    kRpgAskTest = 1,
+    kRpgAskSkip = 2
+};
+
+enum RpgOpResultFallback {
+    kRpgOpOK = 0,
+    kRpgOpUnsupportedMethod = 1,
+    kRpgOpDataError = 2,
+    kRpgOpCRCError = 3
+};
+
 inline bool GuidEquals(const GUID& a, const GUID& b) noexcept {
     return a.Data1 == b.Data1 &&
            a.Data2 == b.Data2 &&
@@ -84,6 +98,16 @@ inline void ClearPropVariant(PROPVARIANT* value) noexcept {
     }
     value->vt = VT_EMPTY;
     value->uhVal = 0;
+#endif
+}
+
+inline void AssignPropU64(PROPVARIANT* value, uint64_t v) noexcept {
+    if (!value) return;
+    value->vt = VT_UI8;
+#ifdef _WIN32
+    value->uhVal.QuadPart = v;
+#else
+    value->uhVal = v;
 #endif
 }
 

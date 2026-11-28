@@ -1,10 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
-project(7zip_rpgmaker_plugin VERSION 1.0.1 LANGUAGES CXX)
+project(7zip_rpgmaker_plugin VERSION 1.0.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Allow passing SDK via -DSEVENZIP_SDK_DIR=... or -DLZMA_SDK_DIR=...
 set(SEVENZIP_SDK_DIR "" CACHE PATH "Path to 7-Zip / LZMA SDK root directory")
 set(LZMA_SDK_DIR "" CACHE PATH "Alias for 7-Zip / LZMA SDK root directory")
 
@@ -12,7 +11,6 @@ if(NOT SEVENZIP_SDK_DIR AND LZMA_SDK_DIR)
     set(SEVENZIP_SDK_DIR "${LZMA_SDK_DIR}")
 endif()
 
-# Auto-detect 7-Zip / LZMA SDK from environment or common install locations
 if(NOT SEVENZIP_SDK_DIR)
     if(DEFINED ENV{SEVENZIP_SDK_DIR} AND EXISTS "$ENV{SEVENZIP_SDK_DIR}")
         set(SEVENZIP_SDK_DIR "$ENV{SEVENZIP_SDK_DIR}")
