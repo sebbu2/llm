@@ -1,4 +1,5 @@
 #include "RpgCrypto.h"
+#include "MarshalJson.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -8,9 +9,12 @@
 
 namespace RpgMakerPlugin {
 
+// Returns the CURRENT key, then advances it (key = key*7+3).
+// RGSS1/2 XOR every field with the key as it is *before* advancing.
 uint32_t RpgCrypto::NextRgss12Key(uint32_t& key) {
+    const uint32_t cur = key;
     key = key * 7u + 3u;
-    return key;
+    return cur;
 }
 
 void RpgCrypto::XorRgss12(std::vector<uint8_t>& data, uint32_t& key) {
@@ -472,40 +476,20 @@ struct MarshalReader {
     }
 };
 
+// Same algorithm as MRI's w_long: canonical, at most 4 payload bytes for 32-bit values.
 void WriteMarshalInt(std::vector<uint8_t>& out, int64_t val) {
-    if (val == 0) {
-        out.push_back(0);
-        return;
+    if (val == 0) { out.push_back(0); return; }
+    if (val > 0 && val < 123) { out.push_back(static_cast<uint8_t>(val + 5)); return; }
+    if (val < 0 && val > -124) { out.push_back(static_cast<uint8_t>((val - 5) & 0xFF)); return; }
+    uint8_t buf[9];
+    int i;
+    for (i = 1; i < 9; ++i) {
+        buf[i] = static_cast<uint8_t>(val & 0xFF);
+        val >>= 8; // arithmetic shift
+        if (val == 0) { buf[0] = static_cast<uint8_t>(i); break; }
+        if (val == -1) { buf[0] = static_cast<uint8_t>(-i); break; }
     }
-    if (val > 0 && val < 123) {
-        out.push_back(static_cast<uint8_t>(val + 5));
-        return;
-    }
-    if (val < 0 && val > -124) {
-        out.push_back(static_cast<uint8_t>(static_cast<int8_t>(val - 5)));
-        return;
-    }
-    uint8_t buf[8]{};
-    int len = 0;
-    if (val > 0) {
-        uint64_t u = static_cast<uint64_t>(val);
-        while (u > 0 && len < 8) {
-            buf[len++] = static_cast<uint8_t>(u & 0xFFu);
-            u >>= 8;
-        }
-        out.push_back(static_cast<uint8_t>(len));
-        out.insert(out.end(), buf, buf + len);
-    } else {
-        uint64_t u = static_cast<uint64_t>(val);
-        while (len < 8) {
-            buf[len] = static_cast<uint8_t>(u & 0xFFu);
-            u >>= 8;
-            len++;
-            if (u == ~0ULL && (buf[len - 1] & 0x80u)) break;
-        }
-        out.push_back(static_cast<uint8_t>(static_cast<int8_t>(-len)));
-        out.insert(out.end(), buf, buf + len);
-    }
+    out.insert(out.end(), buf, buf + i + 1);
 }
 
 bool ParseMarshalNode(MarshalReader& r, MarshalValue& out) {
@@ -734,329 +718,6 @@ void CollectStringsFromMarshal(const MarshalValue& node, std::vector<std::string
 }
 
 // --- JSON Serialization & Parsing ---
-void JsonEscapeString(const std::string& s, std::ostringstream& oss) {
-    oss << '"';
-    for (unsigned char c : s) {
-        switch (c) {
-            case '"':  oss << "\\\""; break;
-            case '\\': oss << "\\\\"; break;
-            case '\b': oss << "\\b";  break;
-            case '\f': oss << "\\f";  break;
-            case '\n': oss << "\\n";  break;
-            case '\r': oss << "\\r";  break;
-            case '\t': oss << "\\t";  break;
-            default:
-                if (c < 0x20) {
-                    char buf[8];
-                    std::snprintf(buf, sizeof(buf), "\\u%04x", c);
-                    oss << buf;
-                } else {
-                    oss << static_cast<char>(c);
-                }
-                break;
-        }
-    }
-    oss << '"';
-}
-
-std::string BytesToHex(const std::vector<uint8_t>& bytes) {
-    static const char kHex[] = "0123456789abcdef";
-    std::string out;
-    out.reserve(bytes.size() * 2);
-    for (uint8_t b : bytes) {
-        out.push_back(kHex[(b >> 4) & 0xF]);
-        out.push_back(kHex[b & 0xF]);
-    }
-    return out;
-}
-
-bool HexToBytes(const std::string& hex, std::vector<uint8_t>& out) {
-    if (hex.size() % 2 != 0) return false;
-    out.clear();
-    out.reserve(hex.size() / 2);
-    for (size_t i = 0; i < hex.size(); i += 2) {
-        int hi = HexVal(hex[i]);
-        int lo = HexVal(hex[i + 1]);
-        if (hi < 0 || lo < 0) return false;
-        out.push_back(static_cast<uint8_t>((hi << 4) | lo));
-    }
-    return true;
-}
-
-void EmitIndent(std::ostringstream& oss, bool pretty, int depth) {
-    if (!pretty) return;
-    oss << '\n';
-    for (int i = 0; i < depth; ++i) oss << "  ";
-}
-
-void EmitMarshalNodeAsJson(const MarshalValue& v, std::ostringstream& oss, bool pretty, int depth) {
-    switch (v.type) {
-        case MarshalValueType::Nil:
-            oss << "null";
-            break;
-        case MarshalValueType::TrueVal:
-            oss << "true";
-            break;
-        case MarshalValueType::FalseVal:
-            oss << "false";
-            break;
-        case MarshalValueType::Fixnum:
-            oss << v.intVal;
-            break;
-        case MarshalValueType::FloatVal:
-            oss << (v.strVal.empty() ? "0.0" : v.strVal);
-            break;
-        case MarshalValueType::StringVal:
-            JsonEscapeString(v.strVal, oss);
-            break;
-        case MarshalValueType::SymbolVal:
-            oss << "{\"$sym\":";
-            JsonEscapeString(v.strVal, oss);
-            oss << "}";
-            break;
-        case MarshalValueType::ArrayVal: {
-            oss << '[';
-            for (size_t i = 0; i < v.elements.size(); ++i) {
-                if (i > 0) oss << ',';
-                EmitIndent(oss, pretty, depth + 1);
-                EmitMarshalNodeAsJson(v.elements[i], oss, pretty, depth + 1);
-            }
-            if (!v.elements.empty()) EmitIndent(oss, pretty, depth);
-            oss << ']';
-            break;
-        }
-        case MarshalValueType::HashVal: {
-            oss << "{\"$hash\":[";
-            for (size_t i = 0; i < v.mapEntries.size(); ++i) {
-                if (i > 0) oss << ',';
-                EmitIndent(oss, pretty, depth + 1);
-                oss << '[';
-                EmitMarshalNodeAsJson(v.mapEntries[i].first, oss, pretty, depth + 1);
-                oss << ',';
-                EmitMarshalNodeAsJson(v.mapEntries[i].second, oss, pretty, depth + 1);
-                oss << ']';
-            }
-            if (!v.mapEntries.empty()) EmitIndent(oss, pretty, depth);
-            oss << "]}";
-            break;
-        }
-        case MarshalValueType::ObjectVal: {
-            oss << '{';
-            EmitIndent(oss, pretty, depth + 1);
-            oss << "\"$ruby_class\":";
-            JsonEscapeString(v.className, oss);
-            for (const auto& kv : v.mapEntries) {
-                oss << ',';
-                EmitIndent(oss, pretty, depth + 1);
-                JsonEscapeString(kv.first.strVal, oss);
-                oss << (pretty ? ": " : ":");
-                EmitMarshalNodeAsJson(kv.second, oss, pretty, depth + 1);
-            }
-            EmitIndent(oss, pretty, depth);
-            oss << '}';
-            break;
-        }
-        case MarshalValueType::UserDefinedVal: {
-            oss << '{';
-            EmitIndent(oss, pretty, depth + 1);
-            oss << "\"$user_class\":";
-            JsonEscapeString(v.className, oss);
-            oss << ',';
-            EmitIndent(oss, pretty, depth + 1);
-            oss << "\"$hex\":";
-            JsonEscapeString(BytesToHex(v.rawBytes), oss);
-            EmitIndent(oss, pretty, depth);
-            oss << '}';
-            break;
-        }
-        case MarshalValueType::RawBlob:
-            oss << "{\"$raw_hex\":";
-            JsonEscapeString(BytesToHex(v.rawBytes), oss);
-            oss << '}';
-            break;
-    }
-}
-
-struct JsonParser {
-    const std::string& s;
-    size_t pos = 0;
-
-    void skipWs() {
-        while (pos < s.size() && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\n' || s[pos] == '\r')) {
-            ++pos;
-        }
-    }
-
-    bool match(char c) {
-        skipWs();
-        if (pos < s.size() && s[pos] == c) { ++pos; return true; }
-        return false;
-    }
-
-    bool parseString(std::string& out) {
-        skipWs();
-        if (pos >= s.size() || s[pos] != '"') return false;
-        ++pos;
-        out.clear();
-        while (pos < s.size()) {
-            char c = s[pos++];
-            if (c == '"') return true;
-            if (c == '\\') {
-                if (pos >= s.size()) return false;
-                char esc = s[pos++];
-                switch (esc) {
-                    case '"':  out.push_back('"');  break;
-                    case '\\': out.push_back('\\'); break;
-                    case '/':  out.push_back('/');  break;
-                    case 'b':  out.push_back('\b'); break;
-                    case 'f':  out.push_back('\f'); break;
-                    case 'n':  out.push_back('\n'); break;
-                    case 'r':  out.push_back('\r'); break;
-                    case 't':  out.push_back('\t'); break;
-                    case 'u': {
-                        if (pos + 4 > s.size()) return false;
-                        uint32_t cp = 0;
-                        for (int k = 0; k < 4; ++k) {
-                            int hv = HexVal(s[pos++]);
-                            if (hv < 0) return false;
-                            cp = (cp << 4) | static_cast<uint32_t>(hv);
-                        }
-                        if (cp < 0x80) out.push_back(static_cast<char>(cp));
-                        else if (cp < 0x800) {
-                            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-                            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-                        } else {
-                            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-                            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-                            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-                        }
-                        break;
-                    }
-                    default: out.push_back(esc); break;
-                }
-            } else {
-                out.push_back(c);
-            }
-        }
-        return false;
-    }
-
-    bool parseValue(MarshalValue& out) {
-        skipWs();
-        if (pos >= s.size()) return false;
-        char c = s[pos];
-        if (c == '"') {
-            std::string str;
-            if (!parseString(str)) return false;
-            out.type = MarshalValueType::StringVal;
-            out.strVal = str;
-            out.rawBytes.assign(str.begin(), str.end());
-            return true;
-        }
-        if (c == '[') {
-            ++pos;
-            out.type = MarshalValueType::ArrayVal;
-            out.elements.clear();
-            if (match(']')) return true;
-            while (true) {
-                MarshalValue item;
-                if (!parseValue(item)) return false;
-                out.elements.push_back(std::move(item));
-                if (match(']')) return true;
-                if (!match(',')) return false;
-            }
-        }
-        if (c == '{') {
-            ++pos;
-            std::vector<std::pair<std::string, MarshalValue>> fields;
-            if (!match('}')) {
-                while (true) {
-                    std::string key;
-                    if (!parseString(key) || !match(':')) return false;
-                    MarshalValue val;
-                    if (!parseValue(val)) return false;
-                    fields.push_back({std::move(key), std::move(val)});
-                    if (match('}')) break;
-                    if (!match(',')) return false;
-                }
-            }
-            if (fields.size() == 1 && fields[0].first == "$sym") {
-                out.type = MarshalValueType::SymbolVal;
-                out.strVal = fields[0].second.strVal;
-                return true;
-            }
-            if (fields.size() == 1 && fields[0].first == "$raw_hex") {
-                out.type = MarshalValueType::RawBlob;
-                return HexToBytes(fields[0].second.strVal, out.rawBytes);
-            }
-            if (fields.size() == 1 && fields[0].first == "$hash" &&
-                fields[0].second.type == MarshalValueType::ArrayVal) {
-                out.type = MarshalValueType::HashVal;
-                for (auto& pairNode : fields[0].second.elements) {
-                    if (pairNode.type != MarshalValueType::ArrayVal || pairNode.elements.size() != 2) return false;
-                    out.mapEntries.push_back({std::move(pairNode.elements[0]), std::move(pairNode.elements[1])});
-                }
-                return true;
-            }
-            if (fields.size() == 2 && fields[0].first == "$user_class" && fields[1].first == "$hex") {
-                out.type = MarshalValueType::UserDefinedVal;
-                out.className = fields[0].second.strVal;
-                return HexToBytes(fields[1].second.strVal, out.rawBytes);
-            }
-            if (!fields.empty() && fields[0].first == "$ruby_class") {
-                out.type = MarshalValueType::ObjectVal;
-                out.className = fields[0].second.strVal;
-                for (size_t i = 1; i < fields.size(); ++i) {
-                    MarshalValue symKey;
-                    symKey.type = MarshalValueType::SymbolVal;
-                    symKey.strVal = fields[i].first;
-                    out.mapEntries.push_back({std::move(symKey), std::move(fields[i].second)});
-                }
-                return true;
-            }
-            out.type = MarshalValueType::HashVal;
-            for (auto& kv : fields) {
-                MarshalValue k;
-                k.type = MarshalValueType::StringVal;
-                k.strVal = kv.first;
-                k.rawBytes.assign(kv.first.begin(), kv.first.end());
-                out.mapEntries.push_back({std::move(k), std::move(kv.second)});
-            }
-            return true;
-        }
-        if (s.compare(pos, 4, "null") == 0) { pos += 4; out.type = MarshalValueType::Nil; return true; }
-        if (s.compare(pos, 4, "true") == 0) { pos += 4; out.type = MarshalValueType::TrueVal; out.intVal = 1; return true; }
-        if (s.compare(pos, 5, "false") == 0) { pos += 5; out.type = MarshalValueType::FalseVal; out.intVal = 0; return true; }
-        if (c == '-' || (c >= '0' && c <= '9')) {
-            size_t start = pos;
-            bool isFloat = false;
-            if (s[pos] == '-') ++pos;
-            while (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') ++pos;
-            if (pos < s.size() && s[pos] == '.') {
-                isFloat = true;
-                ++pos;
-                while (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') ++pos;
-            }
-            if (pos < s.size() && (s[pos] == 'e' || s[pos] == 'E')) {
-                isFloat = true;
-                ++pos;
-                if (pos < s.size() && (s[pos] == '+' || s[pos] == '-')) ++pos;
-                while (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') ++pos;
-            }
-            std::string numStr = s.substr(start, pos - start);
-            if (isFloat) {
-                out.type = MarshalValueType::FloatVal;
-                out.strVal = numStr;
-            } else {
-                out.type = MarshalValueType::Fixnum;
-                out.intVal = std::stoll(numStr);
-            }
-            return true;
-        }
-        return false;
-    }
-};
-
 } // namespace
 
 bool RpgCrypto::IsRubyMarshal(const std::vector<uint8_t>& data) {
@@ -1077,78 +738,14 @@ std::vector<uint8_t> RpgCrypto::SerializeMarshal(const MarshalValue& root) {
     return out;
 }
 
-std::string RpgCrypto::MarshalToJson(const std::string& virtualPath, const std::vector<uint8_t>& marshalBytes, bool pretty) {
-    DataFileSummary info = InspectDataFile(virtualPath, marshalBytes);
-    std::ostringstream oss;
-    if (!info.parsedOk) {
-        oss << "{\"$raw_hex\":";
-        JsonEscapeString(BytesToHex(marshalBytes), oss);
-        oss << "}\n";
-        return oss.str();
-    }
-
-    if (info.isScriptsArray && !info.scripts.empty()) {
-        oss << "{\n  \"$scripts\": [";
-        for (size_t i = 0; i < info.scripts.size(); ++i) {
-            if (i > 0) oss << ',';
-            oss << "\n    {\"id\": " << info.scripts[i].id << ", \"title\": ";
-            JsonEscapeString(info.scripts[i].title, oss);
-            oss << ", \"code\": ";
-            JsonEscapeString(info.scripts[i].scriptText, oss);
-            oss << '}';
-        }
-        oss << "\n  ]\n}\n";
-        return oss.str();
-    }
-
-    EmitMarshalNodeAsJson(info.root, oss, pretty, 0);
-    oss << '\n';
-    return oss.str();
+std::string RpgCrypto::MarshalToJson(const std::string& /*virtualPath*/, const std::vector<uint8_t>& marshalBytes, bool /*pretty*/) {
+    std::string json;
+    if (!MarshalJson::MarshalToJson(marshalBytes, json)) return std::string(); // empty: unsupported content
+    return json;
 }
 
 bool RpgCrypto::JsonToMarshal(const std::string& /*virtualPath*/, const std::string& jsonText, int zlibLevel, std::vector<uint8_t>& outMarshalBytes) {
-    JsonParser parser{jsonText, 0};
-    MarshalValue root;
-    if (!parser.parseValue(root)) return false;
-
-    if (root.type == MarshalValueType::HashVal && root.mapEntries.size() == 1 &&
-        root.mapEntries[0].first.strVal == "$scripts" &&
-        root.mapEntries[0].second.type == MarshalValueType::ArrayVal) {
-        MarshalValue scriptsArr;
-        scriptsArr.type = MarshalValueType::ArrayVal;
-        for (const auto& item : root.mapEntries[0].second.elements) {
-            if (item.type != MarshalValueType::HashVal) return false;
-            int64_t id = 0;
-            std::string title, code;
-            for (const auto& kv : item.mapEntries) {
-                if (kv.first.strVal == "id") id = kv.second.intVal;
-                else if (kv.first.strVal == "title") title = kv.second.strVal;
-                else if (kv.first.strVal == "code") code = kv.second.strVal;
-            }
-            MarshalValue row;
-            row.type = MarshalValueType::ArrayVal;
-
-            MarshalValue idVal; idVal.type = MarshalValueType::Fixnum; idVal.intVal = id;
-            MarshalValue titleVal; titleVal.type = MarshalValueType::StringVal;
-            titleVal.strVal = title; titleVal.rawBytes.assign(title.begin(), title.end());
-
-            std::vector<uint8_t> compressed;
-            ZlibDeflate(reinterpret_cast<const uint8_t*>(code.data()), code.size(), zlibLevel, compressed);
-            MarshalValue codeVal; codeVal.type = MarshalValueType::StringVal;
-            codeVal.rawBytes = std::move(compressed);
-            codeVal.strVal.assign(reinterpret_cast<const char*>(codeVal.rawBytes.data()), codeVal.rawBytes.size());
-
-            row.elements.push_back(std::move(idVal));
-            row.elements.push_back(std::move(titleVal));
-            row.elements.push_back(std::move(codeVal));
-            scriptsArr.elements.push_back(std::move(row));
-        }
-        outMarshalBytes = SerializeMarshal(scriptsArr);
-        return true;
-    }
-
-    outMarshalBytes = SerializeMarshal(root);
-    return true;
+    return MarshalJson::JsonToMarshal(jsonText, outMarshalBytes, nullptr, zlibLevel);
 }
 
 DataFileSummary RpgCrypto::InspectDataFile(const std::string& virtualPath, const std::vector<uint8_t>& bytes) {

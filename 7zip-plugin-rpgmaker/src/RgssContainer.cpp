@@ -1,4 +1,5 @@
 #include "RgssContainer.h"
+#include "MarshalJson.h"
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -197,27 +198,31 @@ std::vector<uint8_t> RgssContainer::ComputeRawUnderscoreAsset(const std::vector<
     return cleanBytes;
 }
 
-std::vector<uint8_t> RgssContainer::ComputeDecryptedForEntry(const std::string& canonicalPath,
-                                                             const std::vector<uint8_t>& rawBytes) const {
-    if (RpgCrypto::IsRubyMarshal(rawBytes)) {
-        std::string json = RpgCrypto::MarshalToJson(canonicalPath, rawBytes, true);
-        return std::vector<uint8_t>(json.begin(), json.end());
-    }
-    return rawBytes;
+bool RgssContainer::ComputeDecryptedForEntry(const std::string& /*canonicalPath*/,
+                                             const std::vector<uint8_t>& rawBytes,
+                                             std::vector<uint8_t>& outJson) const {
+    if (!RpgCrypto::IsRubyMarshal(rawBytes)) return false;
+    std::string json;
+    if (!MarshalJson::MarshalToJson(rawBytes, json)) return false;
+    outJson.assign(json.begin(), json.end());
+    return true;
 }
 
-std::vector<uint8_t> RgssContainer::ComputeRawForEntry(const std::string& canonicalPath,
-                                                       const std::vector<uint8_t>& decryptedBytes,
-                                                       RgssVersion /*ver*/) const {
-    if (RpgCrypto::IsRubyMarshal(decryptedBytes)) {
-        return decryptedBytes;
+bool RgssContainer::ComputeRawForEntry(const std::string& canonicalPath,
+                                       const std::vector<uint8_t>& decryptedBytes,
+                                       std::vector<uint8_t>& outRaw,
+                                       std::string* errorOut) const {
+    if (RpgCrypto::IsRubyMarshal(decryptedBytes)) { // caller supplied Marshal bytes directly
+        outRaw = decryptedBytes;
+        return true;
     }
     std::string jsonText(reinterpret_cast<const char*>(decryptedBytes.data()), decryptedBytes.size());
-    std::vector<uint8_t> marshalBytes;
-    if (RpgCrypto::JsonToMarshal(canonicalPath, jsonText, 6, marshalBytes)) {
-        return marshalBytes;
+    std::string err;
+    if (!MarshalJson::JsonToMarshal(jsonText, outRaw, &err, 6)) {
+        if (errorOut) *errorOut = canonicalPath + ": " + err;
+        return false;
     }
-    return decryptedBytes;
+    return true;
 }
 
 bool RgssContainer::HasUnderscoreTwinForCleanPath(const std::string& path) const {
@@ -400,10 +405,9 @@ void RgssContainer::UpsertFromRaw(const std::string& path, const std::vector<uin
     std::string altPath;
     std::vector<uint8_t> altBytes;
 
-    if (RpgCrypto::IsRubyMarshal(rawBytes) || IsDataExtension(canon)) {
+    if (IsDataExtension(canon) && ComputeDecryptedForEntry(canon, rawBytes, altBytes)) {
         kind = PairKind::MarshalData;
         altPath = SwapExtension(canon, ".json");
-        altBytes = ComputeDecryptedForEntry(canon, rawBytes);
         if (EndsWithIgnoreCase(altPath, "system.json")) {
             TryExtractKeyFromSystemJson(altBytes);
         }
@@ -435,7 +439,7 @@ void RgssContainer::UpsertFromRaw(const std::string& path, const std::vector<uin
     _pairs.push_back(std::move(pair));
 }
 
-void RgssContainer::UpsertFromDecrypted(const std::string& path, const std::vector<uint8_t>& decryptedBytes, uint64_t fileTime) {
+bool RgssContainer::UpsertFromDecrypted(const std::string& path, const std::vector<uint8_t>& decryptedBytes, uint64_t fileTime, std::string* errorOut) {
     bool dFlag = false, rFlag = false;
     std::string canon = NormalizeCanonicalPath(path, dFlag, rFlag);
 
@@ -443,41 +447,63 @@ void RgssContainer::UpsertFromDecrypted(const std::string& path, const std::vect
         TryExtractKeyFromSystemJson(decryptedBytes);
     }
 
-    // 1. Check if this matches an existing UnderscoreAsset's clean path (e.g. img/battlebacks1/Castle1.png)
+    // 1. Clean sibling of an existing UnderscoreAsset (e.g. img/battlebacks1/Castle1.png)
     for (auto& existing : _pairs) {
         if (existing.kind == PairKind::UnderscoreAsset && existing.altPath == canon) {
             existing.altBytes = decryptedBytes;
             existing.rawBytes = ComputeRawUnderscoreAsset(decryptedBytes, existing.rawBytes);
             if (fileTime != 0) existing.fileTime = fileTime;
-            return;
+            return true;
         }
     }
 
-    // 2. Otherwise treat as JSON twin for a Ruby Marshal data file (.rvdata2 / .rvdata / .rxdata)
+    // 2. JSON sibling of a Ruby Marshal data file (.rvdata2 / .rvdata / .rxdata)
     if (IsJsonExtension(canon)) {
-        std::vector<uint8_t> rawMarshal = ComputeRawForEntry(canon, decryptedBytes, _version);
         for (auto& existing : _pairs) {
             if (existing.kind == PairKind::MarshalData && existing.altPath == canon) {
-                existing.altBytes = decryptedBytes;
+                std::vector<uint8_t> rawMarshal;
+                if (!ComputeRawForEntry(canon, decryptedBytes, rawMarshal, errorOut)) return false;
                 existing.rawBytes = std::move(rawMarshal);
+                // Show the normalised JSON derived from what is now stored.
+                std::vector<uint8_t> normalised;
+                existing.altBytes = ComputeDecryptedForEntry(existing.rawPath, existing.rawBytes, normalised) ? std::move(normalised) : decryptedBytes;
                 if (fileTime != 0) existing.fileTime = fileTime;
-                return;
+                return true;
             }
         }
 
-        DualArchivePair pair;
-        pair.kind = PairKind::MarshalData;
-        pair.rawPath = SwapExtension(canon, DefaultDataExtForVersion(_version));
-        pair.altPath = canon;
-        pair.rawBytes = std::move(rawMarshal);
-        pair.altBytes = decryptedBytes;
-        pair.fileTime = fileTime;
-        _pairs.push_back(std::move(pair));
-        return;
+        // New .json: only treat it as Marshal data if it is a document produced by this plugin.
+        std::string text(reinterpret_cast<const char*>(decryptedBytes.data()), decryptedBytes.size());
+        if (MarshalJson::IsMarshalJsonDocument(text)) {
+            std::vector<uint8_t> rawMarshal;
+            if (!ComputeRawForEntry(canon, decryptedBytes, rawMarshal, errorOut)) return false;
+            std::string rawPath = SwapExtension(canon, DefaultDataExtForVersion(_version));
+            UpsertFromRaw(rawPath, rawMarshal, fileTime);
+            return true;
+        }
     }
 
-    // Fallback: plain asset upsert
+    // 3. Anything else is an ordinary file
     UpsertFromRaw(canon, decryptedBytes, fileTime);
+    return true;
+}
+
+std::string RgssContainer::OwningRawPath(const std::string& path) const {
+    bool d = false, r = false;
+    std::string canon = NormalizeCanonicalPath(path, d, r);
+    for (const auto& p : _pairs) {
+        if (p.rawPath == canon || (!p.altPath.empty() && p.altPath == canon)) return p.rawPath;
+    }
+    return canon;
+}
+
+void RgssContainer::RetainOnly(const std::set<std::string>& keep) {
+    std::vector<DualArchivePair> kept;
+    kept.reserve(_pairs.size());
+    for (auto& p : _pairs) {
+        if (keep.count(p.rawPath)) kept.push_back(std::move(p));
+    }
+    _pairs = std::move(kept);
 }
 
 std::vector<VirtualListingItem> RgssContainer::BuildVirtualListing() const {

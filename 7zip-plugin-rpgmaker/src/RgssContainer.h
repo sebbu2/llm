@@ -2,6 +2,7 @@
 #include "RpgCrypto.h"
 #include <array>
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -61,18 +62,29 @@ public:
 
     // Bidirectional upserts: updating either raw (.rvdata*/.rxdata or foo.png_) or alt (.json or foo.png) updates both
     void UpsertFromRaw(const std::string& path, const std::vector<uint8_t>& rawBytes, uint64_t fileTime);
-    void UpsertFromDecrypted(const std::string& path, const std::vector<uint8_t>& decryptedBytes, uint64_t fileTime);
+    // Returns false (and fills errorOut) if the bytes cannot be converted back, e.g. invalid JSON.
+    // The container is left unchanged in that case.
+    bool UpsertFromDecrypted(const std::string& path, const std::vector<uint8_t>& decryptedBytes, uint64_t fileTime, std::string* errorOut = nullptr);
+
+    // Archive path (rawPath) of the pair that owns `path` (either its raw or its sibling name).
+    std::string OwningRawPath(const std::string& path) const;
+    // Drop every pair whose rawPath is not in `keep` (used by UpdateItems to apply deletions).
+    void RetainOnly(const std::set<std::string>& keep);
 
     bool HasUnderscoreTwinForCleanPath(const std::string& path) const;
     std::vector<VirtualListingItem> BuildVirtualListing() const;
     const std::vector<DualArchivePair>& pairs() const noexcept { return _pairs; }
 
 private:
-    std::vector<uint8_t> ComputeDecryptedForEntry(const std::string& canonicalPath,
-                                                  const std::vector<uint8_t>& rawBytes) const;
-    std::vector<uint8_t> ComputeRawForEntry(const std::string& canonicalPath,
-                                            const std::vector<uint8_t>& decryptedBytes,
-                                            RgssVersion ver) const;
+    // false if the Marshal data cannot be represented as JSON (no .json sibling is created then)
+    bool ComputeDecryptedForEntry(const std::string& canonicalPath,
+                                  const std::vector<uint8_t>& rawBytes,
+                                  std::vector<uint8_t>& outJson) const;
+    // false (+ message) if the JSON is malformed or cannot be turned back into Marshal bytes
+    bool ComputeRawForEntry(const std::string& canonicalPath,
+                            const std::vector<uint8_t>& decryptedBytes,
+                            std::vector<uint8_t>& outRaw,
+                            std::string* errorOut) const;
     std::vector<uint8_t> ComputeCleanUnderscoreAsset(const std::vector<uint8_t>& rawBytes) const;
     std::vector<uint8_t> ComputeRawUnderscoreAsset(const std::vector<uint8_t>& cleanBytes,
                                                    const std::vector<uint8_t>& existingRaw) const;

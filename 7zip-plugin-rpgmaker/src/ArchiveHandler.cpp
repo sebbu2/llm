@@ -1,6 +1,7 @@
 #include "ArchiveHandler.h"
 #include <algorithm>
 #include <cctype>
+#include <set>
 #include <chrono>
 #include <cstring>
 #ifdef _WIN32
@@ -15,10 +16,12 @@ namespace {
 constexpr Int32 kAskExtractVal = NArchive::NExtract::NAskMode::kExtract;
 constexpr Int32 kAskTestVal    = NArchive::NExtract::NAskMode::kTest;
 constexpr Int32 kOpOkVal       = NArchive::NExtract::NOperationResult::kOK;
+constexpr Int32 kOpDataErrorVal = NArchive::NExtract::NOperationResult::kDataError;
 #else
 constexpr Int32 kAskExtractVal = kRpgAskExtract;
 constexpr Int32 kAskTestVal    = kRpgAskTest;
 constexpr Int32 kOpOkVal       = kRpgOpOK;
+constexpr Int32 kOpDataErrorVal = kRpgOpDataError;
 #endif
 
 std::string NarrowFromWide(const wchar_t* ws) {
@@ -304,6 +307,7 @@ HRESULT CRpgArchiveHandler::UpdateItems(ISequentialOutStream* outStream, UInt32 
             _archiveFileTime = CurrentWindowsFileTime();
         }
         updateCallback->SetTotal(numItems);
+        std::set<std::string> keep; // rawPath of every pair that is part of the new archive
         for (UInt32 i = 0; i < numItems; ++i) {
             Int32 newData = 1, newProps = 1;
             UInt32 idxInArchive = 0xFFFFFFFFu;
@@ -325,6 +329,7 @@ HRESULT CRpgArchiveHandler::UpdateItems(ISequentialOutStream* outStream, UInt32 
 
             if (newData == 0 && idxInArchive < _listing.size()) {
                 // Keep existing entry untouched (e.g. when 7-Zip iterates unchanged items during update)
+                keep.insert(_listing[idxInArchive].canonicalPath);
                 UInt64 done = i + 1;
                 updateCallback->SetCompleted(&done);
                 updateCallback->SetOperationResult(kOpOkVal);
@@ -346,16 +351,22 @@ HRESULT CRpgArchiveHandler::UpdateItems(ISequentialOutStream* outStream, UInt32 
             }
 
             if (EndsWithIgnoreCase(itemPath, ".json") || _container.HasUnderscoreTwinForCleanPath(itemPath)) {
-                _container.UpsertFromDecrypted(itemPath, bytes, ft);
+                std::string convError;
+                if (!_container.UpsertFromDecrypted(itemPath, bytes, ft, &convError)) {
+                    updateCallback->SetOperationResult(kOpDataErrorVal); // e.g. invalid JSON: abort, archive untouched
+                    return E_FAIL;
+                }
             } else {
                 _container.UpsertFromRaw(itemPath, bytes, ft);
             }
+            keep.insert(_container.OwningRawPath(itemPath));
 
             UInt64 done = i + 1;
             updateCallback->SetCompleted(&done);
             updateCallback->SetOperationResult(kOpOkVal);
         }
 
+        _container.RetainOnly(keep); // items missing from the update list were deleted
         std::vector<uint8_t> packed = _container.SerializeToBytes(_version, 0);
         size_t offset = 0;
         while (offset < packed.size()) {

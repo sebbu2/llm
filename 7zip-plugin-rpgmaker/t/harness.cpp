@@ -19,7 +19,7 @@ int main(int argc,char**argv){
   auto in=rd(argv[1]); RgssVersion v=(RgssVersion)atoi(argv[2]);
   RgssContainer c; bool ok=c.ParseFromBytes(in.data(),in.size(),v,0);
   printf("parse=%d ver=%d entries=%zu\n",ok,(int)c.version(),c.pairs().size());
-  for(auto&p:c.pairs()){uint32_t h=2166136261u;for(auto b:p.rawBytes){h^=b;h*=16777619u;}printf("  %s size=%zu fnv=%08x\n",p.canonicalPath.c_str(),p.rawBytes.size(),h);}
+  for(auto&p:c.pairs()){uint32_t h=2166136261u;for(auto b:p.rawBytes){h^=b;h*=16777619u;}printf("  %s size=%zu fnv=%08x\n",p.rawPath.c_str(),p.rawBytes.size(),h);}
   auto out=c.SerializeToBytes(c.version());
   std::ofstream(argv[3],std::ios::binary).write((const char*)out.data(),out.size());
   return ok?0:1;}

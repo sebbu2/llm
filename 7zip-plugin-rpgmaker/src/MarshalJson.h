@@ -17,6 +17,7 @@ namespace RpgMakerPlugin {
 //   Array                      -> JSON array
 //   Hash                       -> JSON object (all keys plain strings) or {"$hash": [[k, v], ...]}
 //   Object (RPG::Actor, ...)   -> {"$class": "RPG::Actor", "@id": 1, ...}
+//   zlib text (Scripts.*)      -> {"$zlib": "source code"}  (rows of [id, title, deflated code])
 //   Table/Color/Tone/Rect      -> {"$user": "Table", "dim": 2, ...}  (decoded)
 //   shared references          -> {"$id": n, ...} on first use, {"$ref": n} afterwards
 // The document is wrapped as {"$marshal": "4.8", "$strings": "utf8|plain", "$root": ...}.
@@ -25,7 +26,10 @@ public:
     // Returns false (and fills err) if the data uses something unsupported.
     static bool MarshalToJson(const std::vector<uint8_t>& marshal, std::string& jsonOut, std::string* err = nullptr);
     // Returns false (and fills err) on malformed JSON or unresolvable references.
-    static bool JsonToMarshal(const std::string& json, std::vector<uint8_t>& marshalOut, std::string* err = nullptr);
+    // zlibLevel is used for {"$zlib": "..."} strings (Scripts.*).
+    static bool JsonToMarshal(const std::string& json, std::vector<uint8_t>& marshalOut, std::string* err = nullptr, int zlibLevel = 6);
+    // True if the text is a JSON document produced by MarshalToJson (has a "$marshal" member).
+    static bool IsMarshalJsonDocument(const std::string& json);
 };
 
 } // namespace RpgMakerPlugin

@@ -1,4 +1,5 @@
 #include "MarshalJson.h"
+#include "RpgCrypto.h"
 #include <charconv>
 #include <cmath>
 #include <cstring>
@@ -40,6 +41,8 @@ struct Node {
     int symEnc = -1;             // symbol with 'I' wrapper: -1 none, 0 E=false, 1 E=true
     int id = -1;                 // object-table index (reader) or JSON $id (importer)
     bool referenced = false;
+    bool zlibText = false;       // exporter only: string holds a zlib stream that inflates to `inflated`
+    std::string inflated;
 };
 
 NP MakeNode(K k) {
@@ -930,6 +933,12 @@ struct Exporter {
     }
 
     JV StringJ(const Node& n, bool isRegexp) {
+        if (n.zlibText) {
+            JV z = JV::obj();
+            AddId(z, n);
+            z.put("$zlib", JV::str(n.inflated));
+            return z;
+        }
         int ek = EncKind(n);
         bool ok = ValidUtf8(n.s);
         if (!isRegexp && ek == DefKind() && ok && !n.referenced) return JV::str(n.s);
@@ -1063,6 +1072,30 @@ struct Exporter {
     }
 };
 
+// Scripts.* layout: Array of [Integer id, String title, String zlib(code)].
+// If every row matches and every code string inflates to valid UTF-8, mark the code strings
+// so they are exported as readable {"$zlib": "..."} text.
+void MarkScripts(Node& root) {
+    if (root.k != K::Array || root.a.empty() || root.referenced) return;
+    std::vector<std::string> texts;
+    for (const auto& row : root.a) {
+        if (row->k != K::Array || row->a.size() != 3 || !row->ivars.empty() || row->referenced) return;
+        if (row->a[0]->k != K::Fixnum || row->a[1]->k != K::String) return;
+        const Node& code = *row->a[2];
+        if (code.k != K::String || !code.ivars.empty() || code.referenced) return;
+        std::vector<uint8_t> out;
+        if (!RpgCrypto::ZlibInflate(reinterpret_cast<const uint8_t*>(code.s.data()), code.s.size(), out)) return;
+        std::string text(out.begin(), out.end());
+        if (!ValidUtf8(text)) return;
+        texts.push_back(std::move(text));
+    }
+    for (size_t k = 0; k < root.a.size(); ++k) {
+        Node& code = *root.a[k]->a[2];
+        code.zlibText = true;
+        code.inflated = std::move(texts[k]);
+    }
+}
+
 void CountStrings(const Node& n, size_t& utf8, size_t& plain) {
     if (n.k == K::String) {
         Exporter e;
@@ -1080,6 +1113,7 @@ void CountStrings(const Node& n, size_t& utf8, size_t& plain) {
 // ---------------------------------------------------------------------------
 struct Importer {
     bool defUtf8 = true;
+    int zlibLevel = 6;
     int depth = 0;
 
     void SetEnc(Node& n, int kind) {
@@ -1221,6 +1255,15 @@ struct Importer {
             ApplyId(*x, o);
             return x;
         }
+        if (const JV* z = o.find("$zlib")) {
+            const std::string& text = Text(z, "$zlib");
+            std::vector<uint8_t> packed;
+            if (!RpgCrypto::ZlibDeflate(reinterpret_cast<const uint8_t*>(text.data()), text.size(), zlibLevel, packed)) fail("zlib compression failed");
+            NP x = MakeNode(K::String); // compressed data is a binary string (no encoding ivar)
+            x->s.assign(packed.begin(), packed.end());
+            ApplyId(*x, o);
+            return x;
+        }
         if (o.find("$s") || o.find("$b64")) {
             NP x = MakeNode(K::String);
             x->s = o.find("$s") ? Text(o.find("$s"), "$s") : B64Decode(Text(o.find("$b64"), "$b64"));
@@ -1324,6 +1367,7 @@ bool MarshalJson::MarshalToJson(const std::vector<uint8_t>& marshal, std::string
         NP root = r.parse();
         if (r.pos != r.n) fail("trailing data after root object");
 
+        MarkScripts(*root);
         size_t utf8 = 0, plain = 0;
         CountStrings(*root, utf8, plain);
         Exporter ex;
@@ -1343,7 +1387,19 @@ bool MarshalJson::MarshalToJson(const std::vector<uint8_t>& marshal, std::string
     }
 }
 
-bool MarshalJson::JsonToMarshal(const std::string& json, std::vector<uint8_t>& marshalOut, std::string* err) {
+bool MarshalJson::IsMarshalJsonDocument(const std::string& json) {
+    try {
+        std::string text = json;
+        if (text.size() >= 3 && static_cast<uint8_t>(text[0]) == 0xEF && static_cast<uint8_t>(text[1]) == 0xBB && static_cast<uint8_t>(text[2]) == 0xBF) text.erase(0, 3);
+        JParser jp(text);
+        JV doc = jp.value();
+        return doc.t == JV::Obj && doc.find("$marshal") != nullptr;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool MarshalJson::JsonToMarshal(const std::string& json, std::vector<uint8_t>& marshalOut, std::string* err, int zlibLevel) {
     try {
         std::string text = json;
         if (text.size() >= 3 && static_cast<uint8_t>(text[0]) == 0xEF && static_cast<uint8_t>(text[1]) == 0xBB && static_cast<uint8_t>(text[2]) == 0xBF) {
@@ -1355,6 +1411,7 @@ bool MarshalJson::JsonToMarshal(const std::string& json, std::vector<uint8_t>& m
         if (jp.i != text.size()) fail("trailing characters after JSON document");
 
         Importer im;
+        im.zlibLevel = zlibLevel;
         const JV* root = &doc;
         if (doc.t == JV::Obj && doc.find("$marshal")) {
             if (const JV* s = doc.find("$strings")) {

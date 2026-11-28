@@ -10,10 +10,13 @@ A C++ 7-Zip format plugin implementing read/write support for **RGSS1 (`.rgssad`
   - RGSS1/2: rolling key from `0xDEADCAFE` (`key = key*7+3`); each field is XORed with the key *before* it advances.
   - RGSS3: `baseKey = rawKey*9+3`; table fields and file names are XORed with the constant `baseKey` (names cycle its 4 bytes); the table ends at `offset == 0`; file data uses the per-entry key advancing `*7+3` per 32-bit word.
 - **Dual-Entry Virtual Listing with Identical Timestamps:**
-  - Every entry is exposed as `raw/<path>` (the actual stored bytes) and `decrypted/<path>` (readable view) sharing the same `FILETIME`.
-  - `.rxdata` / `.rvdata` / `.rvdata2` files appear as **`decrypted/<path>.json`**: a lossless JSON conversion of the Ruby Marshal 4.8 data (`src/MarshalJson.cpp`). `Scripts.*` keeps its `=== SCRIPT #n: title ===` text view; all other files are shown as-is.
+  - Every entry is listed under its archive path with the real stored (RGSS-decrypted) bytes, plus a readable sibling sharing the same `FILETIME`.
+  - `Data/Actors.rvdata2` (also `.rvdata` / `.rxdata`) gets a sibling **`Data/Actors.json`**: a lossless JSON conversion of the Ruby Marshal 4.8 data (`src/MarshalJson.cpp`). `Scripts.*` appears the same way, with each script's code as readable text (`{"$zlib": "..."}`).
+  - MV/MZ `foo.png_` assets get a clean sibling `foo.png` (key read from `System.json` when present).
+  - Marshal data the converter cannot represent is listed as a plain file without a `.json` sibling.
 - **Bidirectional Sync on Add/Update (`IOutArchive::UpdateItems`):**
-  - Adding either a raw entry or a decrypted entry updates the container and keeps both views represented. Adding `<path>.json` converts the JSON back to Marshal bytes (invalid JSON aborts the update with an error).
+  - Updating either side updates the pair. Replacing `<name>.json` converts the JSON back to Marshal bytes; invalid JSON aborts the update with an error and leaves the archive untouched.
+  - Entries removed in the update list are removed from the archive; unchanged entries are kept as they are.
 - **Full `Scripts`, `System`, and `States` Support (`src/RpgCrypto.cpp`):**
   - Pure C++ RFC 1950/1951 zlib inflate/deflate and Ruby Marshal 4.8 reader/writer so `Scripts.*`, `System.*`, and `States.*` are never skipped.
 
@@ -56,6 +59,6 @@ The document is `{"$marshal": "4.8", "$strings": "utf8"|"plain", "$root": ...}`.
 | Table / Color / Tone / Rect | `{"$user": "Table", "dim": 2, "x": .., "y": .., "z": .., "data": [...]}`, `{"$user": "Color", "red": .., ...}`; other `u` types as `{"$user": "Name", "$b64": "..."}` |
 | shared object | first use gets `"$id": n`, later uses are `{"$ref": n}` |
 
-Converting back writes the same bytes Ruby would (symbol and object links included), so an unedited file round-trips byte-for-byte. Floats keep their original text. When editing, keep a `$ref` after the object carrying its `$id`.
+Converting back writes the same bytes Ruby would (symbol and object links included), so an unedited file round-trips byte-for-byte. The exception is Scripts: code is re-compressed with stored (uncompressed) zlib blocks, which Ruby reads fine but are larger than the original. Floats keep their original text. When editing, keep a `$ref` after the object carrying its `$id`.
 
-Unsupported Marshal constructs (extended objects `e`, user classes `C`, `d` data) leave the file unconverted, so `decrypted/` shows the raw bytes.
+Unsupported Marshal constructs (extended objects `e`, user classes `C`, `d` data) leave the file unconverted, so no `.json` sibling is created for that file.

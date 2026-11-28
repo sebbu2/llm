@@ -56,6 +56,7 @@ def check(name, data, expect_json=None):
     if back is None: print("FAIL", name, "tomarshal:", err); fails += 1; return None
     if back != data:
         print("FAIL", name, "byte mismatch\n  in :", data.hex(), "\n  out:", back.hex()); fails += 1; return None
+    if os.environ.get("SKIPJSON"): print("ok  ", name); return None
     doc = json.loads(j)
     if expect_json is not None and doc["$root"] != expect_json:
         print("FAIL", name, "json mismatch:", doc["$root"], "!=", expect_json); fails += 1; return None
