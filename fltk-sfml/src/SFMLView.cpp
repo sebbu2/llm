@@ -180,7 +180,8 @@ bool SFMLView::initialize(HWND parent)
     renderer.setVerticalSyncEnabled(false);
 
     // Use an absolute path relative to the project directory.
-    const std::string spritePath = "assets/sprite.png";
+    const std::string spritePath =
+    std::string(ASSET_DIR) + "/sprite.png";
 
     if (!texture.loadFromFile(spritePath))
     {
