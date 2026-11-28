@@ -17,3 +17,11 @@ The caller must supply the exact payload offset and compressed size from ZIP met
 `zip_directory.hpp` now parses the ZIP end-of-central-directory record, ZIP64 locator/EOCD, central directory entries, and ZIP64 extended size/offset fields. It exposes method IDs, flags, CRC, compressed/uncompressed sizes, and local-header offsets, including traditional and strong-encryption flag detection. It rejects multi-disk archives rather than silently misreading them.
 
 This is metadata parsing only: local-header/data-descriptor validation, encrypted payload decoding, decompression, and solid codec checkpoints are separate unfinished work.
+
+## ZIP payload extraction
+
+`zip_entry.hpp` now validates the local-file-header signature, flags, method, and filename against the central-directory record, locates the payload after the local filename/extra fields, and extracts:
+- method 0 (stored), with direct byte-range reads;
+- method 8 (raw DEFLATE), using zlib and checking the declared output size.
+
+Full-entry reads verify CRC-32 by default. Stored-entry range reads are direct; DEFLATE range reads currently inflate the complete entry and slice the requested range (checkpointed DEFLATE random access is still pending). Encrypted entries are rejected explicitly; PKWARE and WinZip AES are not implemented. Unsupported ZIP methods and multi-disk archives are rejected rather than guessed. Local data-descriptor mode works by using the authoritative sizes from the central directory, but descriptor records themselves are not parsed or validated.

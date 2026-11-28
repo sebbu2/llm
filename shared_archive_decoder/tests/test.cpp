@@ -1,10 +1,12 @@
 #include "arcidx/index.hpp"
 #include "arcidx/zstd_frames.hpp"
 #include "arcidx/zip_directory.hpp"
+#include "arcidx/zip_entry.hpp"
 #include <cassert>
 #include <fstream>
 #include <iostream>
 #include <zstd.h>
+#include <zlib.h>
 int main(){
  using namespace arcidx;
  auto zp=std::filesystem::temp_directory_path()/"arcidx-minimal.zip";
@@ -17,11 +19,23 @@ int main(){
   w32(zf,0x06054b50);w16(zf,0);w16(zf,0);w16(zf,1);w16(zf,1);w32(zf,47);w32(zf,cdpos);w16(zf,0);
  }
  auto zd=read_zip_directory(zp);assert(zd.entries.size()==1&&zd.entries[0].name=="x"&&zd.entries[0].method==0);
+ auto zr=read_zip_entry(zp,zd.entries[0]);assert(zr.empty());
  std::filesystem::remove(zp);
+ // Exercise ZIP method 8 with a real raw-DEFLATE payload and CRC verification.
+ auto dp=std::filesystem::temp_directory_path()/"arcidx-deflated-entry.zip";
+ std::string plain="a real DEFLATE ZIP entry with enough data to exercise the inflater";
+ z_stream dz{};assert(deflateInit2(&dz,6,Z_DEFLATED,-MAX_WBITS,8,Z_DEFAULT_STRATEGY)==Z_OK);
+ std::vector<unsigned char> packed(deflateBound(&dz,plain.size()));dz.next_in=(Bytef*)plain.data();dz.avail_in=plain.size();dz.next_out=packed.data();dz.avail_out=packed.size();assert(deflate(&dz,Z_FINISH)==Z_STREAM_END);packed.resize(dz.total_out);deflateEnd(&dz);
+ uLong crc=crc32(0L,Z_NULL,0);crc=crc32(crc,(const Bytef*)plain.data(),plain.size());
+ {std::ofstream q(dp,std::ios::binary);w32(q,0x04034b50);w16(q,20);w16(q,0);w16(q,8);w16(q,0);w16(q,0);w32(q,(uint32_t)crc);w32(q,packed.size());w32(q,plain.size());w16(q,1);w16(q,0);q.put('d');q.write((char*)packed.data(),packed.size());}
+ ZipEntry de;de.name="d";de.method=8;de.crc32=(uint32_t)crc;de.compressed_size=packed.size();de.uncompressed_size=plain.size();
+ auto decoded=read_zip_entry(dp,de);assert(std::string(decoded.begin(),decoded.end())==plain);
+ auto partial=read_zip_entry_range(dp,de,4,12);assert(std::string(partial.begin(),partial.end())==plain.substr(4,12));
+ std::filesystem::remove(dp);
  auto p=std::filesystem::temp_directory_path()/"arcidx-test.zst";
  std::string a="first frame payload",b="second frame payload";
  std::ofstream o(p,std::ios::binary);std::vector<char>c(ZSTD_compressBound(a.size()));auto n=ZSTD_compress(c.data(),c.size(),a.data(),a.size(),1);o.write(c.data(),n);c.resize(ZSTD_compressBound(b.size()));n=ZSTD_compress(c.data(),c.size(),b.data(),b.size(),1);o.write(c.data(),n);o.close();
  auto f=scan_zstd_frames(p);assert(f.size()==2);auto r=read_zstd_range(p,f,a.size()+2,5);assert(std::string(r.begin(),r.end())=="cond ");
  auto fp=fingerprint(p);Index ix;ix.fingerprint=fp;ix.points.push_back({0,0,{1,2,3}});auto ip=p.string()+".idx";save(ip,ix);auto loaded=load(ip,fp);assert(loaded.points.size()==1&&loaded.points[0].state.size()==3);
- std::filesystem::remove(p);std::filesystem::remove(ip);std::cout<<"ok\\n";
+ std::filesystem::remove(p);std::filesystem::remove(ip);std::cout<<"ok\n";
 }
