@@ -7,12 +7,28 @@ Includes two projects:
 ## Building
 
 ### Proxy DLL (`RpgMakerBridge`)
+
+Using **Visual Studio 18 2026** (or CMake presets):
 ```bash
 cd RpgMakerBridge
-cmake -B build -A x64   # or -A Win32 for 32-bit RPG Maker games (2000/2003/XP/VX/VXAce)
-cmake --build build --config Release
+
+# 64-bit (RPG Maker MV / MZ)
+cmake -G "Visual Studio 18 2026" -A x64 -B build-x64
+cmake --build build-x64 --config Release
+
+# 32-bit (RPG Maker 2000 / 2003 / XP / VX / VX Ace)
+cmake -G "Visual Studio 18 2026" -A Win32 -B build-win32
+cmake --build build-win32 --config Release
 ```
-Copy `build/Release/version.dll` next to the target RPG Maker executable (`Game.exe` or `RPG_RT.exe`).
+Alternatively, configure via `CMakePresets.json`:
+```bash
+cmake --preset vs2026-x64
+cmake --build --preset release-x64
+
+cmake --preset vs2026-win32
+cmake --build --preset release-win32
+```
+Copy `build-x64/Release/version.dll` (or `build-win32/Release/version.dll`) next to the target RPG Maker executable (`Game.exe` or `RPG_RT.exe`).
 
 ### GUI Controller (`RpgMakerBridgeGui`)
 ```bash
