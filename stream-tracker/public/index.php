@@ -1,3 +1,8 @@
+<?php
+declare(strict_types=1);
+require dirname(__DIR__) . '/lib.php';
+require_session_user();
+?>
 <!doctype html>
 <html lang="en">
 <head>

@@ -1,7 +1,8 @@
 <?php
 declare(strict_types=1);
 require dirname(__DIR__, 2) . '/lib.php';
-$path = storage_path('history.jsonl');
+$userId = require_session_user();
+$path = history_path_for_user($userId);
 $items = [];
 if (is_file($path)) {
     foreach (array_reverse(file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []) as $line) {

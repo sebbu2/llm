@@ -61,3 +61,53 @@ Use **Get Contents of URL**:
 - The endpoint accepts only the four supported platform hosts and does not follow HTTP redirects when fetching metadata.
 - The API token is a shared secret. Rotate it if exposed. Consider adding rate limiting and IP restrictions if this is exposed publicly.
 - The current record is the most recently shared URL, not proof that playback is active. Use the Stop shortcut when you finish watching.
+
+
+## Per-user device tokens and Android installation groundwork
+
+This update replaces the shared-token-only flow with per-installation bearer tokens. Each token is stored as a SHA-256 hash in `storage/installations.json`; the plaintext token is returned once by `POST /api/installations/create.php`. `update.php` and `stop.php` resolve the owner from the bearer token. Current/history endpoints are scoped to the authenticated browser session.
+
+### Connect your existing login system
+
+This starter does not know your account framework, so connect it explicitly in `config.php`:
+
+```php
+return [
+    // ...the other settings...
+    'auth_bootstrap' => __DIR__ . '/../your-existing-auth-bootstrap.php',
+    'user_id_resolver' => function (): ?string {
+        // Replace with your existing authenticated session's stable user ID.
+        return isset($_SESSION['user_id']) ? (string) $_SESSION['user_id'] : null;
+    },
+];
+```
+
+Your bootstrap must start/resume the session and define `$_SESSION['user_id']` (or configure a resolver that returns your own user ID). Do not use an email address if you have a stable numeric/UUID account ID.
+
+### Android automation formats
+
+The installation-token lifecycle and account-scoped API are implemented. App-specific import packages are intentionally not represented as finished imports in this starter: each app has its own versioned schema and should be validated using an export from the target app before production rollout.
+
+- HTTP Shortcuts supports importing shortcuts and variables from ZIP/JSON and supports receiving text through the Android share dialog. Create a sample shortcut in the installed app and export it to obtain a version-matched template; its global variable must have “Allow Receiving Value from Share Dialog” enabled and be set to receive text or both title and text.
+- Automate supports the `Content shared` block and `HTTP request` block. Its `.flo` package should be exported from the app after building the flow once.
+- Tasker supports `Received Share` events and `.prj.xml` project imports. Export a minimal project from the target Tasker version to use as the schema template.
+- MacroDroid provides its Macro Builder service and generated share links. Its current schema must be obtained and validated against the installed MacroDroid version.
+
+The generated request must be:
+
+```http
+POST /api/update.php
+Authorization: Bearer DEVICE_TOKEN
+Content-Type: application/json
+```
+
+```json
+{"url":"<shared URL or text>","text":"<optional original shared text>"}
+```
+
+### Important
+- Configure `base_url` in `config.php`.
+- Put `config.php`, `lib.php` and `storage/` outside the public document root.
+- The `install.php` page requires an authenticated session.
+- Protect installation creation with CSRF protection if your application does not already enforce same-origin POST requests.
+- Existing single global `current.json` and `history.jsonl` files are not migrated automatically. New records are stored per user under `storage/users/<sha256-user-id>/`.

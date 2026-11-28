@@ -7,6 +7,7 @@ function cfg(): array {
         $path = __DIR__ . '/config.php';
         if (!is_file($path)) throw new RuntimeException('Missing config.php');
         $c = require $path;
+        if (!empty($c['auth_bootstrap']) && is_file($c['auth_bootstrap'])) require_once $c['auth_bootstrap'];
     }
     return $c;
 }
@@ -27,11 +28,7 @@ function json_response(array $data, int $status = 200): never {
     exit;
 }
 
-function require_auth(): void {
-    $expected = 'Bearer ' . (string)cfg()['api_token'];
-    $actual = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
-    if (!hash_equals($expected, $actual)) json_response(['ok' => false, 'error' => 'Unauthorized'], 401);
-}
+function require_auth(): array { return authenticated_installation(); }
 
 function extract_url(string $input): string {
     $input = trim($input);
@@ -263,4 +260,51 @@ function append_history(array $record): void {
     if (count($lines) > $limit) {
         file_put_contents($path, implode("\n", array_slice($lines, -$limit)) . "\n", LOCK_EX);
     }
+}
+
+function current_user_id(): ?string {
+    $resolver = cfg()['user_id_resolver'] ?? null;
+    if (is_callable($resolver)) $id = $resolver();
+    elseif (function_exists('stream_tracker_current_user_id')) $id = stream_tracker_current_user_id();
+    else $id = null;
+    return ($id === null || $id === '') ? null : (string)$id;
+}
+function require_session_user(): string {
+    $id = current_user_id();
+    if ($id === null) json_response(['ok'=>false,'error'=>'Login required'],401);
+    return $id;
+}
+function read_json_file(string $path, array $default = []): array {
+    if (!is_file($path)) return $default;
+    $v=json_decode((string)file_get_contents($path),true); return is_array($v)?$v:$default;
+}
+function write_json_file(string $path,array $data): void {
+    $dir=dirname($path); if(!is_dir($dir)&&!mkdir($dir,0700,true)&&!is_dir($dir)) throw new RuntimeException('Cannot create storage directory');
+    $tmp=$path.'.'.bin2hex(random_bytes(4)).'.tmp'; file_put_contents($tmp,json_encode($data,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE),LOCK_EX); @chmod($tmp,0600); rename($tmp,$path);
+}
+function user_storage_dir(string $userId): string {
+    $dir=storage_path('users/'.hash('sha256',$userId)); if(!is_dir($dir)&&!mkdir($dir,0700,true)&&!is_dir($dir)) throw new RuntimeException('Cannot create user storage'); return $dir;
+}
+function installations_path(): string { return storage_path('installations.json'); }
+function load_installations(): array { return read_json_file(installations_path(),[]); }
+function save_installations(array $items): void { write_json_file(installations_path(),$items); }
+function bearer_token(): string {
+    $h=$_SERVER['HTTP_AUTHORIZATION']??''; if(!$h&&function_exists('getallheaders')){$headers=getallheaders();$h=$headers['Authorization']??$headers['authorization']??'';}
+    return preg_match('/^Bearer\s+(.+)$/i',trim($h),$m)?trim($m[1]):'';
+}
+function authenticated_installation(): array {
+    $token=bearer_token(); if($token==='') json_response(['ok'=>false,'error'=>'Unauthorized'],401);
+    $hash=hash('sha256',$token); $items=load_installations(); $found=null;
+    foreach($items as &$item){if(empty($item['revoked_at'])&&isset($item['token_hash'])&&hash_equals($item['token_hash'],$hash)){$item['last_used_at']=date(DATE_ATOM);$found=$item;break;}} unset($item);
+    if($found){save_installations($items);return $found;}
+    $legacy=(string)(cfg()['api_token']??''); if($legacy!==''&&hash_equals($legacy,$token)) return ['user_id'=>'legacy','installation_id'=>'legacy','automation_app'=>'legacy'];
+    json_response(['ok'=>false,'error'=>'Invalid or revoked token'],401);
+}
+function current_path_for_user(string $uid): string { return user_storage_dir($uid).'/current.json'; }
+function history_path_for_user(string $uid): string { return user_storage_dir($uid).'/history.jsonl'; }
+function write_user_current(string $uid,array $record): void { write_json_file(current_path_for_user($uid),$record); }
+function read_user_current(string $uid): ?array { $v=read_json_file(current_path_for_user($uid),[]);return $v?:null; }
+function append_user_history(string $uid,array $record): void {
+    $path=history_path_for_user($uid);$fp=fopen($path,'ab');if(!$fp)throw new RuntimeException('Cannot open user history');flock($fp,LOCK_EX);fwrite($fp,json_encode($record,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)."\n");fflush($fp);flock($fp,LOCK_UN);fclose($fp);
+    $limit=max(1,(int)(cfg()['history_limit']??500));$lines=file($path,FILE_IGNORE_NEW_LINES|FILE_SKIP_EMPTY_LINES)?:[];if(count($lines)>$limit){$kept=array_slice($lines,-$limit);file_put_contents($path,implode("\n",$kept)."\n",LOCK_EX);}
 }
