@@ -97,71 +97,11 @@ namespace {
         return out;
     }
 
-    // Pure POD SEH wrappers (no C++ objects with destructors in __try frames)
+    // Pure POD SEH wrapper (no C++ objects with destructors in __try frames)
     bool PodInvokeEval(RGSSEval_t fn, const char* script, int* outCode, DWORD* outEx) {
         __try {
             int r = fn(script);
             if (outCode) *outCode = r;
-            return true;
-        }
-        __except (GetExceptionCode()) {
-            if (outEx) *outEx = GetExceptionCode();
-            return false;
-        }
-    }
-
-    bool PodInvokeErrType(RGSSErrorType_t fn, int* outType, DWORD* outEx) {
-        __try {
-            int t = fn();
-            if (outType) *outType = t;
-            return true;
-        }
-        __except (GetExceptionCode()) {
-            if (outEx) *outEx = GetExceptionCode();
-            return false;
-        }
-    }
-
-    bool PodInvokeErrMsg(RGSSErrorMessage_t fn, const char** outMsg, DWORD* outEx) {
-        __try {
-            const char* m = fn();
-            if (outMsg) *outMsg = m;
-            return true;
-        }
-        __except (GetExceptionCode()) {
-            if (outEx) *outEx = GetExceptionCode();
-            return false;
-        }
-    }
-
-    bool PodInvokeGetInt(RGSSGetInt_t fn, const char* name, int* outVal, DWORD* outEx) {
-        __try {
-            int v = fn(name);
-            if (outVal) *outVal = v;
-            return true;
-        }
-        __except (GetExceptionCode()) {
-            if (outEx) *outEx = GetExceptionCode();
-            return false;
-        }
-    }
-
-    bool PodInvokeGetStr(RGSSGetStringUTF8_t fn, const char* name, const char** outStr, DWORD* outEx) {
-        __try {
-            const char* s = fn(name);
-            if (outStr) *outStr = s;
-            return true;
-        }
-        __except (GetExceptionCode()) {
-            if (outEx) *outEx = GetExceptionCode();
-            return false;
-        }
-    }
-
-    bool PodInvokeGetBool(RGSSGetBool_t fn, const char* name, int* outVal, DWORD* outEx) {
-        __try {
-            int v = fn(name);
-            if (outVal) *outVal = v;
             return true;
         }
         __except (GetExceptionCode()) {
@@ -174,14 +114,7 @@ namespace {
 class RgssBridge : public IEngineBridge {
 private:
     HMODULE m_rgssModule = nullptr;
-
-    RGSSEval_t          fn_RGSSEval          = nullptr;
-    RGSSGetInt_t        fn_RGSSGetInt        = nullptr;
-    RGSSGetDouble_t     fn_RGSSGetDouble     = nullptr;
-    RGSSGetBool_t       fn_RGSSGetBool       = nullptr;
-    RGSSGetStringUTF8_t fn_RGSSGetStringUTF8 = nullptr;
-    RGSSErrorType_t     fn_RGSSErrorType     = nullptr;
-    RGSSErrorMessage_t  fn_RGSSErrorMessage  = nullptr;
+    RGSSEval_t fn_RGSSEval = nullptr;
 
     static bool ContainsCaseInsensitive(const wchar_t* haystack, const wchar_t* needle) {
         if (!haystack || !needle) return false;
@@ -216,16 +149,6 @@ private:
         return nullptr;
     }
 
-    template <typename T>
-    T ResolveExport(HMODULE mod, const char* procName) {
-        if (!mod || !procName) return nullptr;
-        FARPROC p = GetProcAddress(mod, procName);
-        if (!p || !IsPointerInLoadedModule(reinterpret_cast<const void*>(p), mod)) {
-            return nullptr;
-        }
-        return reinterpret_cast<T>(p);
-    }
-
     bool BindSymbolsIfNeeded() {
         if (!m_rgssModule) {
             m_rgssModule = FindRgssModule();
@@ -238,13 +161,12 @@ private:
             if (!m_rgssModule) return false;
         }
 
-        if (!fn_RGSSEval)          fn_RGSSEval          = ResolveExport<RGSSEval_t>(m_rgssModule, "RGSSEval");
-        if (!fn_RGSSGetInt)        fn_RGSSGetInt        = ResolveExport<RGSSGetInt_t>(m_rgssModule, "RGSSGetInt");
-        if (!fn_RGSSGetDouble)     fn_RGSSGetDouble     = ResolveExport<RGSSGetDouble_t>(m_rgssModule, "RGSSGetDouble");
-        if (!fn_RGSSGetBool)       fn_RGSSGetBool       = ResolveExport<RGSSGetBool_t>(m_rgssModule, "RGSSGetBool");
-        if (!fn_RGSSGetStringUTF8) fn_RGSSGetStringUTF8 = ResolveExport<RGSSGetStringUTF8_t>(m_rgssModule, "RGSSGetStringUTF8");
-        if (!fn_RGSSErrorType)     fn_RGSSErrorType     = ResolveExport<RGSSErrorType_t>(m_rgssModule, "RGSSErrorType");
-        if (!fn_RGSSErrorMessage)  fn_RGSSErrorMessage  = ResolveExport<RGSSErrorMessage_t>(m_rgssModule, "RGSSErrorMessage");
+        if (!fn_RGSSEval) {
+            FARPROC p = GetProcAddress(m_rgssModule, "RGSSEval");
+            if (p && IsPointerInLoadedModule(reinterpret_cast<const void*>(p), m_rgssModule)) {
+                fn_RGSSEval = reinterpret_cast<RGSSEval_t>(p);
+            }
+        }
 
         return fn_RGSSEval != nullptr;
     }
@@ -276,13 +198,41 @@ public:
             return { false, "{\"error\":\"RGSSEval export not found or invalid in RGSS module\"}" };
         }
 
-        const char* globalVarName = "$__rmb_last_result";
-        std::string assignScript = std::string(globalVarName) + " = (" + rubyCode + ")";
+        // Write result to a temp file from Ruby so we don't call any RGSSGet* / RGSSError*
+        // functions that may expect a specific Ruby VM thread/context after RGSSEval returns.
+        wchar_t tempPath[MAX_PATH]{};
+        if (GetTempPathW(MAX_PATH, tempPath) == 0) {
+            return { false, "{\"error\":\"GetTempPathW failed\"}" };
+        }
+        wchar_t outFileW[MAX_PATH]{};
+        swprintf_s(outFileW, L"%s\\rmb_eval_%u.txt", tempPath, static_cast<unsigned int>(GetCurrentProcessId()));
 
-        LogStep(("Calling RGSSEval: " + assignScript).c_str());
+        char outFileUtf8[MAX_PATH * 3]{};
+        WideCharToMultiByte(CP_UTF8, 0, outFileW, -1, outFileUtf8, sizeof(outFileUtf8), nullptr, nullptr);
+
+        // Escape backslashes and quotes for Ruby double-quoted path
+        std::string rbPath;
+        for (const char* p = outFileUtf8; *p; ++p) {
+            if (*p == '\\') rbPath += "\\\\";
+            else if (*p == '"') rbPath += "\\\"";
+            else rbPath.push_back(*p);
+        }
+
+        // Delete stale output file before running script
+        DeleteFileW(outFileW);
+
+        std::string script =
+            "begin; "
+            "__v = (" + rubyCode + "); "
+            "File.binwrite(\"" + rbPath + "\", \"OK:\" + (__v.respond_to?(:inspect) ? __v.inspect : __v.to_s).to_s); "
+            "rescue => __e; "
+            "File.binwrite(\"" + rbPath + "\", \"ERR:\" + __e.class.to_s + \": \" + __e.message.to_s); "
+            "end";
+
+        LogStep(("Calling RGSSEval: " + script).c_str());
         int evalCode = 0;
         DWORD exCode = 0;
-        if (!PodInvokeEval(fn_RGSSEval, assignScript.c_str(), &evalCode, &exCode)) {
+        if (!PodInvokeEval(fn_RGSSEval, script.c_str(), &evalCode, &exCode)) {
             char buf[128]{};
             sprintf_s(buf, "RGSSEval SEH exception 0x%08X", static_cast<unsigned int>(exCode));
             LogStep(buf);
@@ -290,76 +240,43 @@ public:
         }
 
         char codeBuf[128]{};
-        sprintf_s(codeBuf, "RGSSEval returned %d; calling RGSSErrorType", evalCode);
+        sprintf_s(codeBuf, "RGSSEval returned %d (no RGSSErrorType/RGSSGet* called)", evalCode);
         LogStep(codeBuf);
 
-        int errType = 0;
-        if (fn_RGSSErrorType && IsPointerInLoadedModule(reinterpret_cast<const void*>(fn_RGSSErrorType), m_rgssModule)) {
-            if (!PodInvokeErrType(fn_RGSSErrorType, &errType, &exCode)) {
-                char buf[128]{};
-                sprintf_s(buf, "RGSSErrorType SEH exception 0x%08X", static_cast<unsigned int>(exCode));
-                LogStep(buf);
-                return { false, "{\"error\":\"" + EscapeJsonString(buf) + "\"}" };
-            }
-        }
+        HANDLE hOut = CreateFileW(
+            outFileW,
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr
+        );
 
-        char errTypeBuf[128]{};
-        sprintf_s(errTypeBuf, "RGSSErrorType = %d", errType);
-        LogStep(errTypeBuf);
+        if (hOut != INVALID_HANDLE_VALUE) {
+            char readBuf[16384]{};
+            DWORD bytesRead = 0;
+            if (ReadFile(hOut, readBuf, sizeof(readBuf) - 1, &bytesRead, nullptr) && bytesRead > 0) {
+                readBuf[bytesRead] = '\0';
+                CloseHandle(hOut);
+                DeleteFileW(outFileW);
 
-        if (errType != 0) {
-            const char* errMsg = nullptr;
-            if (fn_RGSSErrorMessage && IsPointerInLoadedModule(reinterpret_cast<const void*>(fn_RGSSErrorMessage), m_rgssModule)) {
-                if (!PodInvokeErrMsg(fn_RGSSErrorMessage, &errMsg, &exCode)) {
-                    char buf[128]{};
-                    sprintf_s(buf, "RGSSErrorMessage SEH exception 0x%08X", static_cast<unsigned int>(exCode));
-                    LogStep(buf);
-                    return { false, "{\"error\":\"" + EscapeJsonString(buf) + "\"}" };
+                std::string content(readBuf, bytesRead);
+                if (content.rfind("OK:", 0) == 0) {
+                    std::string val = content.substr(3);
+                    LogStep(("Eval result: " + val).c_str());
+                    return { true, "{\"result\":\"" + EscapeJsonString(val.c_str()) + "\"}" };
+                } else if (content.rfind("ERR:", 0) == 0) {
+                    std::string err = content.substr(4);
+                    LogStep(("Ruby rescued error: " + err).c_str());
+                    return { false, "{\"error\":\"" + EscapeJsonString(err.c_str()) + "\"}" };
                 }
             }
-            LogStep(errMsg ? errMsg : "RGSS eval error");
-            return { false, "{\"error\":\"" + EscapeJsonString(errMsg ? errMsg : "RGSS eval error") + "\"}" };
+            CloseHandle(hOut);
+            DeleteFileW(outFileW);
         }
 
-        if (fn_RGSSGetInt && IsPointerInLoadedModule(reinterpret_cast<const void*>(fn_RGSSGetInt), m_rgssModule)) {
-            LogStep("Trying RGSSGetInt");
-            int iv = 0;
-            if (PodInvokeGetInt(fn_RGSSGetInt, globalVarName, &iv, &exCode)) {
-                char buf[128]{};
-                sprintf_s(buf, "RGSSGetInt -> %d", iv);
-                LogStep(buf);
-                return { true, "{\"result\":" + std::to_string(iv) + "}" };
-            }
-            char buf[128]{};
-            sprintf_s(buf, "RGSSGetInt SEH exception 0x%08X", static_cast<unsigned int>(exCode));
-            LogStep(buf);
-        }
-
-        if (fn_RGSSGetStringUTF8 && IsPointerInLoadedModule(reinterpret_cast<const void*>(fn_RGSSGetStringUTF8), m_rgssModule)) {
-            LogStep("Trying RGSSGetStringUTF8");
-            const char* outStr = nullptr;
-            if (PodInvokeGetStr(fn_RGSSGetStringUTF8, globalVarName, &outStr, &exCode) && outStr) {
-                LogStep("RGSSGetStringUTF8 succeeded");
-                return { true, "{\"result\":\"" + EscapeJsonString(outStr) + "\"}" };
-            }
-            char buf[128]{};
-            sprintf_s(buf, "RGSSGetStringUTF8 failed/SEH 0x%08X", static_cast<unsigned int>(exCode));
-            LogStep(buf);
-        }
-
-        if (fn_RGSSGetBool && IsPointerInLoadedModule(reinterpret_cast<const void*>(fn_RGSSGetBool), m_rgssModule)) {
-            LogStep("Trying RGSSGetBool");
-            int bv = 0;
-            if (PodInvokeGetBool(fn_RGSSGetBool, globalVarName, &bv, &exCode)) {
-                LogStep("RGSSGetBool succeeded");
-                return { true, std::string("{\"result\":") + (bv ? "true}" : "false}") };
-            }
-            char buf[128]{};
-            sprintf_s(buf, "RGSSGetBool SEH exception 0x%08X", static_cast<unsigned int>(exCode));
-            LogStep(buf);
-        }
-
-        LogStep("Eval finished with ok");
+        LogStep("Eval finished without output file (check if script ran)");
         return { true, "{\"result\":\"ok\"}" };
     }
 
