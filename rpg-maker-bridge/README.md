@@ -1,4 +1,4 @@
-# RPG Maker Runtime Bridge Suite (v9)
+# RPG Maker Runtime Bridge Suite (v10)
 
 Includes two projects:
 1. **RpgMakerBridge** (`version.dll` proxy in C++20):

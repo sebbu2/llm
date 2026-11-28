@@ -2,6 +2,8 @@
 #include <windows.h>
 #include <psapi.h>
 #include <cstdint>
+#include <cstring>
+#include <cstdio>
 #include <cwctype>
 #include <string>
 
@@ -26,11 +28,11 @@ namespace {
         for (const char* p = s; *p; ++p) {
             switch (*p) {
                 case '\\': out += "\\\\"; break;
-                case '"': out += "\\""; break;
+                case '"':  out += "\\\""; break;
                 case '\n': out += "\\n"; break;
                 case '\r': out += "\\r"; break;
                 case '\t': out += "\\t"; break;
-                default: out.push_back(*p); break;
+                default:   out.push_back(*p); break;
             }
         }
         return out;
@@ -190,7 +192,7 @@ public:
 
     BridgeResponse Eval(const std::string& rubyCode) override {
         if (!BindSymbolsIfNeeded()) {
-            return { false, "{"error":"RGSS Ruby VM not initialized yet (RGSS*.dll not loaded)"}" };
+            return { false, "{\"error\":\"RGSS Ruby VM not initialized yet (RGSS*.dll not loaded)\"}" };
         }
 
         if (fn_rb_eval_string_protect) {
@@ -201,15 +203,15 @@ public:
             if (state != 0) {
                 VALUE err = fn_rb_eval_string_protect("$!.to_s", &state);
                 const char* errMsg = (fn_rb_string_value_cstr && err) ? fn_rb_string_value_cstr(&err) : "Ruby exception";
-                return { false, "{"error":"" + EscapeJsonString(errMsg) + ""}" };
+                return { false, "{\"error\":\"" + EscapeJsonString(errMsg) + "\"}" };
             }
 
             if (fn_rb_string_value_cstr && res) {
                 const char* cstr = fn_rb_string_value_cstr(&res);
-                return { true, std::string("{"result":") + (cstr ? cstr : "null") + "}" };
+                return { true, std::string("{\"result\":") + (cstr ? cstr : "null") + "}" };
             }
 
-            return { true, "{"result":"ok"}" };
+            return { true, "{\"result\":\"ok\"}" };
         }
 
         if (fn_RGSSEval) {
@@ -220,13 +222,13 @@ public:
             if (!InvokeRgssEvalSeh(fn_RGSSEval, assignScript.c_str(), &evalCode, &exCode)) {
                 char buf[128]{};
                 sprintf_s(buf, "RGSSEval SEH exception 0x%08X", static_cast<unsigned int>(exCode));
-                return { false, "{"error":"" + EscapeJsonString(buf) + ""}" };
+                return { false, "{\"error\":\"" + EscapeJsonString(buf) + "\"}" };
             }
 
             int errType = fn_RGSSErrorType ? fn_RGSSErrorType() : 0;
             if (errType != 0) {
                 const char* errMsg = fn_RGSSErrorMessage ? fn_RGSSErrorMessage() : "RGSS eval error";
-                return { false, "{"error":"" + EscapeJsonString(errMsg ? errMsg : "RGSS eval error") + ""}" };
+                return { false, "{\"error\":\"" + EscapeJsonString(errMsg ? errMsg : "RGSS eval error") + "\"}" };
             }
 
             if (fn_RGSSGetStringUTF8) {
@@ -234,28 +236,28 @@ public:
                 InvokeRgssEvalSeh(fn_RGSSEval, strScript.c_str(), &evalCode, &exCode);
                 const char* outStr = nullptr;
                 if (InvokeRgssGetStringSeh(fn_RGSSGetStringUTF8, "$__rmb_str_result", &outStr, &exCode) && outStr) {
-                    return { true, "{"result":"" + EscapeJsonString(outStr) + ""}" };
+                    return { true, "{\"result\":\"" + EscapeJsonString(outStr) + "\"}" };
                 }
             }
 
             if (fn_RGSSGetInt) {
                 int iv = 0;
                 if (InvokeRgssGetIntSeh(fn_RGSSGetInt, globalVarName, &iv, &exCode)) {
-                    return { true, "{"result":" + std::to_string(iv) + "}" };
+                    return { true, "{\"result\":" + std::to_string(iv) + "}" };
                 }
             }
 
             if (fn_RGSSGetBool) {
                 int bv = 0;
                 if (InvokeRgssGetBoolSeh(fn_RGSSGetBool, globalVarName, &bv, &exCode)) {
-                    return { true, std::string("{"result":") + (bv ? "true}" : "false}") };
+                    return { true, std::string("{\"result\":") + (bv ? "true}" : "false}") };
                 }
             }
 
-            return { true, "{"result":"ok"}" };
+            return { true, "{\"result\":\"ok\"}" };
         }
 
-        return { false, "{"error":"No supported RGSS eval export found"}" };
+        return { false, "{\"error\":\"No supported RGSS eval export found\"}" };
     }
 
     BridgeResponse GetSwitch(int id) override {
