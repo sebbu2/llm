@@ -1,0 +1,27 @@
+#include "arcidx/index.hpp"
+#include "arcidx/zstd_frames.hpp"
+#include "arcidx/zip_directory.hpp"
+#include <cassert>
+#include <fstream>
+#include <iostream>
+#include <zstd.h>
+int main(){
+ using namespace arcidx;
+ auto zp=std::filesystem::temp_directory_path()/"arcidx-minimal.zip";
+ auto w16=[](std::ofstream&f,uint16_t v){char b[2]={(char)v,(char)(v>>8)};f.write(b,2);};
+ auto w32=[&](std::ofstream&f,uint32_t v){w16(f,v&65535);w16(f,v>>16);};
+ {std::ofstream zf(zp,std::ios::binary);
+  // Empty local file header, then one central directory record, then EOCD.
+  w32(zf,0x04034b50);w16(zf,20);w16(zf,0);w16(zf,0);w16(zf,0);w16(zf,0);w32(zf,0);w32(zf,0);w32(zf,0);w16(zf,1);w16(zf,0);zf.put('x');
+  uint32_t cdpos=31;w32(zf,0x02014b50);w16(zf,20);w16(zf,20);w16(zf,0);w16(zf,0);w16(zf,0);w16(zf,0);w32(zf,0);w32(zf,0);w32(zf,0);w16(zf,1);w16(zf,0);w16(zf,0);w16(zf,0);w16(zf,0);w32(zf,0);w32(zf,0);zf.put('x');
+  w32(zf,0x06054b50);w16(zf,0);w16(zf,0);w16(zf,1);w16(zf,1);w32(zf,47);w32(zf,cdpos);w16(zf,0);
+ }
+ auto zd=read_zip_directory(zp);assert(zd.entries.size()==1&&zd.entries[0].name=="x"&&zd.entries[0].method==0);
+ std::filesystem::remove(zp);
+ auto p=std::filesystem::temp_directory_path()/"arcidx-test.zst";
+ std::string a="first frame payload",b="second frame payload";
+ std::ofstream o(p,std::ios::binary);std::vector<char>c(ZSTD_compressBound(a.size()));auto n=ZSTD_compress(c.data(),c.size(),a.data(),a.size(),1);o.write(c.data(),n);c.resize(ZSTD_compressBound(b.size()));n=ZSTD_compress(c.data(),c.size(),b.data(),b.size(),1);o.write(c.data(),n);o.close();
+ auto f=scan_zstd_frames(p);assert(f.size()==2);auto r=read_zstd_range(p,f,a.size()+2,5);assert(std::string(r.begin(),r.end())=="cond ");
+ auto fp=fingerprint(p);Index ix;ix.fingerprint=fp;ix.points.push_back({0,0,{1,2,3}});auto ip=p.string()+".idx";save(ip,ix);auto loaded=load(ip,fp);assert(loaded.points.size()==1&&loaded.points[0].state.size()==3);
+ std::filesystem::remove(p);std::filesystem::remove(ip);std::cout<<"ok\\n";
+}

@@ -1,66 +1,19 @@
-# Shared archive decoder core (checkpoint infrastructure)
+# Shared archive decoder backend (incremental)
 
-This is the shared C++20 core intended to sit beneath SDL 1.2/2/3 and SFML 2/3
-adapters. It deliberately separates archive metadata/streaming from codec
-checkpoint state.
+This increment adds real **concatenated Zstandard frame indexing and byte-range extraction** (each frame is an independent restart point), plus a fingerprinted binary index container.
 
-## What is implemented here
+Build: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure`
 
-* A versioned, endian-defined checkpoint container with SHA-256 integrity.
-* Atomic index writes (temporary file + rename).
-* Archive identity validation using size, modification time and SHA-256.
-* A codec-independent checkpoint interface and pipeline snapshot envelope.
-* A bounded checkpoint scheduler and nearest-checkpoint lookup.
-* A seekable output abstraction that restores the closest checkpoint and
-  decodes forward.
-* Unit tests for serialization, corruption detection, archive invalidation,
-  checkpoint selection and restore/seek behavior.
+Frame indexing requires each frame to advertise its content size. This module is not a solid-archive checkpoint engine for ZIP/7z/RAR and does not yet serialize DEFLATE, LZMA, PPMd, or UnRAR decoder state. The index stores opaque state bytes supplied by codec implementations; no raw object dumps.
 
-## Important limitation
+## Raw DEFLATE checkpoints
 
-This package is **not yet a working 7z/RAR solid decoder**. The `CodecState`
-interface is the seam where the actual codec state exporters/importers must be
-implemented. No fake LZMA/PPMd/RAR snapshots are provided. In particular,
-wrapping libarchive's public sequential extraction API cannot produce these
-snapshots.
+The new `deflate_index.hpp` indexes a raw DEFLATE payload (ZIP method 8's compressed bytes, not its headers). It records block-boundary byte/bit positions and the preceding 32 KiB dictionary. Range reads restore the nearest checkpoint and inflate forward only as far as necessary. This stores decoder continuation data, not decoded-entry caches.
 
-The following codec work is still required before claiming solid seeking:
-* 7z: instrument the 7-Zip/LZMA SDK decoder internals to export/import LZMA,
-  LZMA2, PPMd and filter-chain state.
-* RAR3/4/5: instrument the corresponding UnRAR unpacker internals to export/
-  import dictionary, tables, model, filters and crypto state.
-* Parse each archive's coder graph and map folder output offsets to member files.
-* Add real-world solid fixture tests against 7-Zip/UnRAR reference extraction.
+The caller must supply the exact payload offset and compressed size from ZIP metadata. ZIP/ZIP64 parsing, data descriptors, encryption wrappers, multi-disk ZIP, and persistence integration for these codec checkpoints are not yet implemented. This is not a full ZIP reader.
 
-The LZMA SDK is public domain; upstream describes its decoder and 7z sources at
-https://www.7-zip.org/sdk.html. UnRAR source may be used to handle RAR archives
-under its stated terms; include the required licence paragraph when distributing
-modified UnRAR source: https://github.com/pmachapman/unrar/blob/master/license.txt.
+## ZIP / ZIP64 central-directory parser
 
-## Build
+`zip_directory.hpp` now parses the ZIP end-of-central-directory record, ZIP64 locator/EOCD, central directory entries, and ZIP64 extended size/offset fields. It exposes method IDs, flags, CRC, compressed/uncompressed sizes, and local-header offsets, including traditional and strong-encryption flag detection. It rejects multi-disk archives rather than silently misreading them.
 
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
-```
-
-Requires C++20 and OpenSSL Crypto. The test suite uses a deterministic fake
-codec solely to test the checkpoint manager; it does not test LZMA, PPMd, 7z,
-or RAR decoding.
-
-
-## Added: libarchive extraction backend
-
-`ArchiveReader` now provides format auto-detection, entry listing, full-entry
-extraction, password configuration, and range reads. Range reads reopen the
-archive and discard bytes up to the requested offset. This is a correctness
-fallback, not random-access solid seeking.
-
-Capabilities depend on the installed libarchive build. Upstream documents ZIP,
-ZIP64, traditional PKZIP encryption, WinZip AES, ZIPX methods including BZIP2,
-Zstandard, PPMd, LZMA and XZ, plus 7z and RAR/RAR5 with format limitations:
-https://github.com/libarchive/libarchive
-
-This integration does not add decoder state serialization to libarchive.
-Therefore it does not meet the persistent solid 7z/RAR checkpoint requirement.
+This is metadata parsing only: local-header/data-descriptor validation, encrypted payload decoding, decompression, and solid codec checkpoints are separate unfinished work.
