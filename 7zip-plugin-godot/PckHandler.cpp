@@ -9,13 +9,23 @@
 //   file_count x { u32 len | char path[len] (NUL padded) | u64 offset | u64 size |
 //                  u8 md5[16] | [pack_version >= 2] u32 file_flags }
 //   file data at (file_base + offset)
+//
+// Encryption (Godot FileAccessEncrypted: AES-256-CFB128, key = script_encryption_key):
+//   * pack_flags & 1 : the directory entries are encrypted. file_count stays in clear; it is
+//                      followed by  u8 md5[16] | u64 length | u8 iv[16] | ciphertext (padded to 16).
+//   * file_flags & 1 : the file is stored as
+//                      "GDEC" | u8 md5[16] | u64 length | u8 iv[16] | ciphertext (padded to 16).
+// md5 is the MD5 of the plaintext: it is used to detect a wrong key.
+// The key (64 hex characters) is requested through 7-Zip's password prompt.
 
 #include "Common/MyWindows.h"
 #include "Common/MyCom.h"
 
 #include "Archive/IArchive.h"
+#include "IPassword.h"
 
 #include "PckHandler.h"
+#include "PckCrypto.h"
 
 #include <algorithm>
 #include <cstring>
@@ -26,7 +36,8 @@
 
 namespace {
 
-const UInt32 kMagic = 0x43504447; // "GDPC"
+const UInt32 kMagic = 0x43504447;    // "GDPC" (pack)
+const UInt32 kEncMagic = 0x43454447; // "GDEC" (encrypted file blob)
 const UInt32 kMaxVersion = 3;
 const UInt32 kDirEncrypted = 1;  // pack_flags
 const UInt32 kFileEncrypted = 1; // file_flags
@@ -84,8 +95,18 @@ class Reader
     IInStream *_stream;
     std::vector<Byte> _buf;
     size_t _pos, _len;
+    bool _memory;
 public:
-    explicit Reader(IInStream *s) : _stream(s), _buf(1 << 16), _pos(0), _len(0) {}
+    explicit Reader(IInStream *s) : _stream(s), _buf(1 << 16), _pos(0), _len(0), _memory(false) {}
+
+    // From now on, read from this decrypted buffer instead of the stream.
+    void SetMemory(std::vector<Byte> &data)
+    {
+        _buf.swap(data);
+        _pos = 0;
+        _len = _buf.size();
+        _memory = true;
+    }
 
     HRESULT Read(void *data, size_t size)
     {
@@ -94,6 +115,8 @@ public:
         {
             if (_pos == _len)
             {
+                if (_memory)
+                    return S_FALSE;
                 UInt32 n = 0;
                 PCK_TRY(_stream->Read(_buf.data(), (UInt32)_buf.size(), &n))
                 if (n == 0)
@@ -112,6 +135,21 @@ public:
     HRESULT Read32(UInt32 &v) { Byte b[4]; PCK_TRY(Read(b, 4)) v = Le32(b); return S_OK; }
     HRESULT Read64(UInt64 &v) { Byte b[8]; PCK_TRY(Read(b, 8)) v = Le64(b); return S_OK; }
 };
+
+HRESULT ReadExact(ISequentialInStream *s, void *data, size_t size)
+{
+    Byte *p = (Byte *)data;
+    while (size != 0)
+    {
+        UInt32 done = 0;
+        PCK_TRY(s->Read(p, (UInt32)std::min<size_t>(size, 1u << 30), &done))
+        if (done == 0)
+            return S_FALSE;
+        p += done;
+        size -= done;
+    }
+    return S_OK;
+}
 
 HRESULT WriteFull(ISequentialOutStream *s, const Byte *p, size_t size)
 {
@@ -138,9 +176,48 @@ Z7_CLASS_IMP_COM_1(CHandler, IInArchive)
     UInt32 _verMinor = 0;
     UInt32 _verPatch = 0;
     UInt64 _phySize = 0;
+    bool _dirEncrypted = false;
+    Byte _key[32] = {};
+    bool _haveKey = false;
+    bool _keyVerified = false; // key proven correct by the directory MD5
+
+    HRESULT AcquireKey(IUnknown *callback);
+    HRESULT ExtractEncrypted(const Item &item, ISequentialOutStream *out,
+        IArchiveExtractCallback *cb, std::vector<Byte> &buf, UInt64 &completed, Int32 &opRes);
 };
 
-Z7_COM7F_IMF(CHandler::Open(IInStream *stream, const UInt64 * /* maxCheckStartPosition */, IArchiveOpenCallback * /* callback */))
+// Asks 7-Zip for the password and parses it as a 256-bit hex key.
+// S_OK: key ready. S_FALSE: password is not a valid key. E_NOTIMPL: no password support.
+// Any other failure (E_ABORT when the user cancels) is returned as is.
+HRESULT CHandler::AcquireKey(IUnknown *callback)
+{
+    if (_haveKey)
+        return S_OK;
+    if (!callback)
+        return E_NOTIMPL;
+    CMyComPtr<ICryptoGetTextPassword> getPwd;
+    callback->QueryInterface(IID_ICryptoGetTextPassword, (void **)&getPwd);
+    if (!getPwd)
+        return E_NOTIMPL;
+
+    BSTR pwd = NULL;
+    const HRESULT hr = getPwd->CryptoGetTextPassword(&pwd);
+    if (hr != S_OK)
+    {
+        if (pwd)
+            ::SysFreeString(pwd);
+        return hr;
+    }
+    const std::wstring text(pwd ? pwd : L"");
+    if (pwd)
+        ::SysFreeString(pwd);
+    if (!PckCrypto::ParseHexKey(text, _key))
+        return S_FALSE;
+    _haveKey = true;
+    return S_OK;
+}
+
+Z7_COM7F_IMF(CHandler::Open(IInStream *stream, const UInt64 * /* maxCheckStartPosition */, IArchiveOpenCallback *callback))
 {
     Close();
 
@@ -168,8 +245,7 @@ Z7_COM7F_IMF(CHandler::Open(IInStream *stream, const UInt64 * /* maxCheckStartPo
     {
         PCK_TRY(r.Read32(packFlags))
         PCK_TRY(r.Read64(fileBase))
-        if (packFlags & kDirEncrypted)
-            return S_FALSE; // encrypted directory: unsupported
+        _dirEncrypted = (packFlags & kDirEncrypted) != 0;
         // PACK_REL_FILEBASE: base is relative to the pack start, which is offset 0 here.
     }
 
@@ -183,6 +259,37 @@ Z7_COM7F_IMF(CHandler::Open(IInStream *stream, const UInt64 * /* maxCheckStartPo
     PCK_TRY(r.Read32(numFiles))
     if (numFiles > (1u << 24))
         return S_FALSE;
+
+    if (_dirEncrypted)
+    {
+        const HRESULT hr = AcquireKey(callback);
+        if (hr != S_OK)
+        {
+            Close();
+            return (hr == S_FALSE || hr == E_NOTIMPL) ? S_FALSE : hr;
+        }
+
+        Byte dirMd5[16], dirIv[16];
+        UInt64 dirLen = 0;
+        PCK_TRY(r.Read(dirMd5, 16))
+        PCK_TRY(r.Read64(dirLen))
+        PCK_TRY(r.Read(dirIv, 16))
+        if (dirLen > fileSize)
+            return S_FALSE;
+        const UInt64 padded = (dirLen + 15) & ~(UInt64)15;
+        if (padded > fileSize)
+            return S_FALSE;
+
+        std::vector<Byte> dir((size_t)padded);
+        PCK_TRY(r.Read(dir.data(), dir.size()))
+        if (!PckCrypto::DecryptAndVerify(_key, dirIv, dirMd5, dir, dirLen))
+        {
+            Close(); // wrong key (or corrupt directory)
+            return S_FALSE;
+        }
+        _keyVerified = true;
+        r.SetMemory(dir);
+    }
 
     std::vector<Item> items;
     items.reserve(numFiles);
@@ -252,6 +359,10 @@ Z7_COM7F_IMF(CHandler::Close())
 {
     _phySize = 0;
     _packVersion = _verMajor = _verMinor = _verPatch = 0;
+    _dirEncrypted = false;
+    _haveKey = false;
+    _keyVerified = false;
+    std::memset(_key, 0, sizeof(_key));
     _items.clear();
     _stream.Release();
     return S_OK;
@@ -285,6 +396,10 @@ Z7_COM7F_IMF(CHandler::GetProperty(UInt32 index, PROPID propID, PROPVARIANT *val
             value->vt = VT_UI8;
             value->uhVal.QuadPart = item.size;
             break;
+        case kpidEncrypted:
+            value->vt = VT_BOOL;
+            value->boolVal = (item.flags & kFileEncrypted) ? VARIANT_TRUE : VARIANT_FALSE;
+            break;
         default:
             break;
     }
@@ -304,6 +419,8 @@ Z7_COM7F_IMF(CHandler::GetArchiveProperty(PROPID propID, PROPVARIANT *value))
             std::wstring s = L"Godot PCK v" + std::to_wstring(_packVersion) +
                 L" (engine " + std::to_wstring(_verMajor) + L"." +
                 std::to_wstring(_verMinor) + L"." + std::to_wstring(_verPatch) + L")";
+            if (_dirEncrypted)
+                s += L", encrypted directory";
             value->vt = VT_BSTR;
             value->bstrVal = ::SysAllocString(s.c_str());
             if (!value->bstrVal)
@@ -318,7 +435,7 @@ Z7_COM7F_IMF(CHandler::GetArchiveProperty(PROPID propID, PROPVARIANT *value))
 
 Z7_COM7F_IMF(CHandler::GetNumberOfProperties(UInt32 *numProps))
 {
-    *numProps = 3;
+    *numProps = 4;
     return S_OK;
 }
 
@@ -329,8 +446,9 @@ Z7_COM7F_IMF(CHandler::GetPropertyInfo(UInt32 index, BSTR *name, PROPID *propID,
         { kpidPath, VT_BSTR },
         { kpidSize, VT_UI8 },
         { kpidPackSize, VT_UI8 },
+        { kpidEncrypted, VT_BOOL },
     };
-    if (index >= 3)
+    if (index >= 4)
         return E_INVALIDARG;
     *name = NULL;
     *propID = k[index].id;
@@ -359,6 +477,80 @@ Z7_COM7F_IMF(CHandler::GetArchivePropertyInfo(UInt32 index, BSTR *name, PROPID *
     return S_OK;
 }
 
+// Streams one Godot-encrypted file ("GDEC" blob) to `out`, decrypting and checking the MD5.
+// Data errors are reported through `opRes`; only I/O / callback failures are returned.
+HRESULT CHandler::ExtractEncrypted(const Item &item, ISequentialOutStream *out,
+    IArchiveExtractCallback *cb, std::vector<Byte> &buf, UInt64 &completed, Int32 &opRes)
+{
+    PCK_TRY(_stream->Seek((Int64)item.offset, STREAM_SEEK_SET, NULL))
+
+    Byte hdr[44]; // "GDEC" | md5[16] | u64 length | iv[16]
+    HRESULT hr = ReadExact(_stream, hdr, sizeof(hdr));
+    if (hr == S_FALSE)
+    {
+        opRes = NArchive::NExtract::NOperationResult::kDataError;
+        return S_OK;
+    }
+    PCK_TRY(hr)
+    if (Le32(hdr) != kEncMagic)
+    {
+        opRes = NArchive::NExtract::NOperationResult::kDataError;
+        return S_OK;
+    }
+    const Byte *md5 = hdr + 4;
+    const UInt64 length = Le64(hdr + 20);
+    const Byte *iv = hdr + 28;
+
+    const UInt64 dataStart = item.offset + sizeof(hdr);
+    if (length > _phySize || dataStart > _phySize ||
+        ((length + 15) & ~(UInt64)15) > _phySize - dataStart)
+    {
+        opRes = NArchive::NExtract::NOperationResult::kDataError;
+        return S_OK;
+    }
+
+    PckCrypto::CfbDecryptor dec;
+    dec.Init(_key, iv);
+    PckCrypto::Md5 hash;
+
+    UInt64 cipherLeft = (length + 15) & ~(UInt64)15;
+    UInt64 plainLeft = length;
+    while (cipherLeft != 0)
+    {
+        const UInt32 want = (UInt32)std::min<UInt64>(cipherLeft, buf.size());
+        UInt32 got = 0;
+        PCK_TRY(_stream->Read(buf.data(), want, &got))
+        if (got == 0)
+        {
+            opRes = NArchive::NExtract::NOperationResult::kUnexpectedEnd;
+            return S_OK;
+        }
+        dec.Decrypt(buf.data(), got);
+        cipherLeft -= got;
+
+        const UInt32 take = (UInt32)std::min<UInt64>(got, plainLeft);
+        if (take != 0)
+        {
+            hash.Update(buf.data(), take);
+            if (out)
+                PCK_TRY(WriteFull(out, buf.data(), take))
+            plainLeft -= take;
+            completed += take;
+            PCK_TRY(cb->SetCompleted(&completed))
+        }
+    }
+
+    Byte digest[16];
+    hash.Final(digest);
+    if (std::memcmp(digest, md5, 16) != 0)
+    {
+        opRes = NArchive::NExtract::NOperationResult::kWrongPassword;
+        if (!_keyVerified)
+            _haveKey = false; // let the user type another key next time
+    }
+    return S_OK;
+}
+
 Z7_COM7F_IMF(CHandler::Extract(const UInt32 *indices, UInt32 numItems,
     Int32 testMode, IArchiveExtractCallback *extractCallback))
 {
@@ -369,9 +561,26 @@ Z7_COM7F_IMF(CHandler::Extract(const UInt32 *indices, UInt32 numItems,
         return S_OK;
 
     UInt64 totalSize = 0;
+    bool needKey = false;
     for (UInt32 i = 0; i < numItems; i++)
-        totalSize += _items[allFilesMode ? i : indices[i]].size;
+    {
+        const UInt32 index = allFilesMode ? i : indices[i];
+        if (index >= _items.size())
+            return E_INVALIDARG;
+        totalSize += _items[index].size;
+        if (_items[index].flags & kFileEncrypted)
+            needKey = true;
+    }
     PCK_TRY(extractCallback->SetTotal(totalSize))
+
+    // The directory was encrypted: the key is already known. Otherwise ask for it once.
+    HRESULT keyHr = S_OK;
+    if (needKey)
+    {
+        keyHr = AcquireKey(extractCallback);
+        if (keyHr != S_OK && keyHr != S_FALSE && keyHr != E_NOTIMPL)
+            return keyHr; // E_ABORT (cancel) or a real failure
+    }
 
     UInt64 completed = 0;
     std::vector<Byte> buf(1 << 16);
@@ -379,8 +588,6 @@ Z7_COM7F_IMF(CHandler::Extract(const UInt32 *indices, UInt32 numItems,
     for (UInt32 i = 0; i < numItems; i++)
     {
         const UInt32 index = allFilesMode ? i : indices[i];
-        if (index >= _items.size())
-            return E_INVALIDARG;
         const Item &item = _items[index];
 
         PCK_TRY(extractCallback->SetCompleted(&completed))
@@ -401,8 +608,12 @@ Z7_COM7F_IMF(CHandler::Extract(const UInt32 *indices, UInt32 numItems,
         Int32 opRes = NArchive::NExtract::NOperationResult::kOK;
         if (item.flags & kFileEncrypted)
         {
-            opRes = NArchive::NExtract::NOperationResult::kUnsupportedMethod;
-            completed += item.size;
+            if (keyHr == E_NOTIMPL)
+                opRes = NArchive::NExtract::NOperationResult::kUnsupportedMethod;
+            else if (!_haveKey)
+                opRes = NArchive::NExtract::NOperationResult::kWrongPassword;
+            else
+                PCK_TRY(ExtractEncrypted(item, out, extractCallback, buf, completed, opRes))
         }
         else
         {

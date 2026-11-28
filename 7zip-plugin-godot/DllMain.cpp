@@ -5,6 +5,7 @@
 #include "Common/MyCom.h"
 
 #include "Archive/IArchive.h"
+#include "IPassword.h" // defines IID_ICryptoGetTextPassword here (INITGUID TU)
 
 #include "PckHandler.h"
 
