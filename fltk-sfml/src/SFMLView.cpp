@@ -187,19 +187,21 @@ bool SFMLView::initialize(HWND parent)
     const std::string spritePath =
     std::string(ASSET_DIR) + "/sprite.png";
 
-    if (!texture.loadFromFile(spritePath))
-    {
-        std::cerr << "Could not load texture: "
-                  << spritePath << '\n';
+    const std::string spritePath =
+    std::string(ASSET_DIR) + "/sprite.png";
 
-        renderer.close();
-        DestroyWindow(childWindow);
-        childWindow = nullptr;
+	if (!texture.loadFromFile(spritePath))
+	{
+		std::cerr << "ERROR: Cannot load sprite: "
+				  << spritePath << '\n';
+	}
+	else
+	{
+		std::cout << "Sprite loaded successfully: "
+				  << spritePath << '\n';
 
-        return false;
-    }
-
-    sprite.setTexture(texture);
+		sprite.setTexture(texture);
+	}
     sprite.setPosition({100.f, 100.f});
 
     std::cout << "SFML HWND: " << childWindow << '\n';
@@ -328,11 +330,15 @@ void SFMLView::render()
     update(deltaTime);
 
     // Distinctive background to verify rendering.
-    renderer.clear(sf::Color(35, 39, 47));
+    renderer.clear(sf::Color::Red);
 
-    renderer.draw(sprite);
+	if (texture.getSize().x > 0 &&
+		texture.getSize().y > 0)
+	{
+		renderer.draw(sprite);
+	}
 
-    renderer.display();
+	renderer.display();
 }
 
 void SFMLView::setKey(int key, bool pressed)
