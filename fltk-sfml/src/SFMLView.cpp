@@ -1,92 +1,15 @@
-
 #include "SFMLView.hpp"
 
 #include <FL/Fl.H>
-#include <FL/platform.H>
+#include <FL/Fl_RGB_Image.H>
+#include <FL/fl_draw.H>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
 #include <iostream>
 #include <string>
-
-constexpr wchar_t SFMLView::WindowClassName[];
-
-ATOM SFMLView::registerWindowClass()
-{
-    static ATOM atom = []()
-    {
-        WNDCLASSEXW wc{};
-
-        wc.cbSize = sizeof(wc);
-
-        wc.style =
-            CS_OWNDC |
-            CS_HREDRAW |
-            CS_VREDRAW;
-
-        wc.lpfnWndProc = windowProc;
-
-        wc.hInstance = GetModuleHandleW(nullptr);
-
-        wc.hCursor = LoadCursorW(
-			nullptr,
-			MAKEINTRESOURCEW(32512)
-		);
-
-        wc.hbrBackground = nullptr;
-
-        wc.lpszClassName = WindowClassName;
-
-        ATOM result = RegisterClassExW(&wc);
-
-        if (!result &&
-            GetLastError() == ERROR_CLASS_ALREADY_EXISTS)
-        {
-            return static_cast<ATOM>(1);
-        }
-
-        return result;
-    }();
-
-    return atom;
-}
-
-LRESULT CALLBACK SFMLView::windowProc(
-    HWND hwnd,
-    UINT message,
-    WPARAM wParam,
-    LPARAM lParam
-)
-{
-    switch (message)
-    {
-        case WM_ERASEBKGND:
-            // SFML is responsible for painting this window.
-            return 1;
-
-        case WM_PAINT:
-        {
-            PAINTSTRUCT ps{};
-
-            BeginPaint(hwnd, &ps);
-            EndPaint(hwnd, &ps);
-
-            return 0;
-        }
-
-        case WM_SETFOCUS:
-            // Keep keyboard focus in the FLTK parent.
-            SetFocus(GetParent(hwnd));
-            return 0;
-
-        default:
-            return DefWindowProcW(
-                hwnd,
-                message,
-                wParam,
-                lParam
-            );
-    }
-}
 
 SFMLView::SFMLView(int x, int y, int w, int h)
     : Fl_Widget(x, y, w, h),
@@ -97,177 +20,154 @@ SFMLView::SFMLView(int x, int y, int w, int h)
 SFMLView::~SFMLView()
 {
     Fl::remove_timeout(timerCallback, this);
-
-    // Destroy the SFML context before destroying its HWND.
-    if (renderer.isOpen())
-        renderer.close();
-
-    if (childWindow)
-    {
-        DestroyWindow(childWindow);
-        childWindow = nullptr;
-    }
+    renderer.reset();
 }
 
-bool SFMLView::initialize(HWND parent)
+bool SFMLView::initialize()
 {
     if (initialized)
         return true;
 
-    if (!parent || !IsWindow(parent))
-    {
-        std::cerr << "Invalid FLTK parent HWND\n";
+    if (!createRenderTarget(w(), h()))
         return false;
-    }
-
-    if (!registerWindowClass())
-    {
-        std::cerr << "RegisterClassExW failed: "
-                  << GetLastError() << '\n';
-
-        return false;
-    }
-
-    // Create a dedicated native Win32 child window.
-    childWindow = CreateWindowExW(
-        0,
-        WindowClassName,
-        L"",
-        WS_CHILD |
-        WS_VISIBLE |
-        WS_CLIPSIBLINGS |
-        WS_CLIPCHILDREN,
-        x(),
-        y(),
-        std::max(1, w()),
-        std::max(1, h()),
-        parent,
-        nullptr,
-        GetModuleHandleW(nullptr),
-        nullptr
-    );
-
-    if (!childWindow)
-    {
-        std::cerr << "CreateWindowExW failed: "
-                  << GetLastError() << '\n';
-
-        return false;
-    }
-
-    // Attach SFML to the dedicated HWND.
-    renderer.create(
-        static_cast<sf::WindowHandle>(childWindow)
-    );
-
-    if (!renderer.isOpen())
-    {
-        std::cerr << "SFML failed to create its OpenGL window\n";
-
-        DestroyWindow(childWindow);
-        childWindow = nullptr;
-
-        return false;
-    }
-
-    if (!renderer.setActive(true))
-    {
-        std::cerr << "SFML could not activate OpenGL context\n";
-
-        renderer.close();
-        DestroyWindow(childWindow);
-        childWindow = nullptr;
-
-        return false;
-    }
-
-    renderer.setVerticalSyncEnabled(false);
-
-    // Use an absolute path relative to the project directory.
-    const std::string spritePath =
-    std::string(ASSET_DIR) + "/sprite.png";
 
     const std::string spritePath =
-    std::string(ASSET_DIR) + "/sprite.png";
+        std::string(ASSET_DIR) + "/sprite.png";
 
-	if (!texture.loadFromFile(spritePath))
-	{
-		std::cerr << "ERROR: Cannot load sprite: "
-				  << spritePath << '\n';
-		return;
-	}
-	else
-	{
-		std::cout << "Sprite loaded successfully: "
-				  << spritePath << '\n';
-	}
-	sprite.setTexture(texture, true);
-	sprite.setPosition({100.f, 100.f});
-	sprite.setScale({0.25f, 0.25f});
+    if (!texture.loadFromFile(spritePath))
+    {
+        std::cerr << "ERROR: Cannot load sprite: "
+                  << spritePath << '\n';
+        return false;
+    }
 
-	const auto bounds = sprite.getGlobalBounds();
+    // resetRect=true is important if the sprite was constructed before
+    // its texture was loaded: it updates the sprite's texture rectangle.
+    sprite.setTexture(texture, true);
+    sprite.setPosition({100.f, 100.f});
+    sprite.setScale({0.25f, 0.25f});
 
-	std::cout << "Sprite bounds: "
-			  << bounds.size.x << " x "
-			  << bounds.size.y << '\n';
-
-
-    std::cout << "SFML HWND: " << childWindow << '\n';
-
-    std::cout << "Texture: "
-              << texture.getSize().x << "x"
-              << texture.getSize().y << '\n';
-
-    std::cout << "Renderer: "
-              << renderer.getSize().x << "x"
-              << renderer.getSize().y << '\n';
+    const auto bounds = sprite.getGlobalBounds();
+    std::cout << "Sprite loaded: " << spritePath << '\n'
+              << "Texture: " << texture.getSize().x << 'x'
+              << texture.getSize().y << '\n'
+              << "Sprite bounds: " << bounds.size.x << 'x'
+              << bounds.size.y << '\n';
 
     initialized = true;
-
     previousFrame = std::chrono::steady_clock::now();
 
-    Fl::add_timeout(
-        1.0 / 60.0,
-        timerCallback,
-        this
-    );
+    // Render once immediately so the widget is not initially blank.
+    render();
 
+    Fl::add_timeout(1.0 / 60.0, timerCallback, this);
     return true;
+}
+
+bool SFMLView::createRenderTarget(int width, int height)
+{
+    const auto targetWidth = static_cast<unsigned>(std::max(1, width));
+    const auto targetHeight = static_cast<unsigned>(std::max(1, height));
+
+    try
+    {
+        // Recreate rather than resizing a native window. This is portable
+        // across Windows, X11/Wayland Linux builds, and macOS.
+        auto newRenderer = std::make_unique<sf::RenderTexture>(
+            sf::Vector2u{targetWidth, targetHeight}
+        );
+        renderer = std::move(newRenderer);
+        frameWidth = static_cast<int>(targetWidth);
+        frameHeight = static_cast<int>(targetHeight);
+        rgbPixels.resize(
+            static_cast<std::size_t>(frameWidth) *
+            static_cast<std::size_t>(frameHeight) * 3
+        );
+        return true;
+    }
+    catch (const std::exception& exception)
+    {
+        std::cerr << "Could not create SFML render texture: "
+                  << exception.what() << '\n';
+        renderer.reset();
+        return false;
+    }
 }
 
 void SFMLView::draw()
 {
-    if (!childWindow || !IsWindow(childWindow))
+    if (rgbPixels.empty() || frameWidth <= 0 || frameHeight <= 0)
+    {
+        fl_rectf(x(), y(), w(), h(), FL_DARK3);
         return;
+    }
 
-    // Synchronize the native child HWND with the FLTK widget.
-    SetWindowPos(
-        childWindow,
-        nullptr,
-        x(),
-        y(),
-        std::max(1, w()),
-        std::max(1, h()),
-        SWP_NOZORDER |
-        SWP_NOACTIVATE |
-        SWP_SHOWWINDOW
+    // SFML supplies RGBA pixels; FL_RGB_Image receives an RGB buffer.
+    Fl_RGB_Image image(
+        rgbPixels.data(),
+        frameWidth,
+        frameHeight,
+        3
     );
+    image.draw(x(), y(), w(), h());
+}
+
+int SFMLView::handle(int event)
+{
+    switch (event)
+    {
+        case FL_FOCUS:
+            setFocused(true);
+            return 1;
+
+        case FL_UNFOCUS:
+            setFocused(false);
+            return 1;
+
+        case FL_KEYDOWN:
+        case FL_SHORTCUT:
+        {
+            const int key = Fl::event_key();
+            if (key == FL_Left || key == FL_Right ||
+                key == FL_Up || key == FL_Down)
+            {
+                setKey(key, true);
+                return 1;
+            }
+            break;
+        }
+
+        case FL_KEYUP:
+        {
+            const int key = Fl::event_key();
+            if (key == FL_Left || key == FL_Right ||
+                key == FL_Up || key == FL_Down)
+            {
+                setKey(key, false);
+                return 1;
+            }
+            break;
+        }
+
+        case FL_PUSH:
+            take_focus();
+            return 1;
+
+        default:
+            break;
+    }
+
+    return Fl_Widget::handle(event);
 }
 
 void SFMLView::timerCallback(void* userdata)
 {
     auto* self = static_cast<SFMLView*>(userdata);
-
     if (!self->initialized)
         return;
 
     self->render();
-
-    Fl::repeat_timeout(
-        1.0 / 60.0,
-        timerCallback,
-        self
-    );
+    Fl::repeat_timeout(1.0 / 60.0, timerCallback, self);
 }
 
 void SFMLView::update(float deltaTime)
@@ -276,137 +176,102 @@ void SFMLView::update(float deltaTime)
         return;
 
     sf::Vector2f movement{0.f, 0.f};
-
-    if (left)
-        movement.x -= speed * deltaTime;
-
-    if (right)
-        movement.x += speed * deltaTime;
-
-    if (up)
-        movement.y -= speed * deltaTime;
-
-    if (down)
-        movement.y += speed * deltaTime;
+    if (left)  movement.x -= speed * deltaTime;
+    if (right) movement.x += speed * deltaTime;
+    if (up)    movement.y -= speed * deltaTime;
+    if (down)  movement.y += speed * deltaTime;
 
     sprite.move(movement);
 
     const sf::FloatRect bounds = sprite.getGlobalBounds();
-
-    const float maxX = std::max(
-        0.f,
-        static_cast<float>(renderer.getSize().x)
-            - bounds.size.x
-    );
-
-    const float maxY = std::max(
-        0.f,
-        static_cast<float>(renderer.getSize().y)
-            - bounds.size.y
-    );
+    const float maxX = std::max(0.f, static_cast<float>(frameWidth) - bounds.size.x);
+    const float maxY = std::max(0.f, static_cast<float>(frameHeight) - bounds.size.y);
 
     sf::Vector2f position = sprite.getPosition();
-
     position.x = std::clamp(position.x, 0.f, maxX);
     position.y = std::clamp(position.y, 0.f, maxY);
-
     sprite.setPosition(position);
+}
+
+void SFMLView::copyFrameToRgb()
+{
+    const sf::Image frame = renderer->getTexture().copyToImage();
+    const std::uint8_t* rgba = frame.getPixelsPtr();
+    if (!rgba)
+        return;
+
+    const std::size_t pixelCount =
+        static_cast<std::size_t>(frameWidth) *
+        static_cast<std::size_t>(frameHeight);
+
+    if (rgbPixels.size() != pixelCount * 3)
+        rgbPixels.resize(pixelCount * 3);
+
+    for (std::size_t i = 0; i < pixelCount; ++i)
+    {
+        rgbPixels[i * 3 + 0] = rgba[i * 4 + 0];
+        rgbPixels[i * 3 + 1] = rgba[i * 4 + 1];
+        rgbPixels[i * 3 + 2] = rgba[i * 4 + 2];
+    }
 }
 
 void SFMLView::render()
 {
-    if (!initialized || !renderer.isOpen())
+    if (!initialized || !renderer)
         return;
 
     const auto now = std::chrono::steady_clock::now();
-
-    float deltaTime =
-        std::chrono::duration<float>(
-            now - previousFrame
-        ).count();
-
+    float deltaTime = std::chrono::duration<float>(now - previousFrame).count();
     previousFrame = now;
-
     deltaTime = std::min(deltaTime, 0.05f);
-
-    if (!renderer.setActive(true))
-    {
-        std::cerr << "OpenGL context activation failed\n";
-        return;
-    }
 
     update(deltaTime);
 
-    // Distinctive background to verify rendering.
-    renderer.clear(sf::Color::Red);
+    renderer->clear(sf::Color(38, 42, 50));
+    renderer->draw(sprite);
+    renderer->display();
 
-    renderer.draw(sprite);
-
-    renderer.display();	
+    copyFrameToRgb();
+    redraw();
 }
 
 void SFMLView::setKey(int key, bool pressed)
 {
     switch (key)
     {
-        case FL_Left:
-            left = pressed;
-            break;
-
-        case FL_Right:
-            right = pressed;
-            break;
-
-        case FL_Up:
-            up = pressed;
-            break;
-
-        case FL_Down:
-            down = pressed;
-            break;
+        case FL_Left:  left = pressed; break;
+        case FL_Right: right = pressed; break;
+        case FL_Up:    up = pressed; break;
+        case FL_Down:  down = pressed; break;
+        default: break;
     }
 }
 
 void SFMLView::setFocused(bool value)
 {
     focused = value;
-
     if (!focused)
         clearKeys();
 }
 
 void SFMLView::clearKeys()
 {
-    left = false;
-    right = false;
-    up = false;
-    down = false;
+    left = right = up = down = false;
 }
 
-void SFMLView::resize(int x, int y, int w, int h)
+void SFMLView::resize(int x, int y, int width, int height)
 {
-    Fl_Widget::resize(x, y, w, h);
+    Fl_Widget::resize(x, y, width, height);
 
-    if (!childWindow || !IsWindow(childWindow))
+    if (!initialized)
         return;
 
-    SetWindowPos(
-        childWindow,
-        nullptr,
-        x,
-        y,
-        std::max(1, w),
-        std::max(1, h),
-        SWP_NOZORDER |
-        SWP_NOACTIVATE
-    );
+    if (width <= 0 || height <= 0)
+        return;
 
-    // Keep SFML's cached rendering dimensions synchronized.
-    if (renderer.isOpen())
-    {
-        renderer.setSize({
-            static_cast<unsigned>(std::max(1, w)),
-            static_cast<unsigned>(std::max(1, h))
-        });
-    }
+    if (width == frameWidth && height == frameHeight)
+        return;
+
+    if (createRenderTarget(width, height))
+        render();
 }

@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include <FL/Fl_Double_Window.H>
@@ -10,13 +9,10 @@ class MainWindow : public Fl_Double_Window
 {
 public:
     MainWindow(int w, int h, const char* title);
-
     ~MainWindow() override;
 
     bool initialize();
-
     int handle(int event) override;
-
     void resize(int x, int y, int w, int h) override;
 
 private:
@@ -24,10 +20,7 @@ private:
     SFMLView* view = nullptr;
 
     static MainWindow* activeWindow;
-
     static int globalEventHandler(int event);
-
     static void quitCallback(Fl_Widget*, void* userdata);
-
     static void aboutCallback(Fl_Widget*, void* userdata);
 };

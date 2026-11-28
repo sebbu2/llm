@@ -1,72 +1,54 @@
-
 #pragma once
-
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
 
 #include <FL/Fl_Widget.H>
 
 #include <SFML/Graphics.hpp>
 
-#include <windows.h>
-
 #include <chrono>
+#include <memory>
+#include <vector>
 
 class SFMLView : public Fl_Widget
 {
 public:
     SFMLView(int x, int y, int w, int h);
-
     ~SFMLView() override;
 
-    bool initialize(HWND parent);
+    // Initializes the off-screen SFML renderer and loads the sprite.
+    bool initialize();
 
-	void draw() override;
-
+    void draw() override;
+    int handle(int event) override;
     void resize(int x, int y, int w, int h) override;
 
     void setKey(int key, bool pressed);
-
     void setFocused(bool focused);
-
     void clearKeys();
 
 private:
-    HWND childWindow = nullptr;
-
-    sf::RenderWindow renderer;
-
+    std::unique_ptr<sf::RenderTexture> renderer;
     sf::Texture texture;
     sf::Sprite sprite;
 
+    // FLTK displays an RGB copy of the SFML render texture.
+    std::vector<unsigned char> rgbPixels;
+    int frameWidth = 0;
+    int frameHeight = 0;
+
     bool initialized = false;
     bool focused = false;
-
     bool left = false;
     bool right = false;
     bool up = false;
     bool down = false;
 
     float speed = 250.f;
-
-    std::chrono::steady_clock::time_point previousFrame;
-
-    static constexpr wchar_t WindowClassName[] =
-        L"FLTK_SFML_RenderSurface";
-
-    static ATOM registerWindowClass();
-
-    static LRESULT CALLBACK windowProc(
-        HWND hwnd,
-        UINT message,
-        WPARAM wParam,
-        LPARAM lParam
-    );
+    std::chrono::steady_clock::time_point previousFrame{};
 
     static void timerCallback(void* userdata);
 
-    void render();
-
+    bool createRenderTarget(int width, int height);
     void update(float deltaTime);
+    void render();
+    void copyFrameToRgb();
 };
