@@ -3,8 +3,10 @@
 set -e
 cd "$(dirname "$0")/.."
 python3 t/ref.py
+LIBS=""
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) LIBS="-loleaut32 -lole32 -luuid";; esac
 g++ -std=c++17 -O1 -DHAS_SEVENZIP_SDK=0 -Icompat -Isrc t/harness.cpp \
-    src/RgssContainer.cpp src/RpgCrypto.cpp src/DllMain.cpp src/ArchiveHandler.cpp -o t/h
+    src/RgssContainer.cpp src/RpgCrypto.cpp src/DllMain.cpp src/ArchiveHandler.cpp -o t/h $LIBS
 ./t/h formats
 for a in "a1.rgssad 1" "a2.rgss2a 2" "a3.rgss3a 3"; do set -- $a; ./t/h t/$1 $2 t/out_$1; done
 # RGSS2 with a \2 header byte (layout assumed identical to RGSS1)
