@@ -194,15 +194,21 @@ bool SFMLView::initialize(HWND parent)
 	{
 		std::cerr << "ERROR: Cannot load sprite: "
 				  << spritePath << '\n';
+		return;
 	}
 	else
 	{
 		std::cout << "Sprite loaded successfully: "
 				  << spritePath << '\n';
-
-		sprite.setTexture(texture);
 	}
-    sprite.setPosition({100.f, 100.f});
+	sprite.setTexture(texture);
+	sprite.setPosition({100.f, 100.f});
+	sprite.setScale({0.25f, 0.25f});
+
+	std::cout << "Sprite bounds: "
+			  << sprite.getGlobalBounds().size.x << " x "
+			  << sprite.getGlobalBounds().size.y << '\n';
+
 
     std::cout << "SFML HWND: " << childWindow << '\n';
 
@@ -332,13 +338,9 @@ void SFMLView::render()
     // Distinctive background to verify rendering.
     renderer.clear(sf::Color::Red);
 
-	if (texture.getSize().x > 0 &&
-		texture.getSize().y > 0)
-	{
-		renderer.draw(sprite);
-	}
+    renderer.draw(sprite);
 
-	renderer.display();
+    renderer.display();
 }
 
 void SFMLView::setKey(int key, bool pressed)
