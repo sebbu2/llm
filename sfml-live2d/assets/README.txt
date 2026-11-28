@@ -1,0 +1,1 @@
+Place your sprite PNG here as player.png.\n
