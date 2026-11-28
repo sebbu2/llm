@@ -1,10 +1,10 @@
-# RPG Maker Runtime Bridge Suite (v8)
+# RPG Maker Runtime Bridge Suite (v9)
 
 Includes two projects:
 1. **RpgMakerBridge** (`version.dll` proxy in C++20):
    - Exports all standard `version.dll` functions cleanly and forwards to `System32\version.dll` via `GetSystemDirectoryW`.
-   - Case-insensitive RGSS detection (`RGSS104E.dll`, `RGSS202E.dll`, `RGSS300.dll`, `RGSS301.dll`) for RPG Maker XP, VX, and VX Ace.
-   - Defaults fallback to RGSS when `nw.dll` / `node.dll` are absent.
+   - Detects RGSS (`RGSS104E.dll`, `RGSS202E.dll`, `RGSS300.dll`, `RGSS301.dll`) via `GetModuleHandleW` + case-insensitive module scan, and falls back to RGSS when `nw.dll` / `node.dll` are absent.
+   - Supports both `RGSSEval` / `RGSSGet*` / `RGSSError*` exports (used by `RGSS301.dll` builds that hide C Ruby symbols) and direct `rb_eval_string_protect` when exported.
    - Multi-client named pipe server (`\\.\pipe\RpgMakerBridge_<PID>`) with per-connection worker threads.
 2. **RpgMakerBridgeGui** (.NET 8 / WPF controller):
    - Fast concurrent pipe scanner across active pipes and processes.

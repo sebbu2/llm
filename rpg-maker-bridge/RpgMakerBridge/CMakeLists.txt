@@ -17,6 +17,10 @@ add_library(version SHARED
 target_include_directories(version PRIVATE src)
 target_link_libraries(version PRIVATE winhttp psapi ws2_32)
 
+if(MSVC)
+    target_compile_options(version PRIVATE /EHa)
+endif()
+
 set_target_properties(version PROPERTIES
     PREFIX ""
     OUTPUT_NAME "version"
