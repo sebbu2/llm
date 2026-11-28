@@ -22,6 +22,8 @@ public:
 
     bool initialize(HWND parent);
 
+	void draw() override;
+
     void resize(int x, int y, int w, int h) override;
 
     void setKey(int key, bool pressed);

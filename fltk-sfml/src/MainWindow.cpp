@@ -3,7 +3,7 @@
 
 #include <FL/Fl.H>
 #include <FL/fl_ask.H>
-#include <FL/win32.H>
+#include <FL/platform.H>
 
 #include <iostream>
 

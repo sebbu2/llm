@@ -2,6 +2,7 @@
 #include "SFMLView.hpp"
 
 #include <FL/Fl.H>
+#include <FL/platform.H>
 
 #include <algorithm>
 #include <iostream>
@@ -26,7 +27,10 @@ ATOM SFMLView::registerWindowClass()
 
         wc.hInstance = GetModuleHandleW(nullptr);
 
-        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hCursor = LoadCursorW(
+			nullptr,
+			MAKEINTRESOURCEW(32512)
+		);
 
         wc.hbrBackground = nullptr;
 
@@ -219,6 +223,25 @@ bool SFMLView::initialize(HWND parent)
     );
 
     return true;
+}
+
+void SFMLView::draw()
+{
+    if (!childWindow || !IsWindow(childWindow))
+        return;
+
+    // Synchronize the native child HWND with the FLTK widget.
+    SetWindowPos(
+        childWindow,
+        nullptr,
+        x(),
+        y(),
+        std::max(1, w()),
+        std::max(1, h()),
+        SWP_NOZORDER |
+        SWP_NOACTIVATE |
+        SWP_SHOWWINDOW
+    );
 }
 
 void SFMLView::timerCallback(void* userdata)
