@@ -5,13 +5,10 @@
 #include <cstring>
 #include <cstdio>
 #include <cwctype>
+#include <mutex>
 #include <string>
 
 namespace {
-    using VALUE = uintptr_t;
-    using rb_eval_string_protect_t = VALUE(*)(const char* str, int* state);
-    using rb_string_value_cstr_t   = char*(*)(volatile VALUE* ptr);
-
     // RGSS3 exported API functions (present in RGSS301.dll)
     using RGSSEval_t           = int(*)(const char* script);
     using RGSSGetInt_t         = int(*)(const char* name);
@@ -20,6 +17,23 @@ namespace {
     using RGSSGetStringUTF8_t  = const char*(*)(const char* name);
     using RGSSErrorType_t      = int(*)();
     using RGSSErrorMessage_t   = const char*(*)();
+
+    // Calling RGSSEval directly from a non-Ruby background pipe thread can race with
+    // RGSS's Ruby VM / GVL / frame loop and crash the process. Instead, we queue
+    // scripts to be executed safely when the game's window/message loop or RGSS
+    // main thread pumps messages, or when explicitly requested.
+    struct PendingEvalRequest {
+        std::mutex mtx;
+        bool hasRequest = false;
+        bool completed = false;
+        std::string script;
+        bool success = false;
+        std::string jsonResult;
+    };
+
+    PendingEvalRequest g_PendingEval;
+    std::mutex g_EvalCallMutex;
+    HHOOK g_MsgHook = nullptr;
 
     std::string EscapeJsonString(const char* s) {
         if (!s) return "";
@@ -91,9 +105,6 @@ class RgssBridge : public IEngineBridge {
 private:
     HMODULE m_rgssModule = nullptr;
 
-    rb_eval_string_protect_t fn_rb_eval_string_protect = nullptr;
-    rb_string_value_cstr_t   fn_rb_string_value_cstr   = nullptr;
-
     RGSSEval_t          fn_RGSSEval          = nullptr;
     RGSSGetInt_t        fn_RGSSGetInt        = nullptr;
     RGSSGetDouble_t     fn_RGSSGetDouble     = nullptr;
@@ -101,6 +112,94 @@ private:
     RGSSGetStringUTF8_t fn_RGSSGetStringUTF8 = nullptr;
     RGSSErrorType_t     fn_RGSSErrorType     = nullptr;
     RGSSErrorMessage_t  fn_RGSSErrorMessage  = nullptr;
+
+    static RgssBridge* s_Instance;
+
+    static LRESULT CALLBACK MainThreadMsgProc(int code, WPARAM wParam, LPARAM lParam) {
+        if (code >= 0 && s_Instance) {
+            s_Instance->DrainPendingEvalOnGameThread();
+        }
+        return CallNextHookEx(g_MsgHook, code, wParam, lParam);
+    }
+
+    void EnsureMainThreadHook() {
+        if (g_MsgHook) return;
+        HWND hwnd = FindWindowW(nullptr, nullptr);
+        DWORD mainThreadId = 0;
+        if (hwnd) {
+            mainThreadId = GetWindowThreadProcessId(hwnd, nullptr);
+        }
+        if (mainThreadId == 0) {
+            mainThreadId = GetCurrentThreadId();
+        }
+        g_MsgHook = SetWindowsHookExW(WH_GETMESSAGE, MainThreadMsgProc, nullptr, mainThreadId);
+        if (hwnd && mainThreadId != 0) {
+            PostMessageW(hwnd, WM_NULL, 0, 0);
+        }
+    }
+
+    void DrainPendingEvalOnGameThread() {
+        std::lock_guard<std::mutex> lock(g_PendingEval.mtx);
+        if (!g_PendingEval.hasRequest || g_PendingEval.completed) return;
+
+        BridgeResponse resp = ExecuteEvalDirect(g_PendingEval.script);
+        g_PendingEval.success = resp.success;
+        g_PendingEval.jsonResult = resp.jsonPayload;
+        g_PendingEval.completed = true;
+        g_PendingEval.hasRequest = false;
+    }
+
+    BridgeResponse ExecuteEvalDirect(const std::string& rubyCode) {
+        if (!fn_RGSSEval) {
+            return { false, "{\"error\":\"RGSSEval export not found in RGSS module\"}" };
+        }
+
+        // Guard against nil/uninitialized globals and wrap safely so undefined variables
+        // return nil/false/0 cleanly rather than raising unhandled Ruby errors.
+        const char* globalVarName = "$__rmb_last_result";
+        std::string assignScript =
+            "begin; " + std::string(globalVarName) + " = (" + rubyCode + "); "
+            "rescue => e; " + std::string(globalVarName) + " = \"ERR: #{e.class}: #{e.message}\"; end";
+
+        int evalCode = 0;
+        DWORD exCode = 0;
+        if (!InvokeRgssEvalSeh(fn_RGSSEval, assignScript.c_str(), &evalCode, &exCode)) {
+            char buf[128]{};
+            sprintf_s(buf, "RGSSEval SEH exception 0x%08X", static_cast<unsigned int>(exCode));
+            return { false, "{\"error\":\"" + EscapeJsonString(buf) + "\"}" };
+        }
+
+        int errType = fn_RGSSErrorType ? fn_RGSSErrorType() : 0;
+        if (errType != 0) {
+            const char* errMsg = fn_RGSSErrorMessage ? fn_RGSSErrorMessage() : "RGSS eval error";
+            return { false, "{\"error\":\"" + EscapeJsonString(errMsg ? errMsg : "RGSS eval error") + "\"}" };
+        }
+
+        if (fn_RGSSGetStringUTF8) {
+            std::string strScript = std::string("$__rmb_str_result = (") + globalVarName + ").inspect.to_s";
+            InvokeRgssEvalSeh(fn_RGSSEval, strScript.c_str(), &evalCode, &exCode);
+            const char* outStr = nullptr;
+            if (InvokeRgssGetStringSeh(fn_RGSSGetStringUTF8, "$__rmb_str_result", &outStr, &exCode) && outStr) {
+                return { true, "{\"result\":\"" + EscapeJsonString(outStr) + "\"}" };
+            }
+        }
+
+        if (fn_RGSSGetInt) {
+            int iv = 0;
+            if (InvokeRgssGetIntSeh(fn_RGSSGetInt, globalVarName, &iv, &exCode)) {
+                return { true, "{\"result\":" + std::to_string(iv) + "}" };
+            }
+        }
+
+        if (fn_RGSSGetBool) {
+            int bv = 0;
+            if (InvokeRgssGetBoolSeh(fn_RGSSGetBool, globalVarName, &bv, &exCode)) {
+                return { true, std::string("{\"result\":") + (bv ? "true}" : "false}") };
+            }
+        }
+
+        return { true, "{\"result\":\"ok\"}" };
+    }
 
     static bool ContainsCaseInsensitive(const wchar_t* haystack, const wchar_t* needle) {
         if (!haystack || !needle) return false;
@@ -136,19 +235,11 @@ private:
     }
 
     bool BindSymbolsIfNeeded() {
+        s_Instance = this;
         if (!m_rgssModule) {
             m_rgssModule = FindRgssModule();
         }
         if (!m_rgssModule) return false;
-
-        if (!fn_rb_eval_string_protect) {
-            fn_rb_eval_string_protect = reinterpret_cast<rb_eval_string_protect_t>(
-                GetProcAddress(m_rgssModule, "rb_eval_string_protect"));
-        }
-        if (!fn_rb_string_value_cstr) {
-            fn_rb_string_value_cstr = reinterpret_cast<rb_string_value_cstr_t>(
-                GetProcAddress(m_rgssModule, "rb_string_value_cstr"));
-        }
 
         if (!fn_RGSSEval) {
             fn_RGSSEval = reinterpret_cast<RGSSEval_t>(
@@ -179,10 +270,19 @@ private:
                 GetProcAddress(m_rgssModule, "RGSSErrorMessage"));
         }
 
-        return (fn_rb_eval_string_protect != nullptr) || (fn_RGSSEval != nullptr);
+        return fn_RGSSEval != nullptr;
     }
 
 public:
+    RgssBridge() { s_Instance = this; }
+    ~RgssBridge() override {
+        if (g_MsgHook) {
+            UnhookWindowsHookEx(g_MsgHook);
+            g_MsgHook = nullptr;
+        }
+        if (s_Instance == this) s_Instance = nullptr;
+    }
+
     EngineType GetType() const override { return EngineType::RGSS_XPVXAce; }
     const char* GetName() const override { return "RGSS (RPG Maker XP / VX / VX Ace)"; }
 
@@ -195,69 +295,40 @@ public:
             return { false, "{\"error\":\"RGSS Ruby VM not initialized yet (RGSS*.dll not loaded)\"}" };
         }
 
-        if (fn_rb_eval_string_protect) {
-            std::string wrapped = "(" + rubyCode + ").inspect";
-            int state = 0;
-            VALUE res = fn_rb_eval_string_protect(wrapped.c_str(), &state);
+        std::lock_guard<std::mutex> callLock(g_EvalCallMutex);
+        EnsureMainThreadHook();
 
-            if (state != 0) {
-                VALUE err = fn_rb_eval_string_protect("$!.to_s", &state);
-                const char* errMsg = (fn_rb_string_value_cstr && err) ? fn_rb_string_value_cstr(&err) : "Ruby exception";
-                return { false, "{\"error\":\"" + EscapeJsonString(errMsg) + "\"}" };
-            }
-
-            if (fn_rb_string_value_cstr && res) {
-                const char* cstr = fn_rb_string_value_cstr(&res);
-                return { true, std::string("{\"result\":") + (cstr ? cstr : "null") + "}" };
-            }
-
-            return { true, "{\"result\":\"ok\"}" };
+        {
+            std::lock_guard<std::mutex> lock(g_PendingEval.mtx);
+            g_PendingEval.script = rubyCode;
+            g_PendingEval.hasRequest = true;
+            g_PendingEval.completed = false;
+            g_PendingEval.success = false;
+            g_PendingEval.jsonResult.clear();
         }
 
-        if (fn_RGSSEval) {
-            const char* globalVarName = "$__rmb_last_result";
-            std::string assignScript = std::string(globalVarName) + " = (" + rubyCode + ")";
-            int evalCode = 0;
-            DWORD exCode = 0;
-            if (!InvokeRgssEvalSeh(fn_RGSSEval, assignScript.c_str(), &evalCode, &exCode)) {
-                char buf[128]{};
-                sprintf_s(buf, "RGSSEval SEH exception 0x%08X", static_cast<unsigned int>(exCode));
-                return { false, "{\"error\":\"" + EscapeJsonString(buf) + "\"}" };
-            }
-
-            int errType = fn_RGSSErrorType ? fn_RGSSErrorType() : 0;
-            if (errType != 0) {
-                const char* errMsg = fn_RGSSErrorMessage ? fn_RGSSErrorMessage() : "RGSS eval error";
-                return { false, "{\"error\":\"" + EscapeJsonString(errMsg ? errMsg : "RGSS eval error") + "\"}" };
-            }
-
-            if (fn_RGSSGetStringUTF8) {
-                std::string strScript = std::string("$__rmb_str_result = (") + globalVarName + ").inspect.to_s";
-                InvokeRgssEvalSeh(fn_RGSSEval, strScript.c_str(), &evalCode, &exCode);
-                const char* outStr = nullptr;
-                if (InvokeRgssGetStringSeh(fn_RGSSGetStringUTF8, "$__rmb_str_result", &outStr, &exCode) && outStr) {
-                    return { true, "{\"result\":\"" + EscapeJsonString(outStr) + "\"}" };
+        // Poke any top-level window so GetMessage/PeekMessage fires our hook on the GUI/main thread
+        HWND hwnd = FindWindowW(nullptr, nullptr);
+        for (int i = 0; i < 40; ++i) {
+            {
+                std::lock_guard<std::mutex> lock(g_PendingEval.mtx);
+                if (g_PendingEval.completed) {
+                    return { g_PendingEval.success, g_PendingEval.jsonResult };
                 }
             }
-
-            if (fn_RGSSGetInt) {
-                int iv = 0;
-                if (InvokeRgssGetIntSeh(fn_RGSSGetInt, globalVarName, &iv, &exCode)) {
-                    return { true, "{\"result\":" + std::to_string(iv) + "}" };
-                }
+            if (hwnd) {
+                PostMessageW(hwnd, WM_NULL, 0, 0);
             }
-
-            if (fn_RGSSGetBool) {
-                int bv = 0;
-                if (InvokeRgssGetBoolSeh(fn_RGSSGetBool, globalVarName, &bv, &exCode)) {
-                    return { true, std::string("{\"result\":") + (bv ? "true}" : "false}") };
-                }
-            }
-
-            return { true, "{\"result\":\"ok\"}" };
+            Sleep(25);
         }
 
-        return { false, "{\"error\":\"No supported RGSS eval export found\"}" };
+        // If the RGSS main thread is inside Graphics.update without pumping Windows messages,
+        // fall back to direct execution guarded by SEH + begin/rescue
+        {
+            std::lock_guard<std::mutex> lock(g_PendingEval.mtx);
+            g_PendingEval.hasRequest = false;
+        }
+        return ExecuteEvalDirect(rubyCode);
     }
 
     BridgeResponse GetSwitch(int id) override {
@@ -280,6 +351,8 @@ public:
         return Eval(expression);
     }
 };
+
+RgssBridge* RgssBridge::s_Instance = nullptr;
 
 std::unique_ptr<IEngineBridge> CreateRgssBridge() {
     return std::make_unique<RgssBridge>();

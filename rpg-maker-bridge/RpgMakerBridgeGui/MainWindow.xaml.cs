@@ -264,7 +264,7 @@ namespace RpgMakerBridgeGui
                 string raw = await SendPipeCommandAsync("EVAL ($data_system && $data_system.variables ? $data_system.variables.size - 1 : 0)");
                 string? val = ExtractUnwrappedValue(raw);
                 if (int.TryParse(val, out int total))
-                    VarCountLabel.Text = $"Total Variables in Database ($data_system.variables): {total}";
+                    VarCountLabel.Text = $"Total Variables in Database ($dataSystem.variables): {total}";
             }
         }
 
