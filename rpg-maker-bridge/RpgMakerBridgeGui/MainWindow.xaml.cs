@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.IO.Pipes;
 using System.Linq;
 using System.Text;
@@ -141,28 +142,61 @@ namespace RpgMakerBridgeGui
 
         private async Task ScanActivePipesAsync()
         {
-            StatusFooter.Text = "Scanning running processes for RpgMakerBridge_<PID> pipes...";
+            StatusFooter.Text = "Scanning active RpgMakerBridge pipes...";
             var foundTargets = new List<PipeTarget>();
             int selfPid = Environment.ProcessId;
 
-            foreach (var proc in Process.GetProcesses())
+            var candidatePids = new HashSet<int>();
+            try
             {
-                if (proc.Id == selfPid) continue;
-                string procName = "process.exe";
-                try { procName = proc.ProcessName + ".exe"; }
-                catch { continue; }
+                foreach (var p in Directory.GetFiles(@"\\.\pipe\"))
+                {
+                    const string prefix = @"\\.\pipe\RpgMakerBridge_";
+                    if (p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+                        int.TryParse(p.Substring(prefix.Length), out int pid) &&
+                        pid != selfPid)
+                    {
+                        candidatePids.Add(pid);
+                    }
+                }
+            }
+            catch { }
 
-                string engineJson = await SendPipeCommandAsync("ENGINE", proc.Id, connectTimeoutMs: 120);
+            if (candidatePids.Count == 0)
+            {
+                foreach (var proc in Process.GetProcesses())
+                {
+                    if (proc.Id != selfPid)
+                        candidatePids.Add(proc.Id);
+                }
+            }
+
+            int timeoutMs = candidatePids.Count > 50 ? 25 : 100;
+
+            var tasks = candidatePids.Select(async pid =>
+            {
+                string procName = "Game.exe";
+                try { procName = Process.GetProcessById(pid).ProcessName + ".exe"; }
+                catch { return null; }
+
+                string engineJson = await SendPipeCommandAsync("ENGINE", pid, connectTimeoutMs: timeoutMs);
                 string? engineName = ParseJsonField(engineJson, "engine");
                 if (!string.IsNullOrEmpty(engineName))
                 {
-                    foundTargets.Add(new PipeTarget
+                    return new PipeTarget
                     {
-                        Pid = proc.Id,
+                        Pid = pid,
                         ProcessName = procName,
                         EngineInfo = engineName
-                    });
+                    };
                 }
+                return null;
+            });
+
+            var results = await Task.WhenAll(tasks);
+            foreach (var r in results)
+            {
+                if (r != null) foundTargets.Add(r);
             }
 
             PipeComboBox.ItemsSource = foundTargets;

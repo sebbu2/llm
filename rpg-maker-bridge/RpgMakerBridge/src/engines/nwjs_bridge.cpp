@@ -33,7 +33,7 @@ private:
         HINTERNET hSession = WinHttpOpen(L"RpgMakerBridge/1.0", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
         if (!hSession) return false;
 
-        WinHttpSetTimeouts(hSession, 400, 400, 600, 600);
+        WinHttpSetTimeouts(hSession, 250, 250, 400, 400);
         HINTERNET hConnect = WinHttpConnect(hSession, L"127.0.0.1", static_cast<INTERNET_PORT>(m_debugPort), 0);
         if (!hConnect) { WinHttpCloseHandle(hSession); return false; }
 
@@ -67,13 +67,14 @@ private:
     }
 
     std::string SendCdpEvaluate(const std::string& jsCode) {
+        RefreshBridgeCommandLineHooks();
         if (m_wsPath.empty() && !DiscoverTargetPage()) {
             return "{\"error\":\"CDP target not ready (ensure NW.js launched with --remote-debugging-port=9222)\"}";
         }
 
         HINTERNET hSession = WinHttpOpen(L"RpgMakerBridge/1.0", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
         if (!hSession) return "{\"error\":\"WinHttpOpen failed\"}";
-        WinHttpSetTimeouts(hSession, 500, 500, 800, 800);
+        WinHttpSetTimeouts(hSession, 400, 400, 600, 600);
 
         HINTERNET hConnect = WinHttpConnect(hSession, L"127.0.0.1", static_cast<INTERNET_PORT>(m_debugPort), 0);
         if (!hConnect) { WinHttpCloseHandle(hSession); return "{\"error\":\"WinHttpConnect failed\"}"; }
@@ -147,7 +148,7 @@ public:
         if (GetModuleHandleW(L"nw.dll") == nullptr && GetModuleHandleW(L"node.dll") == nullptr) {
             return false;
         }
-        return DiscoverTargetPage();
+        return true;
     }
 
     BridgeResponse Eval(const std::string& code) override {

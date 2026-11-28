@@ -35,3 +35,4 @@ public:
 std::unique_ptr<IEngineBridge> CreateNwjsBridge();
 std::unique_ptr<IEngineBridge> CreateRgssBridge();
 std::unique_ptr<IEngineBridge> CreateRm2kBridge();
+void RefreshBridgeCommandLineHooks();
