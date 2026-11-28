@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.IO;
 using System.IO.Pipes;
 using System.Linq;
 using System.Text;
@@ -29,7 +28,13 @@ namespace RpgMakerBridgeGui
     public class SwitchItem : INotifyPropertyChanged
     {
         private bool _state;
+        private string _name = "";
         public int Id { get; set; }
+        public string Name
+        {
+            get => _name;
+            set { _name = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Name))); }
+        }
         public bool State
         {
             get => _state;
@@ -47,16 +52,38 @@ namespace RpgMakerBridgeGui
     public class VariableItem : INotifyPropertyChanged
     {
         private string _value = "0";
+        private string _name = "";
         public int Id { get; set; }
+        public string Name
+        {
+            get => _name;
+            set { _name = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Name))); }
+        }
         public string Value
         {
             get => _value;
+            set { _value = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Value))); }
+        }
+        public event PropertyChangedEventHandler? PropertyChanged;
+    }
+
+    public class SelfSwitchEntry : INotifyPropertyChanged
+    {
+        private bool _state;
+        public string MapId { get; set; } = "";
+        public string EventId { get; set; } = "";
+        public string Key { get; set; } = "A";
+        public bool State
+        {
+            get => _state;
             set
             {
-                _value = value;
-                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Value)));
+                _state = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(State)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StateText)));
             }
         }
+        public string StateText => State ? "ON (true)" : "OFF (false)";
         public event PropertyChangedEventHandler? PropertyChanged;
     }
 
@@ -65,6 +92,7 @@ namespace RpgMakerBridgeGui
         private PipeTarget? _currentTarget;
         private readonly ObservableCollection<SwitchItem> _switches = new();
         private readonly ObservableCollection<VariableItem> _variables = new();
+        private readonly ObservableCollection<SelfSwitchEntry> _selfSwitches = new();
         private readonly List<string> _commandHistory = new();
         private int _historyIndex = -1;
 
@@ -73,10 +101,11 @@ namespace RpgMakerBridgeGui
             InitializeComponent();
             SwitchesGrid.ItemsSource = _switches;
             VariablesGrid.ItemsSource = _variables;
+            SelfSwitchesGrid.ItemsSource = _selfSwitches;
             Loaded += async (_, _) => await ScanActivePipesAsync();
         }
 
-        private async Task<string> SendPipeCommandAsync(string command, int? overridePid = null)
+        private async Task<string> SendPipeCommandAsync(string command, int? overridePid = null, int connectTimeoutMs = 1500)
         {
             int? pid = overridePid ?? _currentTarget?.Pid;
             if (pid == null)
@@ -89,7 +118,7 @@ namespace RpgMakerBridgeGui
                 try
                 {
                     using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
-                    client.Connect(1500);
+                    client.Connect(connectTimeoutMs);
 
                     byte[] reqBytes = Encoding.UTF8.GetBytes(command);
                     client.Write(reqBytes, 0, reqBytes.Length);
@@ -112,44 +141,24 @@ namespace RpgMakerBridgeGui
 
         private async Task ScanActivePipesAsync()
         {
-            StatusFooter.Text = "Scanning \\\\.\\pipe\\ for RpgMakerBridge_* instances...";
+            StatusFooter.Text = "Scanning running processes for RpgMakerBridge_<PID> pipes...";
             var foundTargets = new List<PipeTarget>();
+            int selfPid = Environment.ProcessId;
 
-            string[] pipes = Array.Empty<string>();
-            try
+            foreach (var proc in Process.GetProcesses())
             {
-                pipes = Directory.GetFiles(@"\\.\pipe\");
-            }
-            catch
-            {
-                var candidates = Process.GetProcesses()
-                    .Where(p => p.ProcessName.Contains("Game", StringComparison.OrdinalIgnoreCase) ||
-                                p.ProcessName.Contains("RPG_RT", StringComparison.OrdinalIgnoreCase) ||
-                                p.ProcessName.Contains("Player", StringComparison.OrdinalIgnoreCase));
-                pipes = candidates.Select(p => $@"\\.\pipe\RpgMakerBridge_{p.Id}").ToArray();
-            }
+                if (proc.Id == selfPid) continue;
+                string procName = "process.exe";
+                try { procName = proc.ProcessName + ".exe"; }
+                catch { continue; }
 
-            foreach (var pipePath in pipes)
-            {
-                const string prefix = @"\\.\pipe\RpgMakerBridge_";
-                if (!pipePath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                if (int.TryParse(pipePath.Substring(prefix.Length), out int pid))
+                string engineJson = await SendPipeCommandAsync("ENGINE", proc.Id, connectTimeoutMs: 120);
+                string? engineName = ParseJsonField(engineJson, "engine");
+                if (!string.IsNullOrEmpty(engineName))
                 {
-                    string procName = "Exited";
-                    try
-                    {
-                        procName = Process.GetProcessById(pid).ProcessName + ".exe";
-                    }
-                    catch { continue; }
-
-                    string engineJson = await SendPipeCommandAsync("ENGINE", pid);
-                    string engineName = ParseJsonField(engineJson, "engine") ?? "Active Bridge";
-
                     foundTargets.Add(new PipeTarget
                     {
-                        Pid = pid,
+                        Pid = proc.Id,
                         ProcessName = procName,
                         EngineInfo = engineName
                     });
@@ -166,7 +175,7 @@ namespace RpgMakerBridgeGui
             {
                 _currentTarget = null;
                 UpdateConnectionUi(false, "No Bridge Found");
-                StatusFooter.Text = "No active RpgMakerBridge pipes detected. Ensure version.dll is beside Game.exe.";
+                StatusFooter.Text = "No active RpgMakerBridge pipes detected. Ensure version.dll is beside Game.exe or use Connect PID.";
             }
         }
 
@@ -187,35 +196,91 @@ namespace RpgMakerBridgeGui
             AppendLog(FormatOutput(response));
         }
 
-        private async void FetchSwitchesBtn_Click(object sender, RoutedEventArgs e)
+        private async Task RefreshSwitchCountsAsync()
         {
             if (_currentTarget == null) return;
+            if (IsNwjs)
+            {
+                string raw = await SendPipeCommandAsync("EVAL JSON.stringify($dataSystem && $dataSystem.switches ? $dataSystem.switches.length - 1 : 0)");
+                string? val = ExtractUnwrappedValue(raw);
+                if (int.TryParse(val, out int total))
+                    SwitchCountLabel.Text = $"Total Switches in Database ($dataSystem.switches): {total}";
+            }
+            else if (IsRgss)
+            {
+                string raw = await SendPipeCommandAsync("EVAL ($data_system && $data_system.switches ? $data_system.switches.size - 1 : 0).inspect");
+                string? val = ExtractUnwrappedValue(raw);
+                if (int.TryParse(val, out int total))
+                    SwitchCountLabel.Text = $"Total Switches in Database ($data_system.switches): {total}";
+            }
+        }
+
+        private async Task RefreshVariableCountsAsync()
+        {
+            if (_currentTarget == null) return;
+            if (IsNwjs)
+            {
+                string raw = await SendPipeCommandAsync("EVAL JSON.stringify($dataSystem && $dataSystem.variables ? $dataSystem.variables.length - 1 : 0)");
+                string? val = ExtractUnwrappedValue(raw);
+                if (int.TryParse(val, out int total))
+                    VarCountLabel.Text = $"Total Variables in Database ($dataSystem.variables): {total}";
+            }
+            else if (IsRgss)
+            {
+                string raw = await SendPipeCommandAsync("EVAL ($data_system && $data_system.variables ? $data_system.variables.size - 1 : 0).inspect");
+                string? val = ExtractUnwrappedValue(raw);
+                if (int.TryParse(val, out int total))
+                    VarCountLabel.Text = $"Total Variables in Database ($data_system.variables): {total}";
+            }
+        }
+
+        private async void FetchAllSwitchesBtn_Click(object sender, RoutedEventArgs e)
+        {
+            SwitchStartBox.Text = "1";
+            SwitchCountBox.Text = "200";
+            await LoadSwitchesAsync(1, 200);
+        }
+
+        private async void FetchSwitchesBtn_Click(object sender, RoutedEventArgs e)
+        {
             if (!int.TryParse(SwitchStartBox.Text, out int start) || !int.TryParse(SwitchCountBox.Text, out int count))
                 return;
+            await LoadSwitchesAsync(Math.Max(1, start), Math.Clamp(count, 1, 200));
+        }
 
+        private async Task LoadSwitchesAsync(int start, int count)
+        {
+            if (_currentTarget == null) return;
             _switches.Clear();
-            count = Math.Clamp(count, 1, 200);
+            await RefreshSwitchCountsAsync();
 
             if (IsNwjs)
             {
-                string js = $"EVAL JSON.stringify(Array.from({{length:{count}}}, (_,i)=>Boolean($gameSwitches.value({start}+i))))";
+                string js = "EVAL JSON.stringify(Array.from({length:" + count + "}, (_,i)=>{ const id=" + start + "+i; return { id, name: ($dataSystem && $dataSystem.switches && $dataSystem.switches[id]) || '', value: Boolean($gameSwitches && $gameSwitches.value(id)) }; }))";
                 string raw = await SendPipeCommandAsync(js);
-                var arr = ExtractJsonArrayFromCdpOrRaw(raw);
-                for (int i = 0; i < count; i++)
+                using var items = ParseJsonElementArrayFromResponse(raw);
+                if (items != null)
                 {
-                    bool val = i < arr.Count && arr[i].Equals("true", StringComparison.OrdinalIgnoreCase);
-                    _switches.Add(new SwitchItem { Id = start + i, State = val });
+                    foreach (var el in items)
+                    {
+                        int id = el.TryGetProperty("id", out var pId) ? pId.GetInt32() : start;
+                        string name = el.TryGetProperty("name", out var pName) ? (pName.GetString() ?? "") : "";
+                        bool val = el.TryGetProperty("value", out var pVal) && pVal.ValueKind == JsonValueKind.True;
+                        _switches.Add(new SwitchItem { Id = id, Name = name, State = val });
+                    }
                 }
             }
             else if (IsRgss)
             {
-                string rb = $"EVAL ({start}...{start + count}).map{{|i| $game_switches[i] ? true : false }}.inspect";
+                string rb = "EVAL (" + start + "..." + (start + count) + ").map{|i| { id: i, name: (($data_system && $data_system.switches && $data_system.switches[i]) || '').to_s, value: ($game_switches ? !!$game_switches[i] : false) } }.inspect";
                 string raw = await SendPipeCommandAsync(rb);
-                var tokens = ParseRubyArrayTokens(raw);
+                AppendLog(FormatOutput(raw));
                 for (int i = 0; i < count; i++)
                 {
-                    bool val = i < tokens.Count && tokens[i] == "true";
-                    _switches.Add(new SwitchItem { Id = start + i, State = val });
+                    int id = start + i;
+                    string sRaw = await SendPipeCommandAsync($"EVAL ($game_switches ? !!$game_switches[{id}] : false).inspect");
+                    bool val = (ExtractUnwrappedValue(sRaw) ?? "").Trim() == "true";
+                    _switches.Add(new SwitchItem { Id = id, Name = "", State = val });
                 }
             }
             else
@@ -225,11 +290,11 @@ namespace RpgMakerBridgeGui
                     int id = start + i;
                     string raw = await SendPipeCommandAsync($"SWITCH[{id}]");
                     bool val = raw.Contains("true", StringComparison.OrdinalIgnoreCase);
-                    _switches.Add(new SwitchItem { Id = id, State = val });
+                    _switches.Add(new SwitchItem { Id = id, Name = "", State = val });
                 }
             }
 
-            StatusFooter.Text = $"Loaded {count} switches starting at #{start}.";
+            StatusFooter.Text = $"Loaded {_switches.Count} switches starting at #{start}.";
         }
 
         private async Task SetSwitchStateAsync(SwitchItem item, bool newState)
@@ -260,33 +325,50 @@ namespace RpgMakerBridgeGui
                 await SetSwitchStateAsync(item, !item.State);
         }
 
+        private async void FetchAllVarsBtn_Click(object sender, RoutedEventArgs e)
+        {
+            VarStartBox.Text = "1";
+            VarCountBox.Text = "200";
+            await LoadVariablesAsync(1, 200);
+        }
+
         private async void FetchVarsBtn_Click(object sender, RoutedEventArgs e)
         {
-            if (_currentTarget == null) return;
             if (!int.TryParse(VarStartBox.Text, out int start) || !int.TryParse(VarCountBox.Text, out int count))
                 return;
+            await LoadVariablesAsync(Math.Max(1, start), Math.Clamp(count, 1, 200));
+        }
 
+        private async Task LoadVariablesAsync(int start, int count)
+        {
+            if (_currentTarget == null) return;
             _variables.Clear();
-            count = Math.Clamp(count, 1, 200);
+            await RefreshVariableCountsAsync();
 
             if (IsNwjs)
             {
-                string js = $"EVAL JSON.stringify(Array.from({{length:{count}}}, (_,i)=>$gameVariables.value({start}+i)))";
+                string js = "EVAL JSON.stringify(Array.from({length:" + count + "}, (_,i)=>{ const id=" + start + "+i; const v = ($gameVariables && $gameVariables.value(id)); return { id, name: ($dataSystem && $dataSystem.variables && $dataSystem.variables[id]) || '', value: v === undefined || v === null ? 0 : v }; }))";
                 string raw = await SendPipeCommandAsync(js);
-                var arr = ExtractJsonArrayFromCdpOrRaw(raw);
-                for (int i = 0; i < count; i++)
+                using var items = ParseJsonElementArrayFromResponse(raw);
+                if (items != null)
                 {
-                    _variables.Add(new VariableItem { Id = start + i, Value = i < arr.Count ? arr[i] : "0" });
+                    foreach (var el in items)
+                    {
+                        int id = el.TryGetProperty("id", out var pId) ? pId.GetInt32() : start;
+                        string name = el.TryGetProperty("name", out var pName) ? (pName.GetString() ?? "") : "";
+                        string valStr = el.TryGetProperty("value", out var pVal) ? pVal.ToString() : "0";
+                        _variables.Add(new VariableItem { Id = id, Name = name, Value = valStr });
+                    }
                 }
             }
             else if (IsRgss)
             {
-                string rb = $"EVAL ({start}...{start + count}).map{{|i| $game_variables[i] }}.inspect";
-                string raw = await SendPipeCommandAsync(rb);
-                var tokens = ParseRubyArrayTokens(raw);
                 for (int i = 0; i < count; i++)
                 {
-                    _variables.Add(new VariableItem { Id = start + i, Value = i < tokens.Count ? tokens[i] : "0" });
+                    int id = start + i;
+                    string vRaw = await SendPipeCommandAsync($"EVAL ($game_variables ? ($game_variables[{id}] || 0) : 0).inspect");
+                    string valStr = ExtractUnwrappedValue(vRaw) ?? "0";
+                    _variables.Add(new VariableItem { Id = id, Name = "", Value = valStr });
                 }
             }
             else
@@ -296,11 +378,11 @@ namespace RpgMakerBridgeGui
                     int id = start + i;
                     string raw = await SendPipeCommandAsync($"VAR[{id}]");
                     string val = ParseJsonField(raw, "value") ?? "0";
-                    _variables.Add(new VariableItem { Id = id, Value = val });
+                    _variables.Add(new VariableItem { Id = id, Name = "", Value = val });
                 }
             }
 
-            StatusFooter.Text = $"Loaded {count} variables starting at #{start}.";
+            StatusFooter.Text = $"Loaded {_variables.Count} variables starting at #{start}.";
         }
 
         private async void WriteVar_Click(object sender, RoutedEventArgs e)
@@ -313,6 +395,38 @@ namespace RpgMakerBridgeGui
                        : $"VAR[{item.Id}]={item.Value}";
 
             await ExecuteAndLogAsync(cmd);
+        }
+
+        private async void ListSelfSwitches_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentTarget == null) return;
+            _selfSwitches.Clear();
+
+            if (IsNwjs)
+            {
+                string js = "EVAL JSON.stringify(Object.entries(($gameSelfSwitches && $gameSelfSwitches._data) || {}).map(([k, v]) => { const parts = k.split(','); return { mapId: parts[0] || '', eventId: parts[1] || '', key: parts[2] || '', value: Boolean(v) }; }))";
+                string raw = await SendPipeCommandAsync(js);
+                using var items = ParseJsonElementArrayFromResponse(raw);
+                if (items != null)
+                {
+                    foreach (var el in items)
+                    {
+                        _selfSwitches.Add(new SelfSwitchEntry
+                        {
+                            MapId = el.TryGetProperty("mapId", out var pM) ? pM.ToString() : "",
+                            EventId = el.TryGetProperty("eventId", out var pE) ? pE.ToString() : "",
+                            Key = el.TryGetProperty("key", out var pK) ? (pK.GetString() ?? "") : "",
+                            State = el.TryGetProperty("value", out var pV) && pV.ValueKind == JsonValueKind.True
+                        });
+                    }
+                }
+                StatusFooter.Text = $"Listed {_selfSwitches.Count} active self-switches.";
+            }
+            else if (IsRgss)
+            {
+                string rb = "EVAL ($game_self_switches ? $game_self_switches.instance_variable_get(:@data) : {}).inspect";
+                await ExecuteAndLogAsync(rb);
+            }
         }
 
         private async void ReadSelfSwitch_Click(object sender, RoutedEventArgs e)
@@ -332,8 +446,30 @@ namespace RpgMakerBridgeGui
         {
             string m = SelfMapIdBox.Text, ev = SelfEventIdBox.Text;
             string k = (SelfKeyBox.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "A";
-            string val = state ? "true" : "false";
+            await ApplySelfSwitchValueAsync(m, ev, k, state);
+        }
 
+        private async void RowSelfSwitchOn_Click(object sender, RoutedEventArgs e)
+        {
+            if (((FrameworkElement)sender).DataContext is SelfSwitchEntry entry)
+            {
+                entry.State = true;
+                await ApplySelfSwitchValueAsync(entry.MapId, entry.EventId, entry.Key, true);
+            }
+        }
+
+        private async void RowSelfSwitchOff_Click(object sender, RoutedEventArgs e)
+        {
+            if (((FrameworkElement)sender).DataContext is SelfSwitchEntry entry)
+            {
+                entry.State = false;
+                await ApplySelfSwitchValueAsync(entry.MapId, entry.EventId, entry.Key, false);
+            }
+        }
+
+        private async Task ApplySelfSwitchValueAsync(string m, string ev, string k, bool state)
+        {
+            string val = state ? "true" : "false";
             string cmd = IsNwjs ? $"EVAL $gameSelfSwitches.setValue([{m}, {ev}, '{k}'], {val})"
                        : $"EVAL $game_self_switches[[{m}, {ev}, '{k}']] = {val}";
             await ExecuteAndLogAsync(cmd);
@@ -483,45 +619,39 @@ namespace RpgMakerBridgeGui
             return null;
         }
 
-        private static List<string> ExtractJsonArrayFromCdpOrRaw(string raw)
+        private static string? ExtractUnwrappedValue(string raw)
         {
-            var list = new List<string>();
             try
             {
                 using var doc = JsonDocument.Parse(raw);
-                string? inner = null;
-                if (doc.RootElement.TryGetProperty("result", out var res1) &&
-                    res1.TryGetProperty("result", out var res2) &&
-                    res2.TryGetProperty("value", out var valProp))
+                if (doc.RootElement.TryGetProperty("result", out var res1))
                 {
-                    inner = valProp.GetString();
-                }
-
-                if (!string.IsNullOrEmpty(inner))
-                {
-                    using var innerDoc = JsonDocument.Parse(inner);
-                    if (innerDoc.RootElement.ValueKind == JsonValueKind.Array)
+                    if (res1.ValueKind == JsonValueKind.Object &&
+                        res1.TryGetProperty("result", out var res2) &&
+                        res2.TryGetProperty("value", out var valProp))
                     {
-                        foreach (var el in innerDoc.RootElement.EnumerateArray())
-                            list.Add(el.ToString());
+                        return valProp.ToString();
                     }
+                    return res1.ToString();
                 }
             }
             catch { }
-            return list;
+            return null;
         }
 
-        private static List<string> ParseRubyArrayTokens(string raw)
+        private static JsonDocument? ParseJsonElementArrayFromResponse(string raw)
         {
-            int start = raw.IndexOf('[');
-            int end = raw.LastIndexOf(']');
-            if (start < 0 || end <= start) return new List<string>();
-
-            string body = raw.Substring(start + 1, end - start - 1);
-            return body.Split(',')
-                       .Select(s => s.Trim())
-                       .Select(s => s == "nil" ? "0" : s)
-                       .ToList();
+            string? inner = ExtractUnwrappedValue(raw);
+            if (string.IsNullOrEmpty(inner)) return null;
+            try
+            {
+                var doc = JsonDocument.Parse(inner);
+                if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                    return doc;
+                doc.Dispose();
+            }
+            catch { }
+            return null;
         }
     }
 }

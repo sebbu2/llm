@@ -1,6 +1,35 @@
 #include "bridge_core.h"
 #include <windows.h>
 #include <string>
+#include <thread>
+
+namespace {
+    void HandleClient(HANDLE hPipe, IEngineBridge* bridge) {
+        char buffer[32768]{};
+        DWORD bytesRead = 0;
+        if (ReadFile(hPipe, buffer, sizeof(buffer) - 1, &bytesRead, nullptr) && bytesRead > 0) {
+            std::string request(buffer, bytesRead);
+            BridgeResponse resp;
+
+            if (request == "ENGINE") {
+                resp = { true, std::string("{\"engine\":\"") + bridge->GetName() + "\"}" };
+            } else if (request.rfind("EVAL ", 0) == 0) {
+                resp = bridge->Eval(request.substr(5));
+            } else if (request.rfind("INSPECT ", 0) == 0) {
+                resp = bridge->InspectObject(request.substr(8));
+            } else {
+                resp = bridge->Eval(request);
+            }
+
+            DWORD bytesWritten = 0;
+            WriteFile(hPipe, resp.jsonPayload.data(), static_cast<DWORD>(resp.jsonPayload.size()), &bytesWritten, nullptr);
+        }
+
+        FlushFileBuffers(hPipe);
+        DisconnectNamedPipe(hPipe);
+        CloseHandle(hPipe);
+    }
+}
 
 void RunIpcServer(IEngineBridge* bridge) {
     std::wstring pipeName = L"\\\\.\\pipe\\RpgMakerBridge_" + std::to_wstring(GetCurrentProcessId());
@@ -20,29 +49,9 @@ void RunIpcServer(IEngineBridge* bridge) {
         }
 
         if (ConnectNamedPipe(hPipe, nullptr) || GetLastError() == ERROR_PIPE_CONNECTED) {
-            char buffer[16384]{};
-            DWORD bytesRead = 0;
-            if (ReadFile(hPipe, buffer, sizeof(buffer) - 1, &bytesRead, nullptr) && bytesRead > 0) {
-                std::string request(buffer, bytesRead);
-                BridgeResponse resp;
-
-                if (request == "ENGINE") {
-                    resp = { true, std::string("{\"engine\":\"") + bridge->GetName() + "\"}" };
-                } else if (request.rfind("EVAL ", 0) == 0) {
-                    resp = bridge->Eval(request.substr(5));
-                } else if (request.rfind("INSPECT ", 0) == 0) {
-                    resp = bridge->InspectObject(request.substr(8));
-                } else {
-                    resp = bridge->Eval(request);
-                }
-
-                DWORD bytesWritten = 0;
-                WriteFile(hPipe, resp.jsonPayload.data(), static_cast<DWORD>(resp.jsonPayload.size()), &bytesWritten, nullptr);
-            }
+            std::thread(HandleClient, hPipe, bridge).detach();
+        } else {
+            CloseHandle(hPipe);
         }
-
-        FlushFileBuffers(hPipe);
-        DisconnectNamedPipe(hPipe);
-        CloseHandle(hPipe);
     }
 }

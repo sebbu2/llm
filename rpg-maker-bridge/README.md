@@ -1,30 +1,25 @@
-# RPG Maker Runtime Bridge Suite
+# RPG Maker Runtime Bridge Suite (v4)
 
 Includes two projects:
 1. **RpgMakerBridge** (`version.dll` proxy in C++20): Exports standard Windows `version.dll` functions and bridges to NW.js (MV/MZ), RGSS (XP/VX/VX Ace), and RPG Maker 2000/2003 / EasyRPG over a per-PID Named Pipe (`\\.\pipe\RpgMakerBridge_<PID>`).
-2. **RpgMakerBridgeGui** (.NET 8 / WPF controller): Scans active bridge pipes, edits switches/variables/self-switches, inspects database & party objects, and provides a live REPL console.
+   - Auto-injects `--remote-debugging-port=9222` on NW.js via `GetCommandLineW` / `GetCommandLineA` hooking so CDP works without manual CLI flags.
+   - Keeps retrying engine detection until the runtime script globals (`$gameSwitches`, `$gameVariables`, `$dataSystem`, or `RGSS*` / `RPG_RT`) are actually live.
+   - Runs a multi-client worker thread per Named Pipe connection so concurrent/rapid requests never block or time out the server loop.
+2. **RpgMakerBridgeGui** (.NET 8 / WPF controller):
+   - Scans running processes directly for active `RpgMakerBridge_<PID>` pipes (does not depend on `Directory.GetFiles(@"\\.\pipe\")`).
+   - Displays total counts and names for Switches and Variables (from `$dataSystem` / `$data_system`) alongside live states/values.
+   - Includes a Self-Switch list/scanner (`LIST` / `$gameSelfSwitches._data` / `$game_self_switches`) plus single-entry Read / ON / OFF controls.
+   - Fixes Party & World actions and REPL output formatting.
 
 ## Building
 
 ### Proxy DLL (`RpgMakerBridge`)
-
-Using **Visual Studio 18 2026** (or CMake presets):
 ```bash
 cd RpgMakerBridge
-
-# 64-bit (RPG Maker MV / MZ)
-cmake -G "Visual Studio 18 2026" -A x64 -B build-x64
-cmake --build build-x64 --config Release
-
-# 32-bit (RPG Maker 2000 / 2003 / XP / VX / VX Ace)
-cmake -G "Visual Studio 18 2026" -A Win32 -B build-win32
-cmake --build build-win32 --config Release
-```
-Alternatively, run `build_vs2026.bat` or use `CMakePresets.json`:
-```bash
 cmake --preset vs2026-x64
 cmake --build --preset release-x64
 
+# or 32-bit for RM2k/2k3/XP/VX/VXAce:
 cmake --preset vs2026-win32
 cmake --build --preset release-win32
 ```
