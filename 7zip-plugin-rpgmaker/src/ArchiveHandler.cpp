@@ -1,6 +1,11 @@
 #include "ArchiveHandler.h"
 #include <algorithm>
+#include <cctype>
+#include <chrono>
 #include <cstring>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace RpgMakerPlugin {
 
@@ -10,12 +15,10 @@ namespace {
 constexpr Int32 kAskExtractVal = NArchive::NExtract::NAskMode::kExtract;
 constexpr Int32 kAskTestVal    = NArchive::NExtract::NAskMode::kTest;
 constexpr Int32 kOpOkVal       = NArchive::NExtract::NOperationResult::kOK;
-constexpr Int32 kOpDataErrorVal = NArchive::NExtract::NOperationResult::kDataError;
 #else
 constexpr Int32 kAskExtractVal = kRpgAskExtract;
 constexpr Int32 kAskTestVal    = kRpgAskTest;
 constexpr Int32 kOpOkVal       = kRpgOpOK;
-constexpr Int32 kOpDataErrorVal = kRpgOpDataError;
 #endif
 
 std::string NarrowFromWide(const wchar_t* ws) {
@@ -43,6 +46,31 @@ FILETIME FileTimeFromU64(uint64_t ft) noexcept {
 
 uint64_t U64FromFileTime(const FILETIME& ft) noexcept {
     return (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | static_cast<uint64_t>(ft.dwLowDateTime);
+}
+
+uint64_t CurrentWindowsFileTime() noexcept {
+#ifdef _WIN32
+    FILETIME ft{};
+    ::GetSystemTimeAsFileTime(&ft);
+    return U64FromFileTime(ft);
+#else
+    using namespace std::chrono;
+    auto now = system_clock::now();
+    auto secs = duration_cast<seconds>(now.time_since_epoch()).count();
+    constexpr uint64_t kEpochDiff100Ns = 116444736000000000ULL;
+    return static_cast<uint64_t>(secs) * 10000000ULL + kEpochDiff100Ns;
+#endif
+}
+
+bool EndsWithIgnoreCase(const std::string& s, const char* suffix) {
+    size_t n = std::strlen(suffix);
+    if (s.size() < n) return false;
+    for (size_t i = 0; i < n; ++i) {
+        char a = static_cast<char>(std::tolower(static_cast<unsigned char>(s[s.size() - n + i])));
+        char b = static_cast<char>(std::tolower(static_cast<unsigned char>(suffix[i])));
+        if (a != b) return false;
+    }
+    return true;
 }
 
 void SetPropU64(PROPVARIANT* value, uint64_t v) noexcept {
@@ -100,6 +128,10 @@ HRESULT CRpgArchiveHandler::Open(IInStream* stream, const UInt64* /*maxCheckStar
     try {
         Close();
 
+        if (_archiveFileTime == 0) {
+            _archiveFileTime = CurrentWindowsFileTime();
+        }
+
         UInt64 startPos = 0;
         stream->Seek(0, 0, &startPos);
 
@@ -116,7 +148,6 @@ HRESULT CRpgArchiveHandler::Open(IInStream* stream, const UInt64* /*maxCheckStar
         if (buf.size() < 8) return S_FALSE;
         RgssVersion hdrVer{};
         if (!RgssContainer::DetectVersionFromHeader(buf.data(), hdrVer)) return S_FALSE;
-        // Each handler only accepts its own on-disk layout.
         const bool wantV3 = (_version == RgssVersion::Rgss3);
         if (wantV3 != (hdrVer == RgssVersion::Rgss3)) return S_FALSE;
 
@@ -167,7 +198,9 @@ HRESULT CRpgArchiveHandler::GetProperty(UInt32 index, PROPID propID, PROPVARIANT
         case kpidMTime:
         case kpidCTime:
         case kpidATime:
-            SetPropFileTime(value, item.fileTime);
+            if (item.fileTime != 0) {
+                SetPropFileTime(value, item.fileTime);
+            }
             return S_OK;
         case kpidEncrypted:
             value->vt = VT_BOOL;
@@ -182,7 +215,7 @@ HRESULT CRpgArchiveHandler::Extract(const UInt32* indices, UInt32 numItems, Int3
     if (!extractCallback) return E_INVALIDARG;
 
     if (numItems == 0xFFFFFFFFu) {
-        numItems = static_cast<UInt32>(_listing.size()); // "extract all"
+        numItems = static_cast<UInt32>(_listing.size());
     }
 
     UInt64 totalSize = 0;
@@ -229,7 +262,7 @@ HRESULT CRpgArchiveHandler::Extract(const UInt32* indices, UInt32 numItems, Int3
 HRESULT CRpgArchiveHandler::GetArchiveProperty(PROPID propID, PROPVARIANT* value) noexcept {
     if (!value) return E_INVALIDARG;
     ClearPropVariant(value);
-    if (propID == kpidMTime || propID == kpidCTime || propID == kpidATime) {
+    if ((propID == kpidMTime || propID == kpidCTime || propID == kpidATime) && _archiveFileTime != 0) {
         SetPropFileTime(value, _archiveFileTime);
     }
     return S_OK;
@@ -267,6 +300,9 @@ HRESULT CRpgArchiveHandler::UpdateItems(ISequentialOutStream* outStream, UInt32 
     if (!outStream || !updateCallback) return E_INVALIDARG;
 
     try {
+        if (_archiveFileTime == 0) {
+            _archiveFileTime = CurrentWindowsFileTime();
+        }
         updateCallback->SetTotal(numItems);
         for (UInt32 i = 0; i < numItems; ++i) {
             Int32 newData = 1, newProps = 1;
@@ -282,8 +318,18 @@ HRESULT CRpgArchiveHandler::UpdateItems(ISequentialOutStream* outStream, UInt32 
 
             PROPVARIANT mtimeProp{};
             updateCallback->GetProperty(i, kpidMTime, &mtimeProp);
-            uint64_t ft = (mtimeProp.vt == VT_FILETIME) ? U64FromFileTime(mtimeProp.filetime) : _archiveFileTime;
+            uint64_t ft = (mtimeProp.vt == VT_FILETIME && U64FromFileTime(mtimeProp.filetime) != 0)
+                ? U64FromFileTime(mtimeProp.filetime)
+                : _archiveFileTime;
             ClearPropVariant(&mtimeProp);
+
+            if (newData == 0 && idxInArchive < _listing.size()) {
+                // Keep existing entry untouched (e.g. when 7-Zip iterates unchanged items during update)
+                UInt64 done = i + 1;
+                updateCallback->SetCompleted(&done);
+                updateCallback->SetOperationResult(kOpOkVal);
+                continue;
+            }
 
             ISequentialInStream* inStream = nullptr;
             HRESULT hr = updateCallback->GetStream(i, &inStream);
@@ -299,14 +345,10 @@ HRESULT CRpgArchiveHandler::UpdateItems(ISequentialOutStream* outStream, UInt32 
                 inStream->Release();
             }
 
-            if (itemPath.rfind("raw/", 0) == 0 || (!itemPath.empty() && itemPath.back() == '_')) {
-                _container.UpsertFromRaw(itemPath, bytes, ft);
+            if (EndsWithIgnoreCase(itemPath, ".json") || _container.HasUnderscoreTwinForCleanPath(itemPath)) {
+                _container.UpsertFromDecrypted(itemPath, bytes, ft);
             } else {
-                std::string convErr;
-                if (!_container.UpsertFromDecrypted(itemPath, bytes, ft, &convErr)) {
-                    updateCallback->SetOperationResult(kOpDataErrorVal);
-                    return E_FAIL;
-                }
+                _container.UpsertFromRaw(itemPath, bytes, ft);
             }
 
             UInt64 done = i + 1;
