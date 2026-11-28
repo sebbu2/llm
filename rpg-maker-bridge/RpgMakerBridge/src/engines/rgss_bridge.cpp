@@ -14,9 +14,6 @@ namespace {
     std::mutex g_LogMutex;
     std::mutex g_EvalMutex;
 
-    // Shared state between background pipe worker thread and the game's main/RGSS thread.
-    // We queue scripts and execute RGSSEval ONLY on the thread running RGSS's message/frame loop
-    // (via a WH_GETMESSAGE hook installed on the game window's thread ID, or a PeekMessageW/DispatchMessageW hook).
     struct EvalJob {
         bool pending = false;
         bool done = false;
@@ -339,12 +336,14 @@ public:
 
         DeleteFileW(outFileW);
 
+        // RGSS301 uses Ruby 1.9.x (no File.binwrite in Ruby 1.9.2). Use File.open(path, 'wb') { |f| f.write(...) }.
         std::string script =
             "begin; "
             "__v = (" + rubyCode + "); "
-            "File.binwrite(\"" + rbPath + "\", \"OK:\" + (__v.respond_to?(:inspect) ? __v.inspect : __v.to_s).to_s); "
+            "__s = \"OK:\" + (__v.respond_to?(:inspect) ? __v.inspect : __v.to_s).to_s; "
+            "File.open(\"" + rbPath + "\", \"wb\") { |f| f.write(__s) }; "
             "rescue => __e; "
-            "File.binwrite(\"" + rbPath + "\", \"ERR:\" + __e.class.to_s + \": \" + __e.message.to_s); "
+            "File.open(\"" + rbPath + "\", \"wb\") { |f| f.write(\"ERR:\" + __e.class.to_s + \": \" + __e.message.to_s) }; "
             "end";
 
         {
