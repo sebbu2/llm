@@ -1,7 +1,5 @@
-// PckHandler.cpp -- Godot PCK (read-only) format handler for 7-Zip
-//
-// Target: 7-Zip source 23.01 / 24.x (uses the Z7_* macros).
-// Location in the 7-Zip tree: CPP/7zip/Archive/Pck/PckHandler.cpp
+// PckHandler.cpp -- Godot PCK (read-only) handler for 7-Zip.
+// Depends only on the 7-Zip SDK *headers* (no 7-Zip .cpp helper is needed).
 //
 // PCK layout (little endian):
 //   u32 "GDPC" | u32 pack_version | u32 ver_major | u32 ver_minor | u32 ver_patch
@@ -12,383 +10,428 @@
 //                  u8 md5[16] | [pack_version >= 2] u32 file_flags }
 //   file data at (file_base + offset)
 
-#include "StdAfx.h"
+#include "Common/MyWindows.h"
+#include "Common/MyCom.h"
 
-#include "../../../../C/CpuArch.h"
+#include "Archive/IArchive.h"
 
-#include "../../../Common/ComTry.h"
-#include "../../../Common/IntToString.h"
-#include "../../../Common/MyCom.h"
-#include "../../../Common/UTFConvert.h"
+#include "PckHandler.h"
 
-#include "../../../Windows/PropVariant.h"
+#include <algorithm>
+#include <cstring>
+#include <string>
+#include <vector>
 
-#include "../../Common/LimitedStreams.h"
-#include "../../Common/ProgressUtils.h"
-#include "../../Common/RegisterArc.h"
-#include "../../Common/StreamUtils.h"
+#define PCK_TRY(x) { const HRESULT pck_hr_ = (x); if (pck_hr_ != S_OK) return pck_hr_; }
 
-#include "../../Compress/CopyCoder.h"
+namespace {
 
-#include "../Common/ItemNameUtils.h"
+const UInt32 kMagic = 0x43504447; // "GDPC"
+const UInt32 kMaxVersion = 3;
+const UInt32 kDirEncrypted = 1;  // pack_flags
+const UInt32 kFileEncrypted = 1; // file_flags
+const UInt32 kFileRemoval = 2;   // file_flags (patch pack: file removed)
 
-#include "../IArchive.h"
+inline UInt32 Le32(const Byte *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((UInt32)p[3] << 24); }
+inline UInt64 Le64(const Byte *p) { return Le32(p) | ((UInt64)Le32(p + 4) << 32); }
 
-namespace NArchive {
-namespace NPck {
-
-static const UInt32 kMagic = 0x43504447; // "GDPC"
-static const UInt32 kMaxVersion = 3;
-
-static const UInt32 kDirEncrypted = 1;   // pack_flags
-static const UInt32 kFileEncrypted = 1;  // file_flags
-static const UInt32 kFileRemoval = 2;    // file_flags (patch pack: file removed)
-
-static const Byte kProps[] =
+// Minimal UTF-8 -> UTF-16 decoder (invalid sequences make it fail).
+bool Utf8ToWide(const std::string &s, std::wstring &out)
 {
-  kpidPath,
-  kpidSize,
-  kpidPackSize
+    out.clear();
+    size_t i = 0;
+    while (i < s.size())
+    {
+        unsigned char c = (unsigned char)s[i++];
+        UInt32 cp;
+        int extra;
+        if (c < 0x80) { cp = c; extra = 0; }
+        else if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; extra = 1; }
+        else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; extra = 2; }
+        else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; extra = 3; }
+        else return false;
+        while (extra--)
+        {
+            if (i >= s.size() || ((unsigned char)s[i] & 0xC0) != 0x80)
+                return false;
+            cp = (cp << 6) | ((unsigned char)s[i++] & 0x3F);
+        }
+        if (cp > 0x10FFFF)
+            return false;
+        if (sizeof(wchar_t) == 2 && cp > 0xFFFF)
+        {
+            cp -= 0x10000;
+            out.push_back((wchar_t)(0xD800 + (cp >> 10)));
+            out.push_back((wchar_t)(0xDC00 + (cp & 0x3FF)));
+        }
+        else
+            out.push_back((wchar_t)cp);
+    }
+    return true;
+}
+
+struct Item
+{
+    std::wstring name;
+    UInt64 offset;
+    UInt64 size;
+    UInt32 flags;
 };
 
-struct CItem
+// Buffered sequential reader (the directory is made of many tiny fields).
+class Reader
 {
-  UString Name;
-  UInt64 Offset;
-  UInt64 Size;
-  UInt32 Flags;
-};
-
-// Small buffered sequential reader (the directory contains many tiny fields).
-class CReader
-{
-  IInStream *_stream;
-  Byte _buf[1 << 16];
-  size_t _pos;
-  size_t _len;
+    IInStream *_stream;
+    std::vector<Byte> _buf;
+    size_t _pos, _len;
 public:
-  void Init(IInStream *stream) { _stream = stream; _pos = 0; _len = 0; }
+    explicit Reader(IInStream *s) : _stream(s), _buf(1 << 16), _pos(0), _len(0) {}
 
-  HRESULT Read(void *data, size_t size)
-  {
-    Byte *p = (Byte *)data;
+    HRESULT Read(void *data, size_t size)
+    {
+        Byte *p = (Byte *)data;
+        while (size != 0)
+        {
+            if (_pos == _len)
+            {
+                UInt32 n = 0;
+                PCK_TRY(_stream->Read(_buf.data(), (UInt32)_buf.size(), &n))
+                if (n == 0)
+                    return S_FALSE;
+                _pos = 0;
+                _len = n;
+            }
+            size_t cur = std::min(_len - _pos, size);
+            std::memcpy(p, _buf.data() + _pos, cur);
+            _pos += cur;
+            p += cur;
+            size -= cur;
+        }
+        return S_OK;
+    }
+    HRESULT Read32(UInt32 &v) { Byte b[4]; PCK_TRY(Read(b, 4)) v = Le32(b); return S_OK; }
+    HRESULT Read64(UInt64 &v) { Byte b[8]; PCK_TRY(Read(b, 8)) v = Le64(b); return S_OK; }
+};
+
+HRESULT WriteFull(ISequentialOutStream *s, const Byte *p, size_t size)
+{
     while (size != 0)
     {
-      if (_pos == _len)
-      {
-        size_t n = sizeof(_buf);
-        RINOK(ReadStream(_stream, _buf, &n))
-        if (n == 0)
-          return S_FALSE;
-        _pos = 0;
-        _len = n;
-      }
-      size_t cur = _len - _pos;
-      if (cur > size)
-        cur = size;
-      memcpy(p, _buf + _pos, cur);
-      _pos += cur;
-      p += cur;
-      size -= cur;
+        UInt32 chunk = (UInt32)std::min<size_t>(size, 1u << 30);
+        UInt32 done = 0;
+        PCK_TRY(s->Write(p, chunk, &done))
+        if (done == 0)
+            return E_FAIL;
+        p += done;
+        size -= done;
     }
     return S_OK;
-  }
+}
 
-  HRESULT Read32(UInt32 &v)
-  {
-    Byte b[4];
-    RINOK(Read(b, 4))
-    v = GetUi32(b);
-    return S_OK;
-  }
+} // namespace
 
-  HRESULT Read64(UInt64 &v)
-  {
-    Byte b[8];
-    RINOK(Read(b, 8))
-    v = GetUi64(b);
-    return S_OK;
-  }
+Z7_CLASS_IMP_COM_1(CHandler, IInArchive)
+    std::vector<Item> _items;
+    CMyComPtr<IInStream> _stream;
+    UInt32 _packVersion = 0;
+    UInt32 _verMajor = 0;
+    UInt32 _verMinor = 0;
+    UInt32 _verPatch = 0;
+    UInt64 _phySize = 0;
 };
-
-Z7_CLASS_IMP_CHandler_IInArchive_0
-  CObjectVector<CItem> _items;
-  CMyComPtr<IInStream> _stream;
-  UInt32 _packVersion;
-  UInt32 _verMajor;
-  UInt32 _verMinor;
-  UInt32 _verPatch;
-  UInt64 _phySize;
-};
-
-IMP_IInArchive_Props
-IMP_IInArchive_ArcProps_NO_Table
 
 Z7_COM7F_IMF(CHandler::Open(IInStream *stream, const UInt64 * /* maxCheckStartPosition */, IArchiveOpenCallback * /* callback */))
 {
-  COM_TRY_BEGIN
-  Close();
+    Close();
 
-  UInt64 fileSize = 0;
-  RINOK(stream->Seek(0, STREAM_SEEK_END, &fileSize))
-  RINOK(stream->Seek(0, STREAM_SEEK_SET, NULL))
+    UInt64 fileSize = 0;
+    PCK_TRY(stream->Seek(0, STREAM_SEEK_END, &fileSize))
+    PCK_TRY(stream->Seek(0, STREAM_SEEK_SET, NULL))
 
-  CReader r;
-  r.Init(stream);
+    Reader r(stream);
 
-  UInt32 magic = 0;
-  RINOK(r.Read32(magic))
-  if (magic != kMagic)
-    return S_FALSE;
+    UInt32 magic = 0;
+    PCK_TRY(r.Read32(magic))
+    if (magic != kMagic)
+        return S_FALSE;
 
-  RINOK(r.Read32(_packVersion))
-  if (_packVersion < 1 || _packVersion > kMaxVersion)
-    return S_FALSE;
-  RINOK(r.Read32(_verMajor))
-  RINOK(r.Read32(_verMinor))
-  RINOK(r.Read32(_verPatch))
+    PCK_TRY(r.Read32(_packVersion))
+    if (_packVersion < 1 || _packVersion > kMaxVersion)
+        return S_FALSE;
+    PCK_TRY(r.Read32(_verMajor))
+    PCK_TRY(r.Read32(_verMinor))
+    PCK_TRY(r.Read32(_verPatch))
 
-  UInt32 packFlags = 0;
-  UInt64 fileBase = 0;
-  if (_packVersion >= 2)
-  {
-    RINOK(r.Read32(packFlags))
-    RINOK(r.Read64(fileBase))
-    if (packFlags & kDirEncrypted)
-      return S_FALSE; // encrypted directory: unsupported
-    // PACK_REL_FILEBASE: the base is relative to the pack start, which is 0 here.
-  }
-
-  for (unsigned i = 0; i < 16; i++)
-  {
-    UInt32 reserved;
-    RINOK(r.Read32(reserved))
-  }
-
-  UInt32 numFiles = 0;
-  RINOK(r.Read32(numFiles))
-  if (numFiles > (1u << 24))
-    return S_FALSE;
-
-  for (UInt32 i = 0; i < numFiles; i++)
-  {
-    UInt32 len = 0;
-    RINOK(r.Read32(len))
-    if (len == 0 || len > (1u << 16))
-      return S_FALSE;
-
-    CByteBuffer buf(len);
-    RINOK(r.Read(buf, len))
-    size_t n = 0;
-    while (n < len && buf[n] != 0)
-      n++;
-
-    AString utf8;
-    utf8.SetFrom((const char *)(const Byte *)buf, (unsigned)n);
-    UString name;
-    if (!ConvertUTF8ToUnicode(utf8, name))
-      return S_FALSE;
-
-    UInt64 offset = 0, size = 0;
-    RINOK(r.Read64(offset))
-    RINOK(r.Read64(size))
-    Byte md5[16];
-    RINOK(r.Read(md5, 16))
-    UInt32 fileFlags = 0;
+    UInt32 packFlags = 0;
+    UInt64 fileBase = 0;
     if (_packVersion >= 2)
     {
-      RINOK(r.Read32(fileFlags))
+        PCK_TRY(r.Read32(packFlags))
+        PCK_TRY(r.Read64(fileBase))
+        if (packFlags & kDirEncrypted)
+            return S_FALSE; // encrypted directory: unsupported
+        // PACK_REL_FILEBASE: base is relative to the pack start, which is offset 0 here.
     }
 
-    if (fileFlags & kFileRemoval)
-      continue;
+    for (unsigned i = 0; i < 16; i++)
+    {
+        UInt32 reserved;
+        PCK_TRY(r.Read32(reserved))
+    }
 
-    // Normalize the path: res://a/b.png -> a/b.png
-    name.Replace(L'\\', L'/');
-    if (name.IsPrefixedBy_Ascii_NoCase("res://"))
-      name.DeleteFrontal(6);
-    else if (name.IsPrefixedBy_Ascii_NoCase("user://"))
-      name.DeleteFrontal(7);
-    while (!name.IsEmpty() && name[0] == L'/')
-      name.DeleteFrontal(1);
-    if (name.IsEmpty())
-      continue;
+    UInt32 numFiles = 0;
+    PCK_TRY(r.Read32(numFiles))
+    if (numFiles > (1u << 24))
+        return S_FALSE;
 
-    offset += fileBase;
-    if (offset > fileSize || size > fileSize - offset)
-      return S_FALSE;
+    std::vector<Item> items;
+    items.reserve(numFiles);
 
-    CItem &item = _items.AddNew();
-    item.Name = name;
-    item.Offset = offset;
-    item.Size = size;
-    item.Flags = fileFlags;
-  }
+    for (UInt32 i = 0; i < numFiles; i++)
+    {
+        UInt32 len = 0;
+        PCK_TRY(r.Read32(len))
+        if (len == 0 || len > (1u << 16))
+            return S_FALSE;
 
-  _phySize = fileSize;
-  _stream = stream;
-  return S_OK;
-  COM_TRY_END
+        std::vector<Byte> buf(len);
+        PCK_TRY(r.Read(buf.data(), len))
+        size_t n = 0;
+        while (n < len && buf[n] != 0)
+            n++;
+
+        std::wstring name;
+        if (!Utf8ToWide(std::string((const char *)buf.data(), n), name))
+            return S_FALSE;
+
+        UInt64 offset = 0, size = 0;
+        PCK_TRY(r.Read64(offset))
+        PCK_TRY(r.Read64(size))
+        Byte md5[16];
+        PCK_TRY(r.Read(md5, 16))
+        UInt32 fileFlags = 0;
+        if (_packVersion >= 2)
+            PCK_TRY(r.Read32(fileFlags))
+
+        if (fileFlags & kFileRemoval)
+            continue;
+
+        // res://a/b.png -> a\b.png
+        std::replace(name.begin(), name.end(), L'\\', L'/');
+        if (name.compare(0, 6, L"res://") == 0)
+            name.erase(0, 6);
+        else if (name.compare(0, 7, L"user://") == 0)
+            name.erase(0, 7);
+        while (!name.empty() && name[0] == L'/')
+            name.erase(0, 1);
+        if (name.empty())
+            continue;
+#ifdef _WIN32
+        std::replace(name.begin(), name.end(), L'/', L'\\');
+#endif
+
+        offset += fileBase;
+        if (offset > fileSize || size > fileSize - offset)
+            return S_FALSE;
+
+        Item it;
+        it.name = name;
+        it.offset = offset;
+        it.size = size;
+        it.flags = fileFlags;
+        items.push_back(it);
+    }
+
+    _items.swap(items);
+    _phySize = fileSize;
+    _stream = stream;
+    return S_OK;
 }
 
 Z7_COM7F_IMF(CHandler::Close())
 {
-  _phySize = 0;
-  _packVersion = _verMajor = _verMinor = _verPatch = 0;
-  _items.Clear();
-  _stream.Release();
-  return S_OK;
+    _phySize = 0;
+    _packVersion = _verMajor = _verMinor = _verPatch = 0;
+    _items.clear();
+    _stream.Release();
+    return S_OK;
 }
 
 Z7_COM7F_IMF(CHandler::GetNumberOfItems(UInt32 *numItems))
 {
-  *numItems = _items.Size();
-  return S_OK;
-}
-
-Z7_COM7F_IMF(CHandler::GetArchiveProperty(PROPID propID, PROPVARIANT *value))
-{
-  NWindows::NCOM::CPropVariant prop;
-  switch (propID)
-  {
-    case kpidPhySize:
-      prop = _phySize;
-      break;
-    case kpidComment:
-    {
-      char s[128];
-      char *p = s;
-      const char *t = "Godot PCK v";
-      while (*t) *p++ = *t++;
-      p += 0;
-      ConvertUInt32ToString(_packVersion, p);
-      while (*p) p++;
-      t = " (engine ";
-      while (*t) *p++ = *t++;
-      ConvertUInt32ToString(_verMajor, p);
-      while (*p) p++;
-      *p++ = '.';
-      ConvertUInt32ToString(_verMinor, p);
-      while (*p) p++;
-      *p++ = '.';
-      ConvertUInt32ToString(_verPatch, p);
-      while (*p) p++;
-      *p++ = ')';
-      *p = 0;
-      prop = s;
-      break;
-    }
-    default:
-      break;
-  }
-  prop.Detach(value);
-  return S_OK;
+    *numItems = (UInt32)_items.size();
+    return S_OK;
 }
 
 Z7_COM7F_IMF(CHandler::GetProperty(UInt32 index, PROPID propID, PROPVARIANT *value))
 {
-  COM_TRY_BEGIN
-  NWindows::NCOM::CPropVariant prop;
-  const CItem &item = _items[index];
-  switch (propID)
-  {
-    case kpidPath:
-      prop = NItemName::GetOsPath(item.Name);
-      break;
-    case kpidIsDir:
-      prop = false;
-      break;
-    case kpidSize:
-    case kpidPackSize:
-      prop = item.Size;
-      break;
-    default:
-      break;
-  }
-  prop.Detach(value);
-  return S_OK;
-  COM_TRY_END
+    if (index >= _items.size())
+        return E_INVALIDARG;
+    const Item &item = _items[index];
+    switch (propID)
+    {
+        case kpidPath:
+            value->vt = VT_BSTR;
+            value->bstrVal = ::SysAllocString(item.name.c_str());
+            if (!value->bstrVal)
+                return E_OUTOFMEMORY;
+            break;
+        case kpidIsDir:
+            value->vt = VT_BOOL;
+            value->boolVal = VARIANT_FALSE;
+            break;
+        case kpidSize:
+        case kpidPackSize:
+            value->vt = VT_UI8;
+            value->uhVal.QuadPart = item.size;
+            break;
+        default:
+            break;
+    }
+    return S_OK;
+}
+
+Z7_COM7F_IMF(CHandler::GetArchiveProperty(PROPID propID, PROPVARIANT *value))
+{
+    switch (propID)
+    {
+        case kpidPhySize:
+            value->vt = VT_UI8;
+            value->uhVal.QuadPart = _phySize;
+            break;
+        case kpidComment:
+        {
+            std::wstring s = L"Godot PCK v" + std::to_wstring(_packVersion) +
+                L" (engine " + std::to_wstring(_verMajor) + L"." +
+                std::to_wstring(_verMinor) + L"." + std::to_wstring(_verPatch) + L")";
+            value->vt = VT_BSTR;
+            value->bstrVal = ::SysAllocString(s.c_str());
+            if (!value->bstrVal)
+                return E_OUTOFMEMORY;
+            break;
+        }
+        default:
+            break;
+    }
+    return S_OK;
+}
+
+Z7_COM7F_IMF(CHandler::GetNumberOfProperties(UInt32 *numProps))
+{
+    *numProps = 3;
+    return S_OK;
+}
+
+Z7_COM7F_IMF(CHandler::GetPropertyInfo(UInt32 index, BSTR *name, PROPID *propID, VARTYPE *varType))
+{
+    static const struct { PROPID id; VARTYPE vt; } k[] =
+    {
+        { kpidPath, VT_BSTR },
+        { kpidSize, VT_UI8 },
+        { kpidPackSize, VT_UI8 },
+    };
+    if (index >= 3)
+        return E_INVALIDARG;
+    *name = NULL;
+    *propID = k[index].id;
+    *varType = k[index].vt;
+    return S_OK;
+}
+
+Z7_COM7F_IMF(CHandler::GetNumberOfArchiveProperties(UInt32 *numProps))
+{
+    *numProps = 2;
+    return S_OK;
+}
+
+Z7_COM7F_IMF(CHandler::GetArchivePropertyInfo(UInt32 index, BSTR *name, PROPID *propID, VARTYPE *varType))
+{
+    static const struct { PROPID id; VARTYPE vt; } k[] =
+    {
+        { kpidPhySize, VT_UI8 },
+        { kpidComment, VT_BSTR },
+    };
+    if (index >= 2)
+        return E_INVALIDARG;
+    *name = NULL;
+    *propID = k[index].id;
+    *varType = k[index].vt;
+    return S_OK;
 }
 
 Z7_COM7F_IMF(CHandler::Extract(const UInt32 *indices, UInt32 numItems,
     Int32 testMode, IArchiveExtractCallback *extractCallback))
 {
-  COM_TRY_BEGIN
-  const bool allFilesMode = (numItems == (UInt32)(Int32)-1);
-  if (allFilesMode)
-    numItems = _items.Size();
-  if (numItems == 0)
+    const bool allFilesMode = (numItems == (UInt32)(Int32)-1);
+    if (allFilesMode)
+        numItems = (UInt32)_items.size();
+    if (numItems == 0)
+        return S_OK;
+
+    UInt64 totalSize = 0;
+    for (UInt32 i = 0; i < numItems; i++)
+        totalSize += _items[allFilesMode ? i : indices[i]].size;
+    PCK_TRY(extractCallback->SetTotal(totalSize))
+
+    UInt64 completed = 0;
+    std::vector<Byte> buf(1 << 16);
+
+    for (UInt32 i = 0; i < numItems; i++)
+    {
+        const UInt32 index = allFilesMode ? i : indices[i];
+        if (index >= _items.size())
+            return E_INVALIDARG;
+        const Item &item = _items[index];
+
+        PCK_TRY(extractCallback->SetCompleted(&completed))
+
+        CMyComPtr<ISequentialOutStream> out;
+        const Int32 askMode = testMode ?
+            NArchive::NExtract::NAskMode::kTest :
+            NArchive::NExtract::NAskMode::kExtract;
+        PCK_TRY(extractCallback->GetStream(index, &out, askMode))
+
+        if (!testMode && !out)
+        {
+            completed += item.size;
+            continue;
+        }
+        PCK_TRY(extractCallback->PrepareOperation(askMode))
+
+        Int32 opRes = NArchive::NExtract::NOperationResult::kOK;
+        if (item.flags & kFileEncrypted)
+        {
+            opRes = NArchive::NExtract::NOperationResult::kUnsupportedMethod;
+            completed += item.size;
+        }
+        else
+        {
+            PCK_TRY(_stream->Seek((Int64)item.offset, STREAM_SEEK_SET, NULL))
+            UInt64 remaining = item.size;
+            while (remaining != 0)
+            {
+                const UInt32 want = (UInt32)std::min<UInt64>(remaining, buf.size());
+                UInt32 got = 0;
+                PCK_TRY(_stream->Read(buf.data(), want, &got))
+                if (got == 0)
+                {
+                    opRes = NArchive::NExtract::NOperationResult::kDataError;
+                    break;
+                }
+                if (out)
+                    PCK_TRY(WriteFull(out, buf.data(), got))
+                remaining -= got;
+                completed += got;
+                PCK_TRY(extractCallback->SetCompleted(&completed))
+            }
+        }
+        out.Release();
+        PCK_TRY(extractCallback->SetOperationResult(opRes))
+    }
     return S_OK;
-
-  UInt64 totalSize = 0;
-  for (UInt32 i = 0; i < numItems; i++)
-    totalSize += _items[allFilesMode ? i : indices[i]].Size;
-  RINOK(extractCallback->SetTotal(totalSize))
-
-  UInt64 currentTotalSize = 0;
-
-  NCompress::CCopyCoder *copyCoderSpec = new NCompress::CCopyCoder;
-  CMyComPtr<ICompressCoder> copyCoder = copyCoderSpec;
-
-  CLocalProgress *lps = new CLocalProgress;
-  CMyComPtr<ICompressProgressInfo> progress = lps;
-  lps->Init(extractCallback, false);
-
-  CLimitedSequentialInStream *inStreamSpec = new CLimitedSequentialInStream;
-  CMyComPtr<ISequentialInStream> inStream(inStreamSpec);
-  inStreamSpec->SetStream(_stream);
-
-  for (UInt32 i = 0; i < numItems; i++)
-  {
-    lps->InSize = lps->OutSize = currentTotalSize;
-    RINOK(lps->SetCur())
-
-    CMyComPtr<ISequentialOutStream> realOutStream;
-    const Int32 askMode = testMode ?
-        NExtract::NAskMode::kTest :
-        NExtract::NAskMode::kExtract;
-    const UInt32 index = allFilesMode ? i : indices[i];
-    const CItem &item = _items[index];
-
-    RINOK(extractCallback->GetStream(index, &realOutStream, askMode))
-    currentTotalSize += item.Size;
-
-    if (!testMode && !realOutStream)
-      continue;
-
-    RINOK(extractCallback->PrepareOperation(askMode))
-
-    Int32 opRes;
-    if (item.Flags & kFileEncrypted)
-    {
-      opRes = NExtract::NOperationResult::kUnsupportedMethod;
-    }
-    else
-    {
-      RINOK(_stream->Seek((Int64)item.Offset, STREAM_SEEK_SET, NULL))
-      inStreamSpec->Init(item.Size);
-      RINOK(copyCoder->Code(inStream, realOutStream, NULL, NULL, progress))
-      opRes = (inStreamSpec->GetRem() == 0) ?
-          NExtract::NOperationResult::kOK :
-          NExtract::NOperationResult::kDataError;
-    }
-    realOutStream.Release();
-    RINOK(extractCallback->SetOperationResult(opRes))
-  }
-  return S_OK;
-  COM_TRY_END
 }
 
-static const Byte k_Signature[] = { 'G', 'D', 'P', 'C' };
-
-IMP_CreateArcIn
-
-// 0xF7: handler ID, change it if it collides with another plugin.
-REGISTER_ARC_I(
-  "Godot PCK", "pck", NULL, 0xF7,
-  k_Signature,
-  0,
-  0,
-  NULL)
-
-}}
+IInArchive *CreatePckHandler()
+{
+    return new CHandler;
+}
