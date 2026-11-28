@@ -1,6 +1,7 @@
 using System.Windows;
 
-namespace RpgMakerBridgeGui
+namespace RpgMakerBridgeGui;
+
+public partial class App : Application
 {
-    public partial class App : Application { }
 }

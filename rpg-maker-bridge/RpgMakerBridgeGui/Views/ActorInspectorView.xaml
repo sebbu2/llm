@@ -1,0 +1,204 @@
+<UserControl x:Class="RpgMakerBridgeGui.Views.ActorInspectorView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DesignHeight="680" d:DesignWidth="1120">
+    <Grid Margin="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Padding="8" CornerRadius="4" BorderThickness="1" BorderBrush="#3A3A3A" Background="#202020" Margin="0,0,0,8">
+            <DockPanel LastChildFill="False">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                    <CheckBox Content="Live Sync" IsChecked="{Binding IsLiveSyncEnabled}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                    <Button Content="Refresh Roster" Command="{Binding RefreshRosterCommand}" Padding="10,4" Margin="0,0,6,0"/>
+                    <Button Content="Reload Actor" Command="{Binding ReloadSelectedActorCommand}" Padding="10,4" Margin="0,0,16,0"/>
+                    <Button Content="Apply Edits" Command="{Binding ApplyEditsCommand}" Padding="12,4" FontWeight="SemiBold" Margin="0,0,6,0"/>
+                    <Button Content="Full Heal" Command="{Binding FullHealCommand}" Padding="10,4" Margin="0,0,6,0"/>
+                    <Button Content="Clear States" Command="{Binding ClearStatesCommand}" Padding="10,4"/>
+                </StackPanel>
+
+                <TextBlock DockPanel.Dock="Right" Text="{Binding StatusText}" VerticalAlignment="Center" Opacity="0.85"/>
+            </DockPanel>
+        </Border>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="290" MinWidth="220"/>
+                <ColumnDefinition Width="6"/>
+                <ColumnDefinition Width="*" MinWidth="360"/>
+                <ColumnDefinition Width="6"/>
+                <ColumnDefinition Width="320" MinWidth="220"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Padding="8" CornerRadius="4" BorderThickness="1" BorderBrush="#3A3A3A" Background="#1B1B1B">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <TextBox Grid.Row="0" Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" ToolTip="Filter by Actor ID or Name"/>
+
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,6">
+                        <CheckBox Content="Party Only" IsChecked="{Binding PartyOnly}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                        <TextBlock Text="{Binding RosterSummary}" VerticalAlignment="Center" Opacity="0.8"/>
+                    </StackPanel>
+
+                    <ListBox Grid.Row="2"
+                             ItemsSource="{Binding FilteredActors}"
+                             SelectedItem="{Binding SelectedRosterItem}"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="2">
+                                    <TextBlock DockPanel.Dock="Left" Text="{Binding Id, StringFormat=#{0}}" Width="50" Opacity="0.7"/>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding PartyBadge}" Margin="6,0,0,0" FontWeight="SemiBold" Foreground="#7CC7FF"/>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock FontSize="11" Opacity="0.75">
+                                            <Run Text="Lv."/>
+                                            <Run Text="{Binding Level}"/>
+                                            <Run Text=" | HP "/>
+                                            <Run Text="{Binding Hp}"/>
+                                            <Run Text="/"/>
+                                            <Run Text="{Binding Mhp}"/>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <WrapPanel Grid.Row="3" Margin="0,8,0,0">
+                        <Button Content="+ Party" Command="{Binding AddToPartyCommand}" Padding="8,3" Margin="0,0,4,4"/>
+                        <Button Content="- Party" Command="{Binding RemoveFromPartyCommand}" Padding="8,3" Margin="0,0,4,4"/>
+                        <Button Content="Up" Command="{Binding MovePartyUpCommand}" Padding="8,3" Margin="0,0,4,4"/>
+                        <Button Content="Down" Command="{Binding MovePartyDownCommand}" Padding="8,3" Margin="0,0,4,4"/>
+                    </WrapPanel>
+                </Grid>
+            </Border>
+
+            <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch" Background="Transparent"/>
+
+            <Border Grid.Column="2" Padding="10" CornerRadius="4" BorderThickness="1" BorderBrush="#3A3A3A" Background="#1B1B1B">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel GotKeyboardFocus="OnEditorGotKeyboardFocus">
+                        <TextBlock Text="Actor Core Properties" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8"/>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="105"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="105"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Name" VerticalAlignment="Center" Margin="0,3"/>
+                            <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Draft.Name, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,8,3"/>
+
+                            <TextBlock Grid.Row="0" Grid.Column="2" Text="Nickname" VerticalAlignment="Center" Margin="0,3"/>
+                            <TextBox Grid.Row="0" Grid.Column="3" Text="{Binding Draft.Nickname, UpdateSourceTrigger=PropertyChanged}" Margin="0,3"/>
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Level" VerticalAlignment="Center" Margin="0,3"/>
+                            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Draft.Level, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,8,3"/>
+
+                            <TextBlock Grid.Row="1" Grid.Column="2" Text="Class ID" VerticalAlignment="Center" Margin="0,3"/>
+                            <TextBox Grid.Row="1" Grid.Column="3" Text="{Binding Draft.ClassId, UpdateSourceTrigger=PropertyChanged}" Margin="0,3"/>
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="HP" VerticalAlignment="Center" Margin="0,3"/>
+                            <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Draft.Hp, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,8,3"/>
+
+                            <TextBlock Grid.Row="2" Grid.Column="2" Text="MHP (Live)" VerticalAlignment="Center" Margin="0,3"/>
+                            <TextBlock Grid.Row="2" Grid.Column="3" Text="{Binding Draft.Mhp}" VerticalAlignment="Center" Margin="0,3"/>
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="MP" VerticalAlignment="Center" Margin="0,3"/>
+                            <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Draft.Mp, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,8,3"/>
+
+                            <TextBlock Grid.Row="3" Grid.Column="2" Text="MMP (Live)" VerticalAlignment="Center" Margin="0,3"/>
+                            <TextBlock Grid.Row="3" Grid.Column="3" Text="{Binding Draft.Mmp}" VerticalAlignment="Center" Margin="0,3"/>
+
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="TP" VerticalAlignment="Center" Margin="0,3"/>
+                            <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding Draft.Tp, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,8,3"/>
+
+                            <CheckBox Grid.Row="4" Grid.Column="2" Grid.ColumnSpan="2"
+                                      Content="Use change_level() on Level edit"
+                                      IsChecked="{Binding UseChangeLevelMethod}"
+                                      VerticalAlignment="Center" Margin="0,3"/>
+                        </Grid>
+
+                        <TextBlock Text="Parameters &amp; Bonus (@param_plus)" FontSize="14" FontWeight="SemiBold" Margin="0,4,0,6"/>
+                        <DataGrid ItemsSource="{Binding Draft.ParamRows}"
+                                  AutoGenerateColumns="False"
+                                  CanUserAddRows="False"
+                                  CanUserDeleteRows="False"
+                                  Margin="0,0,0,10">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Param" Binding="{Binding Label}" IsReadOnly="True" Width="90"/>
+                                <DataGridTextColumn Header="Effective" Binding="{Binding EffectiveValue}" IsReadOnly="True" Width="90"/>
+                                <DataGridTextColumn Header="Plus" Binding="{Binding PlusValue, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+
+                        <TextBlock Text="States &amp; Equipment" FontSize="14" FontWeight="SemiBold" Margin="0,4,0,4"/>
+                        <TextBlock Text="{Binding Draft.StatesSummary}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                        <ItemsControl ItemsSource="{Binding Draft.Equips}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" TextWrapping="Wrap" FontSize="12" Opacity="0.85" Margin="0,1"/>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+
+            <GridSplitter Grid.Column="3" Width="6" HorizontalAlignment="Stretch" Background="Transparent"/>
+
+            <Border Grid.Column="4" Padding="8" CornerRadius="4" BorderThickness="1" BorderBrush="#3A3A3A" Background="#1B1B1B">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                        <TextBlock Text="Instance Variables" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Draft.IvarProgressText}" Opacity="0.75" VerticalAlignment="Center"/>
+                    </DockPanel>
+
+                    <DataGrid Grid.Row="1"
+                              ItemsSource="{Binding Draft.CustomIvars}"
+                              AutoGenerateColumns="False"
+                              CanUserAddRows="False"
+                              CanUserDeleteRows="False"
+                              IsReadOnly="True"
+                              EnableRowVirtualization="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Name" Binding="{Binding Key}" Width="130"/>
+                            <DataGridTextColumn Header="Value" Binding="{Binding DisplayValue}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <TextBlock Grid.Row="2" Text="{Binding LastError}" Foreground="#FF6B6B" TextWrapping="Wrap" Margin="0,6,0,0"/>
+    </Grid>
+</UserControl>
