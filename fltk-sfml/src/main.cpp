@@ -3,15 +3,16 @@
 
 #include "MainWindow.hpp"
 
-int main(int argc, char** argv)
+int main()
 {
     MainWindow window(
         900,
         650,
-        "FLTK + SFML"
+        "FLTK 1.4.5 + SFML 3.1.0"
     );
 
-    window.initialize();
+    if (!window.initialize())
+        return 1;
 
     return Fl::run();
 }

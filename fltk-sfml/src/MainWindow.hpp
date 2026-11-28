@@ -11,7 +11,7 @@ class MainWindow : public Fl_Double_Window
 public:
     MainWindow(int w, int h, const char* title);
 
-    void initialize();
+    bool initialize();
 
     void resize(int x, int y, int w, int h) override;
 
@@ -19,7 +19,7 @@ private:
     Fl_Menu_Bar* menu = nullptr;
     SFMLView* view = nullptr;
 
-    static void quitCallback(Fl_Widget*, void*);
-    static void aboutCallback(Fl_Widget*, void*);
+    static void quitCallback(Fl_Widget*, void* userdata);
+    static void aboutCallback(Fl_Widget*, void* userdata);
 };
 

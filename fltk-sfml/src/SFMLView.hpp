@@ -3,24 +3,22 @@
 
 #include <FL/Fl.H>
 #include <FL/Fl_Window.H>
-#include <FL/Enumerations.H>
 
 #include <SFML/Graphics.hpp>
+
+#include <chrono>
 
 class SFMLView : public Fl_Window
 {
 public:
     SFMLView(int x, int y, int w, int h);
-
     ~SFMLView() override;
 
-    void initialize();
+    bool initialize();
 
     int handle(int event) override;
 
     void resize(int x, int y, int w, int h) override;
-
-    void render();
 
 private:
     sf::RenderWindow renderer;
@@ -31,17 +29,20 @@ private:
     bool initialized = false;
     bool focused = false;
 
+    bool left = false;
+    bool right = false;
+    bool up = false;
+    bool down = false;
+
     float speed = 250.f;
 
-    bool keyLeft = false;
-    bool keyRight = false;
-    bool keyUp = false;
-    bool keyDown = false;
+    std::chrono::steady_clock::time_point previousFrame;
 
     static void timerCallback(void* userdata);
 
+    void render();
     void update(float deltaTime);
-
     void setKeyState(int key, bool pressed);
+    void clearKeys();
 };
 

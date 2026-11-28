@@ -1,18 +1,18 @@
 
 #include "SFMLView.hpp"
 
-#include <FL/x.H>
-
 #include <algorithm>
-#include <chrono>
 #include <iostream>
+#include <string>
+
+#if defined(_WIN32)
+    #include <FL/win32.H>
+#endif
 
 SFMLView::SFMLView(int x, int y, int w, int h)
-    : Fl_Window(x, y, w, h)
+    : Fl_Window(x, y, w, h),
+      sprite(texture)
 {
-    // This is an embedded FLTK subwindow.
-    // It does not create an independent top-level window.
-
     border(false);
 }
 
@@ -24,37 +24,72 @@ SFMLView::~SFMLView()
         renderer.close();
 }
 
-void SFMLView::initialize()
+bool SFMLView::initialize()
 {
     if (initialized)
-        return;
+        return true;
 
-    // Create SFML rendering context on the native FLTK window.
-    renderer.create(
-        static_cast<sf::WindowHandle>(os_id())
-    );
+    if (!shown())
+    {
+        std::cerr << "SFMLView must be shown before initialization\n";
+        return false;
+    }
+
+    // Obtain the native handle of the FLTK child window.
+    sf::WindowHandle handle{};
+
+#if defined(_WIN32)
+    handle = fl_win32_xid(this);
+
+#elif defined(__linux__) && !defined(FLTK_USE_WAYLAND)
+    handle = static_cast<sf::WindowHandle>(os_id());
+
+#else
+    std::cerr
+        << "This native-handle implementation supports "
+           "Windows and X11/Linux only.\n";
+    return false;
+#endif
+
+    if (!handle)
+    {
+        std::cerr << "Could not obtain FLTK native window handle\n";
+        return false;
+    }
+
+    // Attach SFML to the existing FLTK child window.
+    renderer.create(handle);
 
     if (!renderer.isOpen())
     {
-        std::cerr << "Could not initialize SFML renderer\n";
-        return;
+        std::cerr << "Could not create SFML rendering context\n";
+        return false;
     }
 
     renderer.setVerticalSyncEnabled(true);
 
-    if (!texture.loadFromFile("assets/sprite.png"))
+    const std::string spritePath =
+        std::string(ASSET_DIR) + "/sprite.png";
+
+    if (!texture.loadFromFile(spritePath))
     {
-        std::cerr << "Could not load assets/sprite.png\n";
-        return;
+        std::cerr << "Could not load " << spritePath << '\n';
+        renderer.close();
+        return false;
     }
 
     sprite.setTexture(texture);
 
-    sprite.setPosition(100.f, 100.f);
+    sprite.setPosition({100.f, 100.f});
 
+    focused = false;
     initialized = true;
 
+    previousFrame = std::chrono::steady_clock::now();
+
     Fl::add_timeout(1.0 / 60.0, timerCallback, this);
+
+    return true;
 }
 
 void SFMLView::timerCallback(void* userdata)
@@ -78,33 +113,32 @@ void SFMLView::update(float deltaTime)
     if (!focused)
         return;
 
-    sf::Vector2f movement(0.f, 0.f);
+    sf::Vector2f movement{0.f, 0.f};
 
-    if (keyLeft)
+    if (left)
         movement.x -= speed * deltaTime;
 
-    if (keyRight)
+    if (right)
         movement.x += speed * deltaTime;
 
-    if (keyUp)
+    if (up)
         movement.y -= speed * deltaTime;
 
-    if (keyDown)
+    if (down)
         movement.y += speed * deltaTime;
 
     sprite.move(movement);
 
-    // Keep the sprite inside the rendering area.
     const auto bounds = sprite.getGlobalBounds();
 
     const float maxX = std::max(
         0.f,
-        static_cast<float>(w()) - bounds.width
+        static_cast<float>(w()) - bounds.size.x
     );
 
     const float maxY = std::max(
         0.f,
-        static_cast<float>(h()) - bounds.height
+        static_cast<float>(h()) - bounds.size.y
     );
 
     auto position = sprite.getPosition();
@@ -120,16 +154,15 @@ void SFMLView::render()
     if (!initialized || !renderer.isOpen())
         return;
 
-    static auto previous = std::chrono::steady_clock::now();
-
     const auto now = std::chrono::steady_clock::now();
 
     float deltaTime =
-        std::chrono::duration<float>(now - previous).count();
+        std::chrono::duration<float>(
+            now - previousFrame
+        ).count();
 
-    previous = now;
+    previousFrame = now;
 
-    // Avoid large jumps after application suspension.
     deltaTime = std::min(deltaTime, 0.05f);
 
     if (!renderer.setActive(true))
@@ -149,21 +182,29 @@ void SFMLView::setKeyState(int key, bool pressed)
     switch (key)
     {
         case FL_Left:
-            keyLeft = pressed;
+            left = pressed;
             break;
 
         case FL_Right:
-            keyRight = pressed;
+            right = pressed;
             break;
 
         case FL_Up:
-            keyUp = pressed;
+            up = pressed;
             break;
 
         case FL_Down:
-            keyDown = pressed;
+            down = pressed;
             break;
     }
+}
+
+void SFMLView::clearKeys()
+{
+    left = false;
+    right = false;
+    up = false;
+    down = false;
 }
 
 int SFMLView::handle(int event)
@@ -176,12 +217,16 @@ int SFMLView::handle(int event)
 
         case FL_UNFOCUS:
             focused = false;
+            clearKeys();
+            return 1;
 
-            keyLeft = false;
-            keyRight = false;
-            keyUp = false;
-            keyDown = false;
+        case FL_HIDE:
+            focused = false;
+            clearKeys();
+            return 1;
 
+        case FL_PUSH:
+            take_focus();
             return 1;
 
         case FL_KEYDOWN:
@@ -190,10 +235,6 @@ int SFMLView::handle(int event)
 
         case FL_KEYUP:
             setKeyState(Fl::event_key(), false);
-            return 1;
-
-        case FL_HIDE:
-            focused = false;
             return 1;
 
         default:
@@ -207,20 +248,25 @@ void SFMLView::resize(int x, int y, int w, int h)
 {
     Fl_Window::resize(x, y, w, h);
 
-    if (!initialized)
+    if (!initialized || !renderer.isOpen())
         return;
 
-    // SFML shares the native window size managed by FLTK.
-    // Update the SFML viewport without resizing the native window.
-    sf::View view(
-        sf::FloatRect(
-            0.f,
-            0.f,
-            static_cast<float>(w),
-            static_cast<float>(h)
+    // Synchronize SFML's internal rendering size with FLTK.
+    const auto width = static_cast<unsigned>(std::max(1, w));
+    const auto height = static_cast<unsigned>(std::max(1, h));
+
+    renderer.setSize({width, height});
+
+    renderer.setView(
+        sf::View(
+            sf::FloatRect(
+                {0.f, 0.f},
+                {
+                    static_cast<float>(width),
+                    static_cast<float>(height)
+                }
+            )
         )
     );
-
-    renderer.setView(view);
 }
 

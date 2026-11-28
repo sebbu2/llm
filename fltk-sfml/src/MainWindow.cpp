@@ -11,15 +11,14 @@ MainWindow::MainWindow(int w, int h, const char* title)
 
     menu = new Fl_Menu_Bar(0, 0, w, 25);
 
-    // File menu
+    // Alt+F opens the File menu through its mnemonic.
     menu->add(
         "&File/Quit",
-        FL_ALT + 'q',
+        FL_CTRL + 'q',
         quitCallback,
         this
     );
 
-    // Help menu
     menu->add(
         "&Help/About",
         0,
@@ -27,31 +26,32 @@ MainWindow::MainWindow(int w, int h, const char* title)
         this
     );
 
-    // Embedded SFML rendering surface
-    view = new SFMLView(
-        0,
-        25,
-        w,
-        h - 25
-    );
+    // Make menu shortcuts available regardless of focused widget.
+    menu->global();
+
+    view = new SFMLView(0, 25, w, h - 25);
 
     end();
 
-    // Allow the rendering surface to receive keyboard focus.
     resizable(view);
 
-    // Make menu shortcuts available regardless of focused widget.
-    menu->global();
+    size_range(400, 300);
 }
 
-void MainWindow::initialize()
+bool MainWindow::initialize()
 {
-    // The native window must exist before SFML can attach to it.
+    // The native FLTK window must exist first.
     show();
 
-    view->initialize();
+    if (!view->initialize())
+    {
+        hide();
+        return false;
+    }
 
     view->take_focus();
+
+    return true;
 }
 
 void MainWindow::resize(int x, int y, int w, int h)
@@ -65,16 +65,24 @@ void MainWindow::resize(int x, int y, int w, int h)
         view->resize(0, 25, w, h - 25);
 }
 
-void MainWindow::quitCallback(Fl_Widget*, void*)
+void MainWindow::quitCallback(
+    Fl_Widget*,
+    void* userdata
+)
 {
-    Fl::delete_widget(Fl::first_window());
+    auto* window = static_cast<MainWindow*>(userdata);
+
+    window->hide();
 }
 
-void MainWindow::aboutCallback(Fl_Widget*, void*)
+void MainWindow::aboutCallback(
+    Fl_Widget*,
+    void*
+)
 {
     fl_message(
-        "FLTK + SFML\n\n"
-        "An embedded SFML rendering application."
+        "FLTK 1.4.5 + SFML 3.1.0\n\n"
+        "Embedded SFML rendering inside FLTK."
     );
 }
 

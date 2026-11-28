@@ -1,13 +1,14 @@
 
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.24)
 
-project(FLTK_SFML LANGUAGES CXX)
+project(FLTK_SFML VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(FLTK REQUIRED)
-find_package(SFML 2.6 COMPONENTS graphics window system REQUIRED)
+find_package(FLTK 1.4 REQUIRED)
+find_package(SFML 3.1 COMPONENTS Graphics Window System CONFIG REQUIRED)
 
 add_executable(fltk-sfml
     src/main.cpp
@@ -16,16 +17,22 @@ add_executable(fltk-sfml
 )
 
 target_include_directories(fltk-sfml PRIVATE
-    ${FLTK_INCLUDE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${FLTK_INCLUDE_DIR}
 )
 
 target_link_libraries(fltk-sfml PRIVATE
     ${FLTK_LIBRARIES}
-    sfml-graphics
-    sfml-window
-    sfml-system
+    SFML::Graphics
+    SFML::Window
+    SFML::System
 )
 
-file(COPY assets DESTINATION ${CMAKE_BINARY_DIR})
+target_compile_definitions(fltk-sfml PRIVATE
+    ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+)
+
+if(WIN32)
+    target_compile_definitions(fltk-sfml PRIVATE NOMINMAX)
+endif()
 
