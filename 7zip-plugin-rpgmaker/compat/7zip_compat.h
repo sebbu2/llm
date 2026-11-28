@@ -105,11 +105,14 @@ enum {
     NArchive_NExtract_NAskMode_kSkip = 2
 };
 
+#ifndef _WIN32
+// On Windows, IUnknown comes from <windows.h>/<objbase.h> (already included above).
 struct IUnknown {
     virtual HRESULT QueryInterface(REFIID iid, void** outObject) noexcept = 0;
     virtual ULONG AddRef() noexcept = 0;
     virtual ULONG Release() noexcept = 0;
 };
+#endif
 
 struct ISequentialInStream : public IUnknown {
     virtual HRESULT Read(void* data, UInt32 size, UInt32* processedSize) noexcept = 0;
