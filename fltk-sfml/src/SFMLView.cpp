@@ -201,13 +201,15 @@ bool SFMLView::initialize(HWND parent)
 		std::cout << "Sprite loaded successfully: "
 				  << spritePath << '\n';
 	}
-	sprite.setTexture(texture);
+	sprite.setTexture(texture, true);
 	sprite.setPosition({100.f, 100.f});
 	sprite.setScale({0.25f, 0.25f});
 
+	const auto bounds = sprite.getGlobalBounds();
+
 	std::cout << "Sprite bounds: "
-			  << sprite.getGlobalBounds().size.x << " x "
-			  << sprite.getGlobalBounds().size.y << '\n';
+			  << bounds.size.x << " x "
+			  << bounds.size.y << '\n';
 
 
     std::cout << "SFML HWND: " << childWindow << '\n';
@@ -340,7 +342,7 @@ void SFMLView::render()
 
     renderer.draw(sprite);
 
-    renderer.display();
+    renderer.display();	
 }
 
 void SFMLView::setKey(int key, bool pressed)
