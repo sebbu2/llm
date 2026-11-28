@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(FLTK REQUIRED)
+find_package(FLTK 1.4 REQUIRED)
 
 find_package(SFML 3.1.0 EXACT
     COMPONENTS Graphics Window System
@@ -21,7 +21,7 @@ add_executable(fltk-sfml
 )
 
 target_include_directories(fltk-sfml PRIVATE
-    src
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${FLTK_INCLUDE_DIR}
 )
 
@@ -30,13 +30,11 @@ target_link_libraries(fltk-sfml PRIVATE
     SFML::Graphics
     SFML::Window
     SFML::System
+    user32
+    gdi32
 )
 
 target_compile_definitions(fltk-sfml PRIVATE
-    ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+    NOMINMAX
+    "ASSET_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/assets\""
 )
-
-if(WIN32)
-    target_compile_definitions(fltk-sfml PRIVATE NOMINMAX)
-endif()
-

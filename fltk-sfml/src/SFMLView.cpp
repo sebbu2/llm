@@ -1,100 +1,221 @@
 
 #include "SFMLView.hpp"
 
+#include <FL/Fl.H>
+
 #include <algorithm>
 #include <iostream>
 #include <string>
 
-#include <FL/platform.H>
+constexpr wchar_t SFMLView::WindowClassName[];
 
-#if defined(FLTK_USE_WIN32)
-    #include <FL/win32.H>
-#elif defined(FLTK_USE_X11)
-    #include <FL/x11.H>
-#endif
+ATOM SFMLView::registerWindowClass()
+{
+    static ATOM atom = []()
+    {
+        WNDCLASSEXW wc{};
+
+        wc.cbSize = sizeof(wc);
+
+        wc.style =
+            CS_OWNDC |
+            CS_HREDRAW |
+            CS_VREDRAW;
+
+        wc.lpfnWndProc = windowProc;
+
+        wc.hInstance = GetModuleHandleW(nullptr);
+
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+
+        wc.hbrBackground = nullptr;
+
+        wc.lpszClassName = WindowClassName;
+
+        ATOM result = RegisterClassExW(&wc);
+
+        if (!result &&
+            GetLastError() == ERROR_CLASS_ALREADY_EXISTS)
+        {
+            return static_cast<ATOM>(1);
+        }
+
+        return result;
+    }();
+
+    return atom;
+}
+
+LRESULT CALLBACK SFMLView::windowProc(
+    HWND hwnd,
+    UINT message,
+    WPARAM wParam,
+    LPARAM lParam
+)
+{
+    switch (message)
+    {
+        case WM_ERASEBKGND:
+            // SFML is responsible for painting this window.
+            return 1;
+
+        case WM_PAINT:
+        {
+            PAINTSTRUCT ps{};
+
+            BeginPaint(hwnd, &ps);
+            EndPaint(hwnd, &ps);
+
+            return 0;
+        }
+
+        case WM_SETFOCUS:
+            // Keep keyboard focus in the FLTK parent.
+            SetFocus(GetParent(hwnd));
+            return 0;
+
+        default:
+            return DefWindowProcW(
+                hwnd,
+                message,
+                wParam,
+                lParam
+            );
+    }
+}
 
 SFMLView::SFMLView(int x, int y, int w, int h)
-    : Fl_Window(x, y, w, h),
+    : Fl_Widget(x, y, w, h),
       sprite(texture)
 {
-    border(false);
 }
 
 SFMLView::~SFMLView()
 {
     Fl::remove_timeout(timerCallback, this);
 
+    // Destroy the SFML context before destroying its HWND.
     if (renderer.isOpen())
         renderer.close();
+
+    if (childWindow)
+    {
+        DestroyWindow(childWindow);
+        childWindow = nullptr;
+    }
 }
 
-bool SFMLView::initialize()
+bool SFMLView::initialize(HWND parent)
 {
     if (initialized)
         return true;
 
-    if (!shown())
+    if (!parent || !IsWindow(parent))
     {
-        std::cerr << "SFMLView must be shown before initialization\n";
+        std::cerr << "Invalid FLTK parent HWND\n";
         return false;
     }
 
-	// Obtain the native handle of the FLTK child window.
-	sf::WindowHandle handle{};
+    if (!registerWindowClass())
+    {
+        std::cerr << "RegisterClassExW failed: "
+                  << GetLastError() << '\n';
 
-#if defined(FLTK_USE_WIN32)
-	handle = fl_win32_xid(this);
-#elif defined(FLTK_USE_X11)
-	handle = fl_x11_xid(this);
-#else
-	#error "This implementation currently supports FLTK Win32 and X11 only."
-#endif
+        return false;
+    }
 
-	if (!handle)
-	{
-		std::cerr << "Invalid native FLTK window handle\n";
-		return false;
-	}
+    // Create a dedicated native Win32 child window.
+    childWindow = CreateWindowExW(
+        0,
+        WindowClassName,
+        L"",
+        WS_CHILD |
+        WS_VISIBLE |
+        WS_CLIPSIBLINGS |
+        WS_CLIPCHILDREN,
+        x(),
+        y(),
+        std::max(1, w()),
+        std::max(1, h()),
+        parent,
+        nullptr,
+        GetModuleHandleW(nullptr),
+        nullptr
+    );
 
-	renderer.create(handle);
+    if (!childWindow)
+    {
+        std::cerr << "CreateWindowExW failed: "
+                  << GetLastError() << '\n';
 
-	if (!renderer.isOpen())
-	{
-		std::cerr << "SFML could not attach to the FLTK child window\n";
-		return false;
-	}
+        return false;
+    }
 
-	std::cout << "SFML native handle: " << handle << '\n';
-	std::cout << "SFML window size: "
-		  << renderer.getSize().x << "x"
-		  << renderer.getSize().y << '\n';
+    // Attach SFML to the dedicated HWND.
+    renderer.create(
+        static_cast<sf::WindowHandle>(childWindow)
+    );
 
-	renderer.setVerticalSyncEnabled(true);
+    if (!renderer.isOpen())
+    {
+        std::cerr << "SFML failed to create its OpenGL window\n";
 
-	const std::string spritePath =
-		std::string(ASSET_DIR) + "/sprite.png";
+        DestroyWindow(childWindow);
+        childWindow = nullptr;
+
+        return false;
+    }
+
+    if (!renderer.setActive(true))
+    {
+        std::cerr << "SFML could not activate OpenGL context\n";
+
+        renderer.close();
+        DestroyWindow(childWindow);
+        childWindow = nullptr;
+
+        return false;
+    }
+
+    renderer.setVerticalSyncEnabled(false);
+
+    // Use an absolute path relative to the project directory.
+    const std::string spritePath = "assets/sprite.png";
 
     if (!texture.loadFromFile(spritePath))
     {
-        std::cerr << "Could not load " << spritePath << '\n';
+        std::cerr << "Could not load texture: "
+                  << spritePath << '\n';
+
         renderer.close();
+        DestroyWindow(childWindow);
+        childWindow = nullptr;
+
         return false;
     }
 
-	std::cout << "Texture size: "
-          << texture.getSize().x << "x"
-          << texture.getSize().y << '\n';
-	  
     sprite.setTexture(texture);
-
     sprite.setPosition({100.f, 100.f});
 
-    focused = false;
+    std::cout << "SFML HWND: " << childWindow << '\n';
+
+    std::cout << "Texture: "
+              << texture.getSize().x << "x"
+              << texture.getSize().y << '\n';
+
+    std::cout << "Renderer: "
+              << renderer.getSize().x << "x"
+              << renderer.getSize().y << '\n';
+
     initialized = true;
 
     previousFrame = std::chrono::steady_clock::now();
 
-    Fl::add_timeout(1.0 / 60.0, timerCallback, this);
+    Fl::add_timeout(
+        1.0 / 60.0,
+        timerCallback,
+        this
+    );
 
     return true;
 }
@@ -136,19 +257,21 @@ void SFMLView::update(float deltaTime)
 
     sprite.move(movement);
 
-    const auto bounds = sprite.getGlobalBounds();
+    const sf::FloatRect bounds = sprite.getGlobalBounds();
 
     const float maxX = std::max(
         0.f,
-        static_cast<float>(w()) - bounds.size.x
+        static_cast<float>(renderer.getSize().x)
+            - bounds.size.x
     );
 
     const float maxY = std::max(
         0.f,
-        static_cast<float>(h()) - bounds.size.y
+        static_cast<float>(renderer.getSize().y)
+            - bounds.size.y
     );
 
-    auto position = sprite.getPosition();
+    sf::Vector2f position = sprite.getPosition();
 
     position.x = std::clamp(position.x, 0.f, maxX);
     position.y = std::clamp(position.y, 0.f, maxY);
@@ -174,20 +297,21 @@ void SFMLView::render()
 
     if (!renderer.setActive(true))
     {
-        std::cerr << "Cannot activate SFML context\n";
+        std::cerr << "OpenGL context activation failed\n";
         return;
     }
 
     update(deltaTime);
 
-    renderer.clear(sf::Color::Red);
+    // Distinctive background to verify rendering.
+    renderer.clear(sf::Color(35, 39, 47));
 
     renderer.draw(sprite);
 
     renderer.display();
 }
 
-void SFMLView::setKeyState(int key, bool pressed)
+void SFMLView::setKey(int key, bool pressed)
 {
     switch (key)
     {
@@ -209,6 +333,14 @@ void SFMLView::setKeyState(int key, bool pressed)
     }
 }
 
+void SFMLView::setFocused(bool value)
+{
+    focused = value;
+
+    if (!focused)
+        clearKeys();
+}
+
 void SFMLView::clearKeys()
 {
     left = false;
@@ -217,67 +349,30 @@ void SFMLView::clearKeys()
     down = false;
 }
 
-int SFMLView::handle(int event)
-{
-    switch (event)
-    {
-        case FL_FOCUS:
-            focused = true;
-            return 1;
-
-        case FL_UNFOCUS:
-            focused = false;
-            clearKeys();
-            return 1;
-
-        case FL_HIDE:
-            focused = false;
-            clearKeys();
-            return 1;
-
-        case FL_PUSH:
-            take_focus();
-            return 1;
-
-        case FL_KEYDOWN:
-            setKeyState(Fl::event_key(), true);
-            return 1;
-
-        case FL_KEYUP:
-            setKeyState(Fl::event_key(), false);
-            return 1;
-
-        default:
-            break;
-    }
-
-    return Fl_Window::handle(event);
-}
-
 void SFMLView::resize(int x, int y, int w, int h)
 {
-    Fl_Window::resize(x, y, w, h);
+    Fl_Widget::resize(x, y, w, h);
 
-    if (!initialized || !renderer.isOpen())
+    if (!childWindow || !IsWindow(childWindow))
         return;
 
-    // FLTK owns the native window dimensions.
-    // Only update SFML's logical rendering view.
-
-    const sf::Vector2u size = renderer.getSize();
-
-    if (size.x == 0 || size.y == 0)
-        return;
-
-    renderer.setView(
-        sf::View(
-            sf::FloatRect(
-                {0.f, 0.f},
-                {
-                    static_cast<float>(size.x),
-                    static_cast<float>(size.y)
-                }
-            )
-        )
+    SetWindowPos(
+        childWindow,
+        nullptr,
+        x,
+        y,
+        std::max(1, w),
+        std::max(1, h),
+        SWP_NOZORDER |
+        SWP_NOACTIVATE
     );
+
+    // Keep SFML's cached rendering dimensions synchronized.
+    if (renderer.isOpen())
+    {
+        renderer.setSize({
+            static_cast<unsigned>(std::max(1, w)),
+            static_cast<unsigned>(std::max(1, h))
+        });
+    }
 }

@@ -1,26 +1,38 @@
 
 #pragma once
 
-#include <FL/Fl.H>
-#include <FL/Fl_Window.H>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include <FL/Fl_Widget.H>
 
 #include <SFML/Graphics.hpp>
 
+#include <windows.h>
+
 #include <chrono>
 
-class SFMLView : public Fl_Window
+class SFMLView : public Fl_Widget
 {
 public:
     SFMLView(int x, int y, int w, int h);
+
     ~SFMLView() override;
 
-    bool initialize();
-
-    int handle(int event) override;
+    bool initialize(HWND parent);
 
     void resize(int x, int y, int w, int h) override;
 
+    void setKey(int key, bool pressed);
+
+    void setFocused(bool focused);
+
+    void clearKeys();
+
 private:
+    HWND childWindow = nullptr;
+
     sf::RenderWindow renderer;
 
     sf::Texture texture;
@@ -38,11 +50,21 @@ private:
 
     std::chrono::steady_clock::time_point previousFrame;
 
+    static constexpr wchar_t WindowClassName[] =
+        L"FLTK_SFML_RenderSurface";
+
+    static ATOM registerWindowClass();
+
+    static LRESULT CALLBACK windowProc(
+        HWND hwnd,
+        UINT message,
+        WPARAM wParam,
+        LPARAM lParam
+    );
+
     static void timerCallback(void* userdata);
 
     void render();
-    void update(float deltaTime);
-    void setKeyState(int key, bool pressed);
-    void clearKeys();
-};
 
+    void update(float deltaTime);
+};

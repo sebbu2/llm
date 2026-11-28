@@ -3,15 +3,23 @@
 
 #include <FL/Fl.H>
 #include <FL/fl_ask.H>
+#include <FL/win32.H>
 
-MainWindow::MainWindow(int w, int h, const char* title)
+#include <iostream>
+
+MainWindow* MainWindow::activeWindow = nullptr;
+
+MainWindow::MainWindow(
+    int w,
+    int h,
+    const char* title
+)
     : Fl_Double_Window(w, h, title)
 {
     begin();
 
     menu = new Fl_Menu_Bar(0, 0, w, 25);
 
-    // Alt+F opens the File menu through its mnemonic.
     menu->add(
         "&File/Quit",
         FL_CTRL + 'q',
@@ -26,39 +34,153 @@ MainWindow::MainWindow(int w, int h, const char* title)
         this
     );
 
-    // Make menu shortcuts available regardless of focused widget.
+    // Make Ctrl+Q work independently of keyboard focus.
     menu->global();
 
-    view = new SFMLView(0, 25, w, h - 25);
+    view = new SFMLView(
+        0,
+        25,
+        w,
+        h - 25
+    );
 
     end();
 
     resizable(view);
 
     size_range(400, 300);
+
+    activeWindow = this;
+
+    Fl::add_handler(globalEventHandler);
+}
+
+MainWindow::~MainWindow()
+{
+    Fl::remove_handler(globalEventHandler);
+
+    if (activeWindow == this)
+        activeWindow = nullptr;
 }
 
 bool MainWindow::initialize()
 {
-    // The native FLTK window must exist first.
+    // Create the native FLTK top-level window first.
     show();
 
-	// Ensure the native child windows have been created.
     wait_for_expose();
     Fl::flush();
 
-    if (!view->initialize())
+    HWND parent = fl_win32_xid(this);
+
+    if (!parent || !IsWindow(parent))
     {
-        hide();
+        std::cerr << "Could not obtain main FLTK HWND\n";
         return false;
     }
 
-    view->take_focus();
+    if (!view->initialize(parent))
+    {
+        std::cerr << "SFMLView initialization failed\n";
+        return false;
+    }
+
+    view->setFocused(true);
 
     return true;
 }
 
-void MainWindow::resize(int x, int y, int w, int h)
+int MainWindow::globalEventHandler(int event)
+{
+    if (!activeWindow || !activeWindow->menu)
+        return 0;
+
+    if (event == FL_SHORTCUT || event == FL_KEYDOWN)
+    {
+        const int key = Fl::event_key();
+        const int state = Fl::event_state();
+
+        if ((state & FL_ALT) &&
+            (key == 'f' || key == 'F'))
+        {
+            // The first root-level menu item is File.
+            activeWindow->menu->play_menu(
+                activeWindow->menu->menu()
+            );
+
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+int MainWindow::handle(int event)
+{
+    switch (event)
+    {
+        case FL_FOCUS:
+            view->setFocused(true);
+            break;
+
+        case FL_UNFOCUS:
+            view->setFocused(false);
+            break;
+
+        case FL_KEYDOWN:
+        case FL_SHORTCUT:
+        {
+            const int key = Fl::event_key();
+
+            switch (key)
+            {
+                case FL_Left:
+                case FL_Right:
+                case FL_Up:
+                case FL_Down:
+                    view->setKey(key, true);
+                    return 1;
+
+                default:
+                    break;
+            }
+
+            break;
+        }
+
+        case FL_KEYUP:
+        {
+            const int key = Fl::event_key();
+
+            switch (key)
+            {
+                case FL_Left:
+                case FL_Right:
+                case FL_Up:
+                case FL_Down:
+                    view->setKey(key, false);
+                    return 1;
+
+                default:
+                    break;
+            }
+
+            break;
+        }
+
+        default:
+            break;
+    }
+
+    return Fl_Double_Window::handle(event);
+}
+
+void MainWindow::resize(
+    int x,
+    int y,
+    int w,
+    int h
+)
 {
     Fl_Double_Window::resize(x, y, w, h);
 
@@ -86,25 +208,6 @@ void MainWindow::aboutCallback(
 {
     fl_message(
         "FLTK 1.4.5 + SFML 3.1.0\n\n"
-        "Embedded SFML rendering inside FLTK."
+        "Win32 embedded rendering example."
     );
-}
-
-int MainWindow::handle(int event)
-{
-    if (event == FL_SHORTCUT)
-    {
-        const int key = Fl::event_key();
-        const int state = Fl::event_state();
-
-        if ((state & FL_ALT) &&
-            (key == 'f' || key == 'F'))
-        {
-            menu->play_menu(menu->menu());
-
-            return 1;
-        }
-    }
-
-    return Fl_Double_Window::handle(event);
 }
