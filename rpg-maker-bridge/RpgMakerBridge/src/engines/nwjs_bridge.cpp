@@ -67,7 +67,6 @@ private:
     }
 
     std::string SendCdpEvaluate(const std::string& jsCode) {
-        RefreshBridgeCommandLineHooks();
         if (m_wsPath.empty() && !DiscoverTargetPage()) {
             return "{\"error\":\"CDP target not ready (ensure NW.js launched with --remote-debugging-port=9222)\"}";
         }
@@ -145,10 +144,7 @@ public:
     const char* GetName() const override { return "NW.js (RPG Maker MV/MZ)"; }
 
     bool Initialize() override {
-        if (GetModuleHandleW(L"nw.dll") == nullptr && GetModuleHandleW(L"node.dll") == nullptr) {
-            return false;
-        }
-        return true;
+        return GetModuleHandleW(L"nw.dll") != nullptr || GetModuleHandleW(L"node.dll") != nullptr;
     }
 
     BridgeResponse Eval(const std::string& code) override {

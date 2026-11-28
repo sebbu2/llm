@@ -12,6 +12,7 @@ namespace {
             BridgeResponse resp;
 
             if (request == "ENGINE") {
+                bridge->Initialize();
                 resp = { true, std::string("{\"engine\":\"") + bridge->GetName() + "\"}" };
             } else if (request.rfind("EVAL ", 0) == 0) {
                 resp = bridge->Eval(request.substr(5));

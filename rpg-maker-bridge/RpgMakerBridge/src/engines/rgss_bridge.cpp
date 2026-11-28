@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <psapi.h>
 #include <cstdint>
+#include <cwctype>
 #include <string>
 
 class RgssBridge : public IEngineBridge {
@@ -18,14 +19,23 @@ private:
     rb_funcall_t             fn_rb_funcall             = nullptr;
     rb_intern_t              fn_rb_intern              = nullptr;
 
+    static bool ContainsCaseInsensitive(const wchar_t* haystack, const wchar_t* needle) {
+        if (!haystack || !needle) return false;
+        std::wstring h(haystack);
+        std::wstring n(needle);
+        for (auto& c : h) c = static_cast<wchar_t>(towlower(c));
+        for (auto& c : n) c = static_cast<wchar_t>(towlower(c));
+        return h.find(n) != std::wstring::npos;
+    }
+
     HMODULE FindRgssModule() {
-        HMODULE hMods[1024];
+        HMODULE hMods[1024]{};
         DWORD cbNeeded = 0;
         if (EnumProcessModules(GetCurrentProcess(), hMods, sizeof(hMods), &cbNeeded)) {
             for (unsigned int i = 0; i < (cbNeeded / sizeof(HMODULE)); i++) {
                 wchar_t modName[MAX_PATH]{};
                 if (GetModuleBaseNameW(GetCurrentProcess(), hMods[i], modName, MAX_PATH)) {
-                    if (wcsstr(modName, L"RGSS") != nullptr) {
+                    if (ContainsCaseInsensitive(modName, L"rgss")) {
                         return hMods[i];
                     }
                 }
@@ -34,12 +44,11 @@ private:
         return nullptr;
     }
 
-public:
-    EngineType GetType() const override { return EngineType::RGSS_XPVXAce; }
-    const char* GetName() const override { return "RGSS (RPG Maker XP / VX / VX Ace)"; }
-
-    bool Initialize() override {
-        m_rgssModule = FindRgssModule();
+    bool BindSymbolsIfNeeded() {
+        if (fn_rb_eval_string_protect) return true;
+        if (!m_rgssModule) {
+            m_rgssModule = FindRgssModule();
+        }
         if (!m_rgssModule) return false;
 
         fn_rb_eval_string_protect = reinterpret_cast<rb_eval_string_protect_t>(
@@ -54,9 +63,17 @@ public:
         return fn_rb_eval_string_protect != nullptr;
     }
 
+public:
+    EngineType GetType() const override { return EngineType::RGSS_XPVXAce; }
+    const char* GetName() const override { return "RGSS (RPG Maker XP / VX / VX Ace)"; }
+
+    bool Initialize() override {
+        return BindSymbolsIfNeeded();
+    }
+
     BridgeResponse Eval(const std::string& rubyCode) override {
-        if (!fn_rb_eval_string_protect) {
-            return { false, R"({"error":"RGSS Ruby VM not initialized"})" };
+        if (!BindSymbolsIfNeeded()) {
+            return { false, R"({"error":"RGSS Ruby VM not initialized yet (RGSS*.dll not loaded)"})" };
         }
 
         std::string wrapped = "(" + rubyCode + ").inspect";

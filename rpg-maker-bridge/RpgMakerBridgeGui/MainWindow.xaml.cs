@@ -242,7 +242,7 @@ namespace RpgMakerBridgeGui
             }
             else if (IsRgss)
             {
-                string raw = await SendPipeCommandAsync("EVAL ($data_system && $data_system.switches ? $data_system.switches.size - 1 : 0).inspect");
+                string raw = await SendPipeCommandAsync("EVAL ($data_system && $data_system.switches ? $data_system.switches.size - 1 : 0)");
                 string? val = ExtractUnwrappedValue(raw);
                 if (int.TryParse(val, out int total))
                     SwitchCountLabel.Text = $"Total Switches in Database ($data_system.switches): {total}";
@@ -261,7 +261,7 @@ namespace RpgMakerBridgeGui
             }
             else if (IsRgss)
             {
-                string raw = await SendPipeCommandAsync("EVAL ($data_system && $data_system.variables ? $data_system.variables.size - 1 : 0).inspect");
+                string raw = await SendPipeCommandAsync("EVAL ($data_system && $data_system.variables ? $data_system.variables.size - 1 : 0)");
                 string? val = ExtractUnwrappedValue(raw);
                 if (int.TryParse(val, out int total))
                     VarCountLabel.Text = $"Total Variables in Database ($data_system.variables): {total}";
@@ -303,15 +303,14 @@ namespace RpgMakerBridgeGui
             }
             else if (IsRgss)
             {
-                string rb = "EVAL (" + start + "..." + (start + count) + ").map{|i| { id: i, name: (($data_system && $data_system.switches && $data_system.switches[i]) || '').to_s, value: ($game_switches ? !!$game_switches[i] : false) } }.inspect";
-                string raw = await SendPipeCommandAsync(rb);
-                AppendLog(FormatOutput(raw));
                 for (int i = 0; i < count; i++)
                 {
                     int id = start + i;
-                    string sRaw = await SendPipeCommandAsync($"EVAL ($game_switches ? !!$game_switches[{id}] : false).inspect");
+                    string sRaw = await SendPipeCommandAsync($"EVAL ($game_switches ? !!$game_switches[{id}] : false)");
                     bool val = (ExtractUnwrappedValue(sRaw) ?? "").Trim() == "true";
-                    _switches.Add(new SwitchItem { Id = id, Name = "", State = val });
+                    string nRaw = await SendPipeCommandAsync($"EVAL (($data_system && $data_system.switches && $data_system.switches[{id}]) || '').to_s");
+                    string name = (ExtractUnwrappedValue(nRaw) ?? "").Trim().Trim('"');
+                    _switches.Add(new SwitchItem { Id = id, Name = name, State = val });
                 }
             }
             else
@@ -394,9 +393,11 @@ namespace RpgMakerBridgeGui
                 for (int i = 0; i < count; i++)
                 {
                     int id = start + i;
-                    string vRaw = await SendPipeCommandAsync($"EVAL ($game_variables ? ($game_variables[{id}] || 0) : 0).inspect");
+                    string vRaw = await SendPipeCommandAsync($"EVAL ($game_variables ? ($game_variables[{id}] || 0) : 0)");
                     string valStr = ExtractUnwrappedValue(vRaw) ?? "0";
-                    _variables.Add(new VariableItem { Id = id, Name = "", Value = valStr });
+                    string nRaw = await SendPipeCommandAsync($"EVAL (($data_system && $data_system.variables && $data_system.variables[{id}]) || '').to_s");
+                    string name = (ExtractUnwrappedValue(nRaw) ?? "").Trim().Trim('"');
+                    _variables.Add(new VariableItem { Id = id, Name = name, Value = valStr });
                 }
             }
             else
@@ -449,7 +450,7 @@ namespace RpgMakerBridgeGui
             }
             else if (IsRgss)
             {
-                string rb = "EVAL ($game_self_switches ? $game_self_switches.instance_variable_get(:@data) : {}).inspect";
+                string rb = "EVAL ($game_self_switches ? $game_self_switches.instance_variable_get(:@data) : {})";
                 await ExecuteAndLogAsync(rb);
             }
         }

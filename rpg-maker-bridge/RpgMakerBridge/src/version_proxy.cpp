@@ -4,16 +4,22 @@
 namespace {
     HMODULE g_RealVersionDll = nullptr;
 
-    template <typename T>
-    T GetRealProc(const char* name) {
+    HMODULE EnsureRealVersionDll() {
         if (!g_RealVersionDll) {
             wchar_t sysDir[MAX_PATH]{};
-            GetSystemDirectoryW(sysDir, MAX_PATH);
-            wchar_t dllPath[MAX_PATH]{};
-            swprintf_s(dllPath, L"%s\\version.dll", sysDir);
-            g_RealVersionDll = LoadLibraryW(dllPath);
+            if (GetSystemDirectoryW(sysDir, MAX_PATH) > 0) {
+                wchar_t dllPath[MAX_PATH]{};
+                swprintf_s(dllPath, L"%s\\version.dll", sysDir);
+                g_RealVersionDll = LoadLibraryW(dllPath);
+            }
         }
-        return g_RealVersionDll ? reinterpret_cast<T>(GetProcAddress(g_RealVersionDll, name)) : nullptr;
+        return g_RealVersionDll;
+    }
+
+    template <typename T>
+    T GetRealProc(const char* name) {
+        HMODULE mod = EnsureRealVersionDll();
+        return mod ? reinterpret_cast<T>(GetProcAddress(mod, name)) : nullptr;
     }
 }
 
