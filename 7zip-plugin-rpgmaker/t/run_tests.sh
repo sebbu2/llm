@@ -7,6 +7,10 @@ g++ -std=c++17 -O1 -DHAS_SEVENZIP_SDK=0 -Icompat -Isrc t/harness.cpp \
     src/RgssContainer.cpp src/RpgCrypto.cpp src/DllMain.cpp src/ArchiveHandler.cpp -o t/h
 ./t/h formats
 for a in "a1.rgssad 1" "a2.rgss2a 2" "a3.rgss3a 3"; do set -- $a; ./t/h t/$1 $2 t/out_$1; done
+# RGSS2 with a \2 header byte (layout assumed identical to RGSS1)
+python3 -c "
+b=bytearray(open('t/a2.rgss2a','rb').read()); b[7]=2; open('t/a2v2.rgss2a','wb').write(b)"
+./t/h t/a2v2.rgss2a 2 t/out_a2v2.rgss2a | head -1
 python3 - <<'PY'
 import sys; sys.path.insert(0,'t')
 from ref import *

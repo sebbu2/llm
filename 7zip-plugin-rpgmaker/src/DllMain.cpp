@@ -62,6 +62,20 @@ HRESULT GetHandlerProperty2(UInt32 formatIndex, PROPID propID, PROPVARIANT* valu
             value->bstrVal = bstr;
             return S_OK;
         }
+        case kHandlerPropMultiSignature: {
+            // RGSS2 additionally claims header version byte 2 (layout assumed identical to RGSS1).
+            // Format: sequence of [length byte][signature bytes].
+            if (formatIndex != 1) return S_OK;
+            static const unsigned char kMulti[18] = {
+                8, 'R','G','S','S','A','D',0,1,
+                8, 'R','G','S','S','A','D',0,2
+            };
+            BSTR bstr = SysAllocStringByteLen(reinterpret_cast<const char*>(kMulti), sizeof(kMulti));
+            if (!bstr) return E_OUTOFMEMORY;
+            value->vt = VT_BSTR;
+            value->bstrVal = bstr;
+            return S_OK;
+        }
         case kHandlerPropClassID: {
             const CLSID& g = *kClsids[formatIndex];
             BSTR bstr = SysAllocStringByteLen(
