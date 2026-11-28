@@ -7,8 +7,12 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(FLTK 1.4 REQUIRED)
-find_package(SFML 3.1 COMPONENTS Graphics Window System CONFIG REQUIRED)
+find_package(FLTK REQUIRED)
+
+find_package(SFML 3.1.0 EXACT
+    COMPONENTS Graphics Window System
+    CONFIG REQUIRED
+)
 
 add_executable(fltk-sfml
     src/main.cpp
@@ -17,7 +21,7 @@ add_executable(fltk-sfml
 )
 
 target_include_directories(fltk-sfml PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    src
     ${FLTK_INCLUDE_DIR}
 )
 
