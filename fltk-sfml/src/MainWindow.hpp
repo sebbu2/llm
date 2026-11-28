@@ -14,6 +14,7 @@ public:
     bool initialize();
 
     void resize(int x, int y, int w, int h) override;
+	int handle(int event) override;
 
 private:
     Fl_Menu_Bar* menu = nullptr;

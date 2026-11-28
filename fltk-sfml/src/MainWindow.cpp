@@ -43,6 +43,10 @@ bool MainWindow::initialize()
     // The native FLTK window must exist first.
     show();
 
+	// Ensure the native child windows have been created.
+    wait_for_expose();
+    Fl::flush();
+
     if (!view->initialize())
     {
         hide();
@@ -86,3 +90,21 @@ void MainWindow::aboutCallback(
     );
 }
 
+int MainWindow::handle(int event)
+{
+    if (event == FL_SHORTCUT)
+    {
+        const int key = Fl::event_key();
+        const int state = Fl::event_state();
+
+        if ((state & FL_ALT) &&
+            (key == 'f' || key == 'F'))
+        {
+            menu->play_menu(menu->menu());
+
+            return 1;
+        }
+    }
+
+    return Fl_Double_Window::handle(event);
+}

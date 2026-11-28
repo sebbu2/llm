@@ -5,8 +5,12 @@
 #include <iostream>
 #include <string>
 
-#if defined(_WIN32)
+#include <FL/platform.H>
+
+#if defined(FLTK_USE_WIN32)
     #include <FL/win32.H>
+#elif defined(FLTK_USE_X11)
+    #include <FL/x11.H>
 #endif
 
 SFMLView::SFMLView(int x, int y, int w, int h)
@@ -35,41 +39,40 @@ bool SFMLView::initialize()
         return false;
     }
 
-    // Obtain the native handle of the FLTK child window.
-    sf::WindowHandle handle{};
+	// Obtain the native handle of the FLTK child window.
+	sf::WindowHandle handle{};
 
-#if defined(_WIN32)
-    handle = fl_win32_xid(this);
-
-#elif defined(__linux__) && !defined(FLTK_USE_WAYLAND)
-    handle = static_cast<sf::WindowHandle>(os_id());
-
+#if defined(FLTK_USE_WIN32)
+	handle = fl_win32_xid(this);
+#elif defined(FLTK_USE_X11)
+	handle = fl_x11_xid(this);
 #else
-    std::cerr
-        << "This native-handle implementation supports "
-           "Windows and X11/Linux only.\n";
-    return false;
+	#error "This implementation currently supports FLTK Win32 and X11 only."
 #endif
 
-    if (!handle)
-    {
-        std::cerr << "Could not obtain FLTK native window handle\n";
-        return false;
-    }
+	if (!handle)
+	{
+		std::cerr << "Invalid native FLTK window handle\n";
+		return false;
+	}
 
-    // Attach SFML to the existing FLTK child window.
-    renderer.create(handle);
+	renderer.create(handle);
 
-    if (!renderer.isOpen())
-    {
-        std::cerr << "Could not create SFML rendering context\n";
-        return false;
-    }
+	if (!renderer.isOpen())
+	{
+		std::cerr << "SFML could not attach to the FLTK child window\n";
+		return false;
+	}
 
-    renderer.setVerticalSyncEnabled(true);
+	std::cout << "SFML native handle: " << handle << '\n';
+	std::cout << "SFML window size: "
+		  << renderer.getSize().x << "x"
+		  << renderer.getSize().y << '\n';
 
-    const std::string spritePath =
-        std::string(ASSET_DIR) + "/sprite.png";
+	renderer.setVerticalSyncEnabled(true);
+
+	const std::string spritePath =
+		std::string(ASSET_DIR) + "/sprite.png";
 
     if (!texture.loadFromFile(spritePath))
     {
@@ -78,6 +81,10 @@ bool SFMLView::initialize()
         return false;
     }
 
+	std::cout << "Texture size: "
+          << texture.getSize().x << "x"
+          << texture.getSize().y << '\n';
+	  
     sprite.setTexture(texture);
 
     sprite.setPosition({100.f, 100.f});
@@ -166,11 +173,14 @@ void SFMLView::render()
     deltaTime = std::min(deltaTime, 0.05f);
 
     if (!renderer.setActive(true))
+    {
+        std::cerr << "Cannot activate SFML context\n";
         return;
+    }
 
     update(deltaTime);
 
-    renderer.clear(sf::Color(35, 39, 47));
+    renderer.clear(sf::Color::Red);
 
     renderer.draw(sprite);
 
@@ -251,22 +261,23 @@ void SFMLView::resize(int x, int y, int w, int h)
     if (!initialized || !renderer.isOpen())
         return;
 
-    // Synchronize SFML's internal rendering size with FLTK.
-    const auto width = static_cast<unsigned>(std::max(1, w));
-    const auto height = static_cast<unsigned>(std::max(1, h));
+    // FLTK owns the native window dimensions.
+    // Only update SFML's logical rendering view.
 
-    renderer.setSize({width, height});
+    const sf::Vector2u size = renderer.getSize();
+
+    if (size.x == 0 || size.y == 0)
+        return;
 
     renderer.setView(
         sf::View(
             sf::FloatRect(
                 {0.f, 0.f},
                 {
-                    static_cast<float>(width),
-                    static_cast<float>(height)
+                    static_cast<float>(size.x),
+                    static_cast<float>(size.y)
                 }
             )
         )
     );
 }
-
