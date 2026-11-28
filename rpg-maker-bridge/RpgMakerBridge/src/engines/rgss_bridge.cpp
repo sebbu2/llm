@@ -5,6 +5,7 @@
 #include <cstring>
 #include <cstdio>
 #include <cwctype>
+#include <condition_variable>
 #include <mutex>
 #include <string>
 
@@ -12,9 +13,11 @@ namespace {
     using RGSSEval_t = int(*)(const char* script);
 
     std::mutex g_LogMutex;
-    std::mutex g_EvalMutex;
+    std::mutex g_JobMutex;
+    std::condition_variable g_JobCv;
 
     struct EvalJob {
+        uint64_t id = 0;
         bool pending = false;
         bool done = false;
         std::string script;
@@ -25,7 +28,8 @@ namespace {
 
     EvalJob g_Job;
     HHOOK g_GetMsgHook = nullptr;
-    DWORD g_GameThreadId = 0;
+    HHOOK g_CallWndHook = nullptr;
+    DWORD g_HookedThreadId = 0;
 
     void LogStep(const char* msg) {
         if (!msg) return;
@@ -153,74 +157,98 @@ class RgssBridge : public IEngineBridge {
 private:
     HMODULE m_rgssModule = nullptr;
     RGSSEval_t fn_RGSSEval = nullptr;
+    uint64_t m_nextJobId = 1;
 
     static RgssBridge* s_BridgeInstance;
 
     static LRESULT CALLBACK GameThreadGetMsgProc(int nCode, WPARAM wParam, LPARAM lParam) {
         if (nCode >= 0 && s_BridgeInstance) {
-            s_BridgeInstance->TryProcessQueuedJobOnGameThread();
+            s_BridgeInstance->TryProcessQueuedJobOnGameThread("WH_GETMESSAGE");
         }
         return CallNextHookEx(g_GetMsgHook, nCode, wParam, lParam);
     }
 
-    void EnsureGameThreadHook() {
+    static LRESULT CALLBACK GameThreadCallWndProc(int nCode, WPARAM wParam, LPARAM lParam) {
+        if (nCode >= 0 && s_BridgeInstance) {
+            s_BridgeInstance->TryProcessQueuedJobOnGameThread("WH_CALLWNDPROC");
+        }
+        return CallNextHookEx(g_CallWndHook, nCode, wParam, lParam);
+    }
+
+    void EnsureGameThreadHooks() {
         HWND hwnd = FindGameWindowForCurrentProcess();
         DWORD tid = hwnd ? GetWindowThreadProcessId(hwnd, nullptr) : 0;
         if (tid == 0) return;
 
-        if (g_GetMsgHook && g_GameThreadId != tid) {
-            UnhookWindowsHookEx(g_GetMsgHook);
-            g_GetMsgHook = nullptr;
-            g_GameThreadId = 0;
+        if (g_HookedThreadId != 0 && g_HookedThreadId != tid) {
+            if (g_GetMsgHook) { UnhookWindowsHookEx(g_GetMsgHook); g_GetMsgHook = nullptr; }
+            if (g_CallWndHook) { UnhookWindowsHookEx(g_CallWndHook); g_CallWndHook = nullptr; }
+            g_HookedThreadId = 0;
         }
 
-        if (!g_GetMsgHook) {
-            g_GameThreadId = tid;
+        if (g_HookedThreadId == 0) {
+            g_HookedThreadId = tid;
             g_GetMsgHook = SetWindowsHookExW(WH_GETMESSAGE, GameThreadGetMsgProc, nullptr, tid);
-            char buf[128]{};
-            snprintf(buf, sizeof(buf), "Installed WH_GETMESSAGE hook on game thread tid=%u (hook=%p)",
-                     static_cast<unsigned int>(tid), g_GetMsgHook);
+            g_CallWndHook = SetWindowsHookExW(WH_CALLWNDPROC, GameThreadCallWndProc, nullptr, tid);
+            char buf[192]{};
+            snprintf(buf, sizeof(buf), "Installed hooks on game thread tid=%u (getmsg=%p, callwnd=%p)",
+                     static_cast<unsigned int>(tid), g_GetMsgHook, g_CallWndHook);
             LogStep(buf);
         }
 
         if (hwnd) {
-            PostMessageW(hwnd, WM_NULL, 0, 0);
+            // SendMessageW dispatches synchronously on the window's thread via WH_CALLWNDPROC
+            // without requiring the game loop to hit GetMessageW/PeekMessageW right away.
+            SendMessageTimeoutW(hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 100, nullptr);
         }
     }
 
-    void TryProcessQueuedJobOnGameThread() {
+    void TryProcessQueuedJobOnGameThread(const char* sourceHook) {
+        uint64_t jobId = 0;
         std::string scriptCopy;
         {
-            std::lock_guard<std::mutex> lock(g_EvalMutex);
+            std::lock_guard<std::mutex> lock(g_JobMutex);
             if (!g_Job.pending || g_Job.done) return;
+            jobId = g_Job.id;
             scriptCopy = g_Job.script;
         }
 
         if (!fn_RGSSEval || !IsPointerInLoadedModule(reinterpret_cast<const void*>(fn_RGSSEval), m_rgssModule)) {
-            std::lock_guard<std::mutex> lock(g_EvalMutex);
-            g_Job.sehOk = false;
-            g_Job.sehCode = ERROR_INVALID_FUNCTION;
-            g_Job.done = true;
-            g_Job.pending = false;
+            std::lock_guard<std::mutex> lock(g_JobMutex);
+            if (g_Job.id == jobId && g_Job.pending && !g_Job.done) {
+                g_Job.sehOk = false;
+                g_Job.sehCode = ERROR_INVALID_FUNCTION;
+                g_Job.done = true;
+                g_Job.pending = false;
+                g_JobCv.notify_all();
+            }
             return;
         }
 
-        LogStep(("On game thread: Calling RGSSEval: " + scriptCopy).c_str());
+        char startBuf[192]{};
+        snprintf(startBuf, sizeof(startBuf), "[%s] Job #%llu: Calling RGSSEval",
+                 sourceHook ? sourceHook : "HOOK", static_cast<unsigned long long>(jobId));
+        LogStep(startBuf);
+
         int code = 0;
         DWORD ex = 0;
         bool ok = PodInvokeEval(fn_RGSSEval, scriptCopy.c_str(), &code, &ex);
 
         {
-            std::lock_guard<std::mutex> lock(g_EvalMutex);
-            g_Job.evalCode = code;
-            g_Job.sehCode = ex;
-            g_Job.sehOk = ok;
-            g_Job.done = true;
-            g_Job.pending = false;
+            std::lock_guard<std::mutex> lock(g_JobMutex);
+            if (g_Job.id == jobId && !g_Job.done) {
+                g_Job.evalCode = code;
+                g_Job.sehCode = ex;
+                g_Job.sehOk = ok;
+                g_Job.done = true;
+                g_Job.pending = false;
+                g_JobCv.notify_all();
+            }
         }
 
-        char doneBuf[128]{};
-        snprintf(doneBuf, sizeof(doneBuf), "On game thread: RGSSEval finished (ok=%d, code=%d, seh=0x%08X)",
+        char doneBuf[192]{};
+        snprintf(doneBuf, sizeof(doneBuf), "[%s] Job #%llu: RGSSEval finished (ok=%d, code=%d, seh=0x%08X)",
+                 sourceHook ? sourceHook : "HOOK", static_cast<unsigned long long>(jobId),
                  ok ? 1 : 0, code, static_cast<unsigned int>(ex));
         LogStep(doneBuf);
     }
@@ -283,10 +311,8 @@ private:
 public:
     RgssBridge() { s_BridgeInstance = this; }
     ~RgssBridge() override {
-        if (g_GetMsgHook) {
-            UnhookWindowsHookEx(g_GetMsgHook);
-            g_GetMsgHook = nullptr;
-        }
+        if (g_GetMsgHook) { UnhookWindowsHookEx(g_GetMsgHook); g_GetMsgHook = nullptr; }
+        if (g_CallWndHook) { UnhookWindowsHookEx(g_CallWndHook); g_CallWndHook = nullptr; }
         if (s_BridgeInstance == this) {
             s_BridgeInstance = nullptr;
         }
@@ -336,18 +362,24 @@ public:
 
         DeleteFileW(outFileW);
 
-        // RGSS301 uses Ruby 1.9.x (no File.binwrite in Ruby 1.9.2). Use File.open(path, 'wb') { |f| f.write(...) }.
+        // Use safe to_s/class fallback for complex objects like $game_actors[1] so huge inspect dumps
+        // don't stall or fail on custom/C-level Ruby objects.
         std::string script =
             "begin; "
             "__v = (" + rubyCode + "); "
-            "__s = \"OK:\" + (__v.respond_to?(:inspect) ? __v.inspect : __v.to_s).to_s; "
-            "File.open(\"" + rbPath + "\", \"wb\") { |f| f.write(__s) }; "
+            "__str = if __v.nil? then 'nil' "
+            "elsif __v.is_a?(Integer) || __v.is_a?(Float) || __v.is_a?(TrueClass) || __v.is_a?(FalseClass) || __v.is_a?(String) || __v.is_a?(Symbol) || __v.is_a?(Array) || __v.is_a?(Hash) then __v.inspect "
+            "else \"#<#{__v.class}:0x#{(__v.__id__ << 1).to_s(16)}>\" end; "
+            "File.open(\"" + rbPath + "\", \"wb\") { |f| f.write(\"OK:\" + __str.to_s[0, 12000]) }; "
             "rescue => __e; "
-            "File.open(\"" + rbPath + "\", \"wb\") { |f| f.write(\"ERR:\" + __e.class.to_s + \": \" + __e.message.to_s) }; "
+            "File.open(\"" + rbPath + "\", \"wb\") { |f| f.write(\"ERR:\" + __e.class.to_s + \": \" + __e.message.to_s[0, 4000]) }; "
             "end";
 
+        uint64_t jobId = 0;
         {
-            std::lock_guard<std::mutex> lock(g_EvalMutex);
+            std::lock_guard<std::mutex> lock(g_JobMutex);
+            jobId = m_nextJobId++;
+            g_Job.id = jobId;
             g_Job.script = script;
             g_Job.evalCode = 0;
             g_Job.sehCode = 0;
@@ -356,23 +388,24 @@ public:
             g_Job.pending = true;
         }
 
-        // Wait up to ~3s for the game's window thread to process the queued eval via WH_GETMESSAGE hook
         bool completedOnGameThread = false;
-        for (int iter = 0; iter < 150; ++iter) {
-            EnsureGameThreadHook();
-            {
-                std::lock_guard<std::mutex> lock(g_EvalMutex);
-                if (g_Job.done) {
-                    completedOnGameThread = true;
-                    break;
-                }
+        for (int attempt = 0; attempt < 20; ++attempt) {
+            EnsureGameThreadHooks();
+
+            std::unique_lock<std::mutex> lock(g_JobMutex);
+            if (g_JobCv.wait_for(lock, std::chrono::milliseconds(150), [&]() {
+                return g_Job.id == jobId && g_Job.done;
+            })) {
+                completedOnGameThread = true;
+                break;
             }
-            Sleep(20);
         }
 
         if (!completedOnGameThread) {
-            std::lock_guard<std::mutex> lock(g_EvalMutex);
-            g_Job.pending = false;
+            std::lock_guard<std::mutex> lock(g_JobMutex);
+            if (g_Job.id == jobId) {
+                g_Job.pending = false;
+            }
             LogStep("Timed out waiting for game thread to run RGSSEval");
             return { false, "{\"error\":\"Timed out waiting for RGSS main thread (game may be in modal/blocking state)\"}" };
         }
@@ -381,7 +414,7 @@ public:
         int evalCode = 0;
         DWORD sehCode = 0;
         {
-            std::lock_guard<std::mutex> lock(g_EvalMutex);
+            std::lock_guard<std::mutex> lock(g_JobMutex);
             sehOk = g_Job.sehOk;
             evalCode = g_Job.evalCode;
             sehCode = g_Job.sehCode;
