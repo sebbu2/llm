@@ -20,7 +20,14 @@ std::string NarrowFromWide(const wchar_t* ws) {
     if (!ws) return {};
     std::string out;
     while (*ws) {
-        out.push_back(static_cast<char>(*ws++ & 0xFF));
+        uint32_t cp = static_cast<uint32_t>(*ws++);
+        if (sizeof(wchar_t) == 2 && cp >= 0xD800 && cp < 0xDC00 && *ws >= 0xDC00 && *ws < 0xE000) {
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (static_cast<uint32_t>(*ws++) - 0xDC00);
+        }
+        if (cp < 0x80) out.push_back(static_cast<char>(cp));
+        else if (cp < 0x800) { out.push_back(static_cast<char>(0xC0 | (cp >> 6))); out.push_back(static_cast<char>(0x80 | (cp & 0x3F))); }
+        else if (cp < 0x10000) { out.push_back(static_cast<char>(0xE0 | (cp >> 12))); out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F))); out.push_back(static_cast<char>(0x80 | (cp & 0x3F))); }
+        else { out.push_back(static_cast<char>(0xF0 | (cp >> 18))); out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F))); out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F))); out.push_back(static_cast<char>(0x80 | (cp & 0x3F))); }
     }
     return out;
 }
@@ -104,6 +111,13 @@ HRESULT CRpgArchiveHandler::Open(IInStream* stream, const UInt64* /*maxCheckStar
             buf.insert(buf.end(), chunk, chunk + readBytes);
         }
 
+        if (buf.size() < 8) return S_FALSE;
+        RgssVersion hdrVer{};
+        if (!RgssContainer::DetectVersionFromHeader(buf.data(), hdrVer)) return S_FALSE;
+        // Each handler only accepts its own on-disk layout.
+        const bool wantV3 = (_version == RgssVersion::Rgss3);
+        if (wantV3 != (hdrVer == RgssVersion::Rgss3)) return S_FALSE;
+
         if (!_container.ParseFromBytes(buf.data(), buf.size(), _version, _archiveFileTime)) {
             return S_FALSE;
         }
@@ -164,6 +178,10 @@ HRESULT CRpgArchiveHandler::GetProperty(UInt32 index, PROPID propID, PROPVARIANT
 
 HRESULT CRpgArchiveHandler::Extract(const UInt32* indices, UInt32 numItems, Int32 testMode, IArchiveExtractCallback* extractCallback) noexcept {
     if (!extractCallback) return E_INVALIDARG;
+
+    if (numItems == 0xFFFFFFFFu) {
+        numItems = static_cast<UInt32>(_listing.size()); // "extract all"
+    }
 
     UInt64 totalSize = 0;
     for (UInt32 i = 0; i < numItems; ++i) {

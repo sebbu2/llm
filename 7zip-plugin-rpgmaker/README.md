@@ -5,7 +5,10 @@ A C++ 7-Zip format plugin implementing read/write support for **RGSS1 (`.rgssad`
 ## Features
 
 - **Full RGSS1 / RGSS2 / RGSS3 Container Read & Write (`src/RgssContainer.cpp`):**
-  - Parses and serializes `RGSSAD\0\x01`, `RGSSAD\0\x02`, and `RGSS3A\0\x00` containers.
+  - Registers three formats (`7z i` lists **RGSS1**, **RGSS2**, **RGSS3**).
+  - RGSS1 (XP `.rgssad`) and RGSS2 (VX `.rgss2a`) use the header `RGSSAD\0\x01`; RGSS3 (VX Ace `.rgss3a`) uses `RGSSAD\0\x03`.
+  - RGSS1/2: rolling key from `0xDEADCAFE` (`key = key*7+3`); each field is XORed with the key *before* it advances.
+  - RGSS3: `baseKey = rawKey*9+3`; table fields and file names are XORed with the constant `baseKey` (names cycle its 4 bytes); the table ends at `offset == 0`; file data uses the per-entry key advancing `*7+3` per 32-bit word.
 - **Dual-Entry Virtual Listing with Identical Timestamps:**
   - Every entry is exposed as both `raw/<path>` (actual archive bytes) and `decrypted/<path>` (decrypted/unpacked representation) sharing the same `FILETIME` timestamp (`kpidMTime` / `kpidCTime` / `kpidATime`).
 - **Bidirectional Sync on Add/Update (`IOutArchive::UpdateItems`):**
@@ -31,3 +34,7 @@ cmake --build build --config Release
 ```
 
 If no SDK path is found, CMake automatically falls back to `compat/7zip_compat.h` so you can compile and verify the C++ codebase standalone.
+
+## Tests
+
+`t/run_tests.sh` builds a standalone harness (no 7-Zip SDK needed) and checks parsing and serialization of RGSS1/2/3 against an independent Python reference (`t/ref.py`).

@@ -2,6 +2,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace RpgMakerPlugin {
 
@@ -21,9 +24,48 @@ void WriteU32LE(std::vector<uint8_t>& out, uint32_t val) {
     out.push_back(static_cast<uint8_t>((val >> 24) & 0xFFu));
 }
 
+bool DecodeUtf8Strict(const std::string& s, std::wstring& out) {
+    out.clear();
+    size_t i = 0;
+    while (i < s.size()) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        uint32_t cp; int extra;
+        if (c < 0x80) { cp = c; extra = 0; }
+        else if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; extra = 1; }
+        else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; extra = 2; }
+        else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; extra = 3; }
+        else return false;
+        for (int k = 1; k <= extra; ++k) {
+            if (i + k >= s.size()) return false;
+            unsigned char cc = static_cast<unsigned char>(s[i + k]);
+            if ((cc & 0xC0) != 0x80) return false;
+            cp = (cp << 6) | (cc & 0x3F);
+        }
+        i += extra + 1;
+        if (sizeof(wchar_t) == 2 && cp > 0xFFFF) {
+            cp -= 0x10000;
+            out.push_back(static_cast<wchar_t>(0xD800 + (cp >> 10)));
+            out.push_back(static_cast<wchar_t>(0xDC00 + (cp & 0x3FF)));
+        } else {
+            out.push_back(static_cast<wchar_t>(cp));
+        }
+    }
+    return true;
+}
+
+// Archive names are UTF-8 in RGSS3 and usually ASCII/Shift-JIS in RGSS1/2.
 std::wstring ToWide(const std::string& s) {
     std::wstring w;
-    w.reserve(s.size());
+    if (DecodeUtf8Strict(s, w)) return w;
+#ifdef _WIN32
+    int n = MultiByteToWideChar(932, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (n > 0) {
+        w.assign(static_cast<size_t>(n), L'\0');
+        MultiByteToWideChar(932, 0, s.data(), static_cast<int>(s.size()), &w[0], n);
+        return w;
+    }
+#endif
+    w.clear();
     for (unsigned char c : s) w.push_back(static_cast<wchar_t>(c));
     return w;
 }
@@ -41,7 +83,7 @@ bool RgssContainer::DetectVersionFromHeader(const uint8_t* header8, RgssVersion&
         outVersion = RgssVersion::Rgss1;
         return true;
     }
-    if (std::memcmp(header8, "RGSSAD\0\x02", 8) == 0) {
+    if (std::memcmp(header8, "RGSSAD\0\x02", 8) == 0) { // not seen in the wild; accepted leniently
         outVersion = RgssVersion::Rgss2;
         return true;
     }
@@ -79,13 +121,10 @@ std::string RgssContainer::NormalizeCanonicalPath(const std::string& inputPath,
     return p;
 }
 
-uint8_t RgssContainer::Rgss3ByteKey(uint32_t entryKey, size_t byteIndex) {
-    uint32_t key = entryKey;
-    size_t blocks = byteIndex / 4u;
-    for (size_t b = 1; b <= blocks; ++b) {
-        key = key * 7u + 3u;
-    }
-    return static_cast<uint8_t>((key >> ((byteIndex & 3u) * 8u)) & 0xFFu);
+// RGSS3 file names are XORed with the *constant* base key, cycling through its
+// 4 little-endian bytes (the key does NOT advance with 7x+3 here).
+uint8_t RgssContainer::Rgss3ByteKey(uint32_t baseKey, size_t byteIndex) {
+    return static_cast<uint8_t>((baseKey >> ((byteIndex & 3u) * 8u)) & 0xFFu);
 }
 
 std::vector<uint8_t> RgssContainer::ComputeDecryptedForEntry(const std::string& canonicalPath,
@@ -119,6 +158,11 @@ bool RgssContainer::ParseFromBytes(const uint8_t* data, size_t size, RgssVersion
 
     RgssVersion detected = forcedVersion;
     if (!DetectVersionFromHeader(data, detected)) {
+        return false; // not an RGSS archive: never parse garbage
+    }
+    // RGSS1 (XP) and RGSS2 (VX) share the same header and layout; keep the
+    // handler's choice (by extension) for those two.
+    if (detected != RgssVersion::Rgss3 && (forcedVersion == RgssVersion::Rgss1 || forcedVersion == RgssVersion::Rgss2)) {
         detected = forcedVersion;
     }
     _version = detected;
@@ -170,17 +214,18 @@ bool RgssContainer::ParseFromBytes(const uint8_t* data, size_t size, RgssVersion
         pos += 4;
         uint32_t baseKey = RpgCrypto::DeriveRgss3BaseKey(rawKey);
 
-        while (pos + 16 <= size) {
+        while (pos + 4 <= size) {
             uint32_t offset = ReadU32LE(data + pos) ^ baseKey;
+            if (offset == 0) {
+                break; // terminator: only the offset field is present
+            }
+            if (pos + 16 > size) break;
             uint32_t entrySize = ReadU32LE(data + pos + 4) ^ baseKey;
             uint32_t entryKey = ReadU32LE(data + pos + 8) ^ baseKey;
             uint32_t nameLen = ReadU32LE(data + pos + 12) ^ baseKey;
             pos += 16;
 
-            if (nameLen == 0) {
-                break;
-            }
-            if (nameLen > 4096 || pos + nameLen > size) break;
+            if (nameLen == 0 || nameLen > 4096 || pos + nameLen > size) break;
 
             std::string name(nameLen, '\0');
             for (uint32_t i = 0; i < nameLen; ++i) {
@@ -213,7 +258,8 @@ bool RgssContainer::ParseFromBytes(const uint8_t* data, size_t size, RgssVersion
 std::vector<uint8_t> RgssContainer::SerializeToBytes(RgssVersion version, uint32_t customSeed) const {
     std::vector<uint8_t> out;
     if (version == RgssVersion::Rgss1 || version == RgssVersion::Rgss2) {
-        const char* magic = (version == RgssVersion::Rgss1) ? "RGSSAD\0\x01" : "RGSSAD\0\x02";
+        // RGSS1 and RGSS2 use the identical header; the game engines only accept version byte 1.
+        static const char magic[8] = {'R','G','S','S','A','D','\0','\x01'};
         out.insert(out.end(), magic, magic + 8);
         uint32_t key = RpgCrypto::kRgss12MagicKey;
 
@@ -235,7 +281,8 @@ std::vector<uint8_t> RgssContainer::SerializeToBytes(RgssVersion version, uint32
         return out;
     }
 
-    out.insert(out.end(), "RGSS3A\0\x00", "RGSS3A\0\x00" + 8);
+    static const char magic3[8] = {'R','G','S','S','A','D','\0','\x03'};
+    out.insert(out.end(), magic3, magic3 + 8);
     uint32_t rawKey = (customSeed != 0) ? customSeed : 0x12345678u;
     WriteU32LE(out, rawKey);
     uint32_t baseKey = RpgCrypto::DeriveRgss3BaseKey(rawKey);
@@ -248,7 +295,8 @@ std::vector<uint8_t> RgssContainer::SerializeToBytes(RgssVersion version, uint32
     std::vector<Pending> items;
     items.reserve(_pairs.size());
 
-    size_t tableBytes = 16;
+    // 12 (magic + key) + per-entry (16 + name) + 4 (terminator offset field)
+    size_t tableBytes = 12 + 4;
     for (size_t idx = 0; idx < _pairs.size(); ++idx) {
         const auto& p = _pairs[idx];
         uint32_t eKey = RpgCrypto::DeriveRgss3EntryKey(baseKey, static_cast<uint32_t>(p.rawBytes.size())) ^ static_cast<uint32_t>(idx + 1);
@@ -258,7 +306,7 @@ std::vector<uint8_t> RgssContainer::SerializeToBytes(RgssVersion version, uint32
         items.push_back({p.canonicalPath, eKey, std::move(enc)});
     }
 
-    uint32_t curDataOffset = static_cast<uint32_t>(12 + tableBytes);
+    uint32_t curDataOffset = static_cast<uint32_t>(tableBytes);
     for (const auto& it : items) {
         uint32_t sz = static_cast<uint32_t>(it.encData.size());
         WriteU32LE(out, curDataOffset ^ baseKey);
@@ -271,10 +319,8 @@ std::vector<uint8_t> RgssContainer::SerializeToBytes(RgssVersion version, uint32
         curDataOffset += sz;
     }
 
-    WriteU32LE(out, 0);
-    WriteU32LE(out, 0);
-    WriteU32LE(out, 0);
-    WriteU32LE(out, 0);
+    // Terminator: offset == 0 (stored XORed with baseKey)
+    WriteU32LE(out, 0u ^ baseKey);
 
     for (const auto& it : items) {
         out.insert(out.end(), it.encData.begin(), it.encData.end());

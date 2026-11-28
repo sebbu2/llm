@@ -14,6 +14,18 @@ typedef int16_t Int16;
 typedef uint16_t VARTYPE;
 typedef wchar_t OLECHAR;
 typedef OLECHAR* BSTR;
+typedef uint32_t UINT32;
+#ifndef WINAPI
+#define WINAPI
+#endif
+
+// Minimal stand-in for oleaut32 (non-Windows standalone builds only)
+inline BSTR SysAllocStringByteLen(const char* src, unsigned len) {
+    size_t n = (len + sizeof(OLECHAR) - 1) / sizeof(OLECHAR) + 1;
+    OLECHAR* b = new OLECHAR[n]();
+    if (src) std::memcpy(b, src, len);
+    return b;
+}
 
 struct GUID {
     uint32_t Data1;

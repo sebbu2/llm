@@ -51,6 +51,17 @@ HRESULT GetHandlerProperty2(UInt32 formatIndex, PROPID propID, PROPVARIANT* valu
             value->vt = VT_BOOL;
             value->iVal = -1;
             return S_OK;
+        case kHandlerPropSignature: {
+            // RGSS1 (XP) and RGSS2 (VX) share "RGSSAD\0\x01"; RGSS3 (VX Ace) is "RGSSAD\0\x03".
+            static const char kSig12[8] = {'R','G','S','S','A','D','\0','\x01'};
+            static const char kSig3[8]  = {'R','G','S','S','A','D','\0','\x03'};
+            const char* sig = (formatIndex == 2) ? kSig3 : kSig12;
+            BSTR bstr = SysAllocStringByteLen(sig, 8);
+            if (!bstr) return E_OUTOFMEMORY;
+            value->vt = VT_BSTR;
+            value->bstrVal = bstr;
+            return S_OK;
+        }
         case kHandlerPropClassID: {
             const CLSID& g = *kClsids[formatIndex];
             BSTR bstr = SysAllocStringByteLen(
@@ -76,7 +87,7 @@ HRESULT WINAPI GetNumberOfFormats(UINT32 *numFormats) {
     if (!numFormats) {
         return E_INVALIDARG;
     }
-    *numFormats = 1;
+    *numFormats = 3; // RGSS1, RGSS2, RGSS3
     return S_OK;
 }
 

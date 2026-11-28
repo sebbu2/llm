@@ -7,9 +7,9 @@
 namespace RpgMakerPlugin {
 
 enum class RgssVersion {
-    Rgss1 = 1, // .rgssad ("RGSSAD\0\x01")
-    Rgss2 = 2, // .rgss2a ("RGSSAD\0\x02")
-    Rgss3 = 3  // .rgss3a ("RGSS3A\0\x00")
+    Rgss1 = 1, // .rgssad  ("RGSSAD\0\x01", RPG Maker XP)
+    Rgss2 = 2, // .rgss2a  ("RGSSAD\0\x01", RPG Maker VX; same layout as RGSS1)
+    Rgss3 = 3  // .rgss3a  ("RGSSAD\0\x03", RPG Maker VX Ace)
 };
 
 enum class MarshalValueType {
@@ -57,7 +57,7 @@ class RpgCrypto {
 public:
     // RGSS1 / RGSS2 rolling key step & stream cipher
     static constexpr uint32_t kRgss12MagicKey = 0xDEADCAFEu;
-    static uint32_t NextRgss12Key(uint32_t& key);
+    static uint32_t NextRgss12Key(uint32_t& key); // returns current key, then advances
     static void XorRgss12(std::vector<uint8_t>& data, uint32_t& key);
 
     // RGSS3 key derivation & entry cipher

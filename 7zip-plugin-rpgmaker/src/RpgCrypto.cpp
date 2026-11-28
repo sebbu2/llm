@@ -7,9 +7,12 @@
 
 namespace RpgMakerPlugin {
 
+// Returns the CURRENT key, then advances it (key = key*7+3).
+// RGSS1/2 XOR each field with the key as it is *before* advancing.
 uint32_t RpgCrypto::NextRgss12Key(uint32_t& key) {
+    const uint32_t cur = key;
     key = key * 7u + 3u;
-    return key;
+    return cur;
 }
 
 void RpgCrypto::XorRgss12(std::vector<uint8_t>& data, uint32_t& key) {
