@@ -9,16 +9,26 @@
 #include <string>
 
 namespace {
-    using RGSSEval_t           = int(*)(const char* script);
-    using RGSSGetInt_t         = int(*)(const char* name);
-    using RGSSGetDouble_t      = double(*)(const char* name);
-    using RGSSGetBool_t        = int(*)(const char* name);
-    using RGSSGetStringUTF8_t  = const char*(*)(const char* name);
-    using RGSSErrorType_t      = int(*)();
-    using RGSSErrorMessage_t   = const char*(*)();
+    using RGSSEval_t = int(*)(const char* script);
 
     std::mutex g_LogMutex;
     std::mutex g_EvalMutex;
+
+    // Shared state between background pipe worker thread and the game's main/RGSS thread.
+    // We queue scripts and execute RGSSEval ONLY on the thread running RGSS's message/frame loop
+    // (via a WH_GETMESSAGE hook installed on the game window's thread ID, or a PeekMessageW/DispatchMessageW hook).
+    struct EvalJob {
+        bool pending = false;
+        bool done = false;
+        std::string script;
+        int evalCode = 0;
+        DWORD sehCode = 0;
+        bool sehOk = false;
+    };
+
+    EvalJob g_Job;
+    HHOOK g_GetMsgHook = nullptr;
+    DWORD g_GameThreadId = 0;
 
     void LogStep(const char* msg) {
         if (!msg) return;
@@ -97,7 +107,6 @@ namespace {
         return out;
     }
 
-    // Pure POD SEH wrapper (no C++ objects with destructors in __try frames)
     bool PodInvokeEval(RGSSEval_t fn, const char* script, int* outCode, DWORD* outEx) {
         __try {
             int r = fn(script);
@@ -109,12 +118,115 @@ namespace {
             return false;
         }
     }
+
+    HWND FindGameWindowForCurrentProcess() {
+        struct EnumCtx {
+            DWORD pid;
+            HWND hwnd;
+        } ctx{ GetCurrentProcessId(), nullptr };
+
+        EnumWindows([](HWND h, LPARAM lp) -> BOOL {
+            auto* c = reinterpret_cast<EnumCtx*>(lp);
+            DWORD wPid = 0;
+            GetWindowThreadProcessId(h, &wPid);
+            if (wPid == c->pid && IsWindowVisible(h)) {
+                c->hwnd = h;
+                return FALSE;
+            }
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&ctx));
+
+        if (!ctx.hwnd) {
+            EnumWindows([](HWND h, LPARAM lp) -> BOOL {
+                auto* c = reinterpret_cast<EnumCtx*>(lp);
+                DWORD wPid = 0;
+                GetWindowThreadProcessId(h, &wPid);
+                if (wPid == c->pid) {
+                    c->hwnd = h;
+                    return FALSE;
+                }
+                return TRUE;
+            }, reinterpret_cast<LPARAM>(&ctx));
+        }
+        return ctx.hwnd;
+    }
 }
 
 class RgssBridge : public IEngineBridge {
 private:
     HMODULE m_rgssModule = nullptr;
     RGSSEval_t fn_RGSSEval = nullptr;
+
+    static RgssBridge* s_BridgeInstance;
+
+    static LRESULT CALLBACK GameThreadGetMsgProc(int nCode, WPARAM wParam, LPARAM lParam) {
+        if (nCode >= 0 && s_BridgeInstance) {
+            s_BridgeInstance->TryProcessQueuedJobOnGameThread();
+        }
+        return CallNextHookEx(g_GetMsgHook, nCode, wParam, lParam);
+    }
+
+    void EnsureGameThreadHook() {
+        HWND hwnd = FindGameWindowForCurrentProcess();
+        DWORD tid = hwnd ? GetWindowThreadProcessId(hwnd, nullptr) : 0;
+        if (tid == 0) return;
+
+        if (g_GetMsgHook && g_GameThreadId != tid) {
+            UnhookWindowsHookEx(g_GetMsgHook);
+            g_GetMsgHook = nullptr;
+            g_GameThreadId = 0;
+        }
+
+        if (!g_GetMsgHook) {
+            g_GameThreadId = tid;
+            g_GetMsgHook = SetWindowsHookExW(WH_GETMESSAGE, GameThreadGetMsgProc, nullptr, tid);
+            char buf[128]{};
+            snprintf(buf, sizeof(buf), "Installed WH_GETMESSAGE hook on game thread tid=%u (hook=%p)",
+                     static_cast<unsigned int>(tid), g_GetMsgHook);
+            LogStep(buf);
+        }
+
+        if (hwnd) {
+            PostMessageW(hwnd, WM_NULL, 0, 0);
+        }
+    }
+
+    void TryProcessQueuedJobOnGameThread() {
+        std::string scriptCopy;
+        {
+            std::lock_guard<std::mutex> lock(g_EvalMutex);
+            if (!g_Job.pending || g_Job.done) return;
+            scriptCopy = g_Job.script;
+        }
+
+        if (!fn_RGSSEval || !IsPointerInLoadedModule(reinterpret_cast<const void*>(fn_RGSSEval), m_rgssModule)) {
+            std::lock_guard<std::mutex> lock(g_EvalMutex);
+            g_Job.sehOk = false;
+            g_Job.sehCode = ERROR_INVALID_FUNCTION;
+            g_Job.done = true;
+            g_Job.pending = false;
+            return;
+        }
+
+        LogStep(("On game thread: Calling RGSSEval: " + scriptCopy).c_str());
+        int code = 0;
+        DWORD ex = 0;
+        bool ok = PodInvokeEval(fn_RGSSEval, scriptCopy.c_str(), &code, &ex);
+
+        {
+            std::lock_guard<std::mutex> lock(g_EvalMutex);
+            g_Job.evalCode = code;
+            g_Job.sehCode = ex;
+            g_Job.sehOk = ok;
+            g_Job.done = true;
+            g_Job.pending = false;
+        }
+
+        char doneBuf[128]{};
+        snprintf(doneBuf, sizeof(doneBuf), "On game thread: RGSSEval finished (ok=%d, code=%d, seh=0x%08X)",
+                 ok ? 1 : 0, code, static_cast<unsigned int>(ex));
+        LogStep(doneBuf);
+    }
 
     static bool ContainsCaseInsensitive(const wchar_t* haystack, const wchar_t* needle) {
         if (!haystack || !needle) return false;
@@ -172,6 +284,17 @@ private:
     }
 
 public:
+    RgssBridge() { s_BridgeInstance = this; }
+    ~RgssBridge() override {
+        if (g_GetMsgHook) {
+            UnhookWindowsHookEx(g_GetMsgHook);
+            g_GetMsgHook = nullptr;
+        }
+        if (s_BridgeInstance == this) {
+            s_BridgeInstance = nullptr;
+        }
+    }
+
     EngineType GetType() const override { return EngineType::RGSS_XPVXAce; }
     const char* GetName() const override { return "RGSS (RPG Maker XP / VX / VX Ace)"; }
 
@@ -180,7 +303,6 @@ public:
     }
 
     BridgeResponse Eval(const std::string& rubyCode) override {
-        std::lock_guard<std::mutex> lock(g_EvalMutex);
         LogStep(("Eval start: " + rubyCode).c_str());
 
         if (rubyCode.empty()) {
@@ -198,8 +320,6 @@ public:
             return { false, "{\"error\":\"RGSSEval export not found or invalid in RGSS module\"}" };
         }
 
-        // Write result to a temp file from Ruby so we don't call any RGSSGet* / RGSSError*
-        // functions that may expect a specific Ruby VM thread/context after RGSSEval returns.
         wchar_t tempPath[MAX_PATH]{};
         if (GetTempPathW(MAX_PATH, tempPath) == 0) {
             return { false, "{\"error\":\"GetTempPathW failed\"}" };
@@ -210,7 +330,6 @@ public:
         char outFileUtf8[MAX_PATH * 3]{};
         WideCharToMultiByte(CP_UTF8, 0, outFileW, -1, outFileUtf8, sizeof(outFileUtf8), nullptr, nullptr);
 
-        // Escape backslashes and quotes for Ruby double-quoted path
         std::string rbPath;
         for (const char* p = outFileUtf8; *p; ++p) {
             if (*p == '\\') rbPath += "\\\\";
@@ -218,7 +337,6 @@ public:
             else rbPath.push_back(*p);
         }
 
-        // Delete stale output file before running script
         DeleteFileW(outFileW);
 
         std::string script =
@@ -229,19 +347,53 @@ public:
             "File.binwrite(\"" + rbPath + "\", \"ERR:\" + __e.class.to_s + \": \" + __e.message.to_s); "
             "end";
 
-        LogStep(("Calling RGSSEval: " + script).c_str());
+        {
+            std::lock_guard<std::mutex> lock(g_EvalMutex);
+            g_Job.script = script;
+            g_Job.evalCode = 0;
+            g_Job.sehCode = 0;
+            g_Job.sehOk = false;
+            g_Job.done = false;
+            g_Job.pending = true;
+        }
+
+        // Wait up to ~3s for the game's window thread to process the queued eval via WH_GETMESSAGE hook
+        bool completedOnGameThread = false;
+        for (int iter = 0; iter < 150; ++iter) {
+            EnsureGameThreadHook();
+            {
+                std::lock_guard<std::mutex> lock(g_EvalMutex);
+                if (g_Job.done) {
+                    completedOnGameThread = true;
+                    break;
+                }
+            }
+            Sleep(20);
+        }
+
+        if (!completedOnGameThread) {
+            std::lock_guard<std::mutex> lock(g_EvalMutex);
+            g_Job.pending = false;
+            LogStep("Timed out waiting for game thread to run RGSSEval");
+            return { false, "{\"error\":\"Timed out waiting for RGSS main thread (game may be in modal/blocking state)\"}" };
+        }
+
+        bool sehOk = false;
         int evalCode = 0;
-        DWORD exCode = 0;
-        if (!PodInvokeEval(fn_RGSSEval, script.c_str(), &evalCode, &exCode)) {
+        DWORD sehCode = 0;
+        {
+            std::lock_guard<std::mutex> lock(g_EvalMutex);
+            sehOk = g_Job.sehOk;
+            evalCode = g_Job.evalCode;
+            sehCode = g_Job.sehCode;
+        }
+
+        if (!sehOk) {
             char buf[128]{};
-            sprintf_s(buf, "RGSSEval SEH exception 0x%08X", static_cast<unsigned int>(exCode));
+            sprintf_s(buf, "RGSSEval SEH exception 0x%08X on game thread", static_cast<unsigned int>(sehCode));
             LogStep(buf);
             return { false, "{\"error\":\"" + EscapeJsonString(buf) + "\"}" };
         }
-
-        char codeBuf[128]{};
-        sprintf_s(codeBuf, "RGSSEval returned %d (no RGSSErrorType/RGSSGet* called)", evalCode);
-        LogStep(codeBuf);
 
         HANDLE hOut = CreateFileW(
             outFileW,
@@ -276,7 +428,9 @@ public:
             DeleteFileW(outFileW);
         }
 
-        LogStep("Eval finished without output file (check if script ran)");
+        char okBuf[128]{};
+        snprintf(okBuf, sizeof(okBuf), "Eval finished on game thread (code=%d, no file output)", evalCode);
+        LogStep(okBuf);
         return { true, "{\"result\":\"ok\"}" };
     }
 
@@ -300,6 +454,8 @@ public:
         return Eval(expression);
     }
 };
+
+RgssBridge* RgssBridge::s_BridgeInstance = nullptr;
 
 std::unique_ptr<IEngineBridge> CreateRgssBridge() {
     return std::make_unique<RgssBridge>();
