@@ -28,18 +28,32 @@ public:
     void Final(Byte out[16]);
 };
 
+// AES-256 block cipher, forward direction only (CFB decryption needs only AES-encrypt).
+class Aes256
+{
+    Byte _rk[240];
+public:
+    void Init(const Byte key[32]);
+    void EncryptBlock(const Byte in[16], Byte out[16]) const;
+};
+
 // Streaming AES-256 CFB-128 decryptor (any chunk size, in-place).
 class CfbDecryptor
 {
-    Byte _rk[240];
+    Aes256 _aes;
     Byte _reg[16];  // feedback register (previous ciphertext block)
     Byte _ks[16];   // keystream block = AES(_reg)
     unsigned _pos;
-    void EncryptBlock(const Byte in[16], Byte out[16]) const;
 public:
     void Init(const Byte key[32], const Byte iv[16]);
     void Decrypt(Byte *data, size_t size);
 };
+
+// CFB decrypts exactly one block out of sequence: out = AES(prevCipherBlock) ^ curCipherBlock.
+// For block 0, prevCipherBlock is the IV. Useful to cheaply test a candidate key or peek at the
+// last block (its padding) without decrypting everything that comes before it.
+void DecryptBlockWithPrev(const Aes256 &aes, const Byte prevCipherBlock[16],
+                           const Byte curCipherBlock[16], Byte outPlain[16]);
 
 // Decrypts `data` (ciphertext, padded to 16) in place, truncates it to `length`
 // and checks its MD5. Returns false when the MD5 does not match (wrong key / corrupt).

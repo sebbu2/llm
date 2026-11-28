@@ -151,7 +151,7 @@ static void InitSbox()
     g_sboxReady = true;
 }
 
-void CfbDecryptor::Init(const Byte key[32], const Byte iv[16])
+void Aes256::Init(const Byte key[32])
 {
     InitSbox();
 
@@ -178,12 +178,9 @@ void CfbDecryptor::Init(const Byte key[32], const Byte iv[16])
         for (int k = 0; k < 4; k++)
             _rk[i + k] = (Byte)(_rk[i - 32 + k] ^ t[k]);
     }
-
-    std::memcpy(_reg, iv, 16);
-    _pos = 0;
 }
 
-void CfbDecryptor::EncryptBlock(const Byte in[16], Byte out[16]) const
+void Aes256::EncryptBlock(const Byte in[16], Byte out[16]) const
 {
     Byte s[16];
     for (int i = 0; i < 16; i++)
@@ -219,17 +216,33 @@ void CfbDecryptor::EncryptBlock(const Byte in[16], Byte out[16]) const
     std::memcpy(out, s, 16);
 }
 
+void CfbDecryptor::Init(const Byte key[32], const Byte iv[16])
+{
+    _aes.Init(key);
+    std::memcpy(_reg, iv, 16);
+    _pos = 0;
+}
+
 void CfbDecryptor::Decrypt(Byte *data, size_t size)
 {
     for (size_t i = 0; i < size; i++)
     {
         if (_pos == 0)
-            EncryptBlock(_reg, _ks);
+            _aes.EncryptBlock(_reg, _ks);
         const Byte c = data[i];
         data[i] = (Byte)(c ^ _ks[_pos]);
         _reg[_pos] = c; // feedback register becomes the ciphertext block
         _pos = (_pos + 1) & 15;
     }
+}
+
+void DecryptBlockWithPrev(const Aes256 &aes, const Byte prevCipherBlock[16],
+                           const Byte curCipherBlock[16], Byte outPlain[16])
+{
+    Byte ks[16];
+    aes.EncryptBlock(prevCipherBlock, ks);
+    for (int i = 0; i < 16; i++)
+        outPlain[i] = (Byte)(ks[i] ^ curCipherBlock[i]);
 }
 
 bool DecryptAndVerify(const Byte key[32], const Byte iv[16], const Byte md5[16],

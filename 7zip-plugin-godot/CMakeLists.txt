@@ -21,6 +21,8 @@ add_library(pck7z SHARED
     src/PckHandler.cpp
     src/PckCrypto.h
     src/PckCrypto.cpp
+    src/KeyFinder.h
+    src/KeyFinder.cpp
     src/plugin.def
 )
 

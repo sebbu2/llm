@@ -16,7 +16,10 @@
 //   * file_flags & 1 : the file is stored as
 //                      "GDEC" | u8 md5[16] | u64 length | u8 iv[16] | ciphertext (padded to 16).
 // md5 is the MD5 of the plaintext: it is used to detect a wrong key.
-// The key (64 hex characters) is requested through 7-Zip's password prompt.
+// The key (64 hex characters) is requested through 7-Zip's password prompt only as a
+// fallback: before that, TryAutoKeyFromCompanion() looks for the key itself in the game's
+// executable, the same way it is normally found when the person did not type it in --
+// see KeyFinder.h for the two strategies used and their sources.
 
 #include "Common/MyWindows.h"
 #include "Common/MyCom.h"
@@ -26,6 +29,7 @@
 
 #include "PckHandler.h"
 #include "PckCrypto.h"
+#include "KeyFinder.h"
 
 #include <algorithm>
 #include <cstring>
@@ -179,9 +183,11 @@ Z7_CLASS_IMP_COM_1(CHandler, IInArchive)
     bool _dirEncrypted = false;
     Byte _key[32] = {};
     bool _haveKey = false;
-    bool _keyVerified = false; // key proven correct by the directory MD5
+    bool _keyVerified = false; // key proven correct by an MD5 match (dir or a sample file)
 
     HRESULT AcquireKey(IUnknown *callback);
+    HRESULT TryAutoKeyFromCompanion(IArchiveOpenCallback *callback,
+        const std::function<bool(const Byte key[32])> &verify);
     HRESULT ExtractEncrypted(const Item &item, ISequentialOutStream *out,
         IArchiveExtractCallback *cb, std::vector<Byte> &buf, UInt64 &completed, Int32 &opRes);
 };
@@ -215,6 +221,60 @@ HRESULT CHandler::AcquireKey(IUnknown *callback)
         return S_FALSE;
     _haveKey = true;
     return S_OK;
+}
+
+namespace {
+const uint64_t kMaxCompanionSize = 512ull * 1024 * 1024; // sanity cap on the sibling file's size
+
+HRESULT ReadWholeStream(IInStream *s, std::vector<Byte> &out, uint64_t maxSize)
+{
+    UInt64 size = 0;
+    PCK_TRY(s->Seek(0, STREAM_SEEK_END, &size))
+    if (size == 0 || size > maxSize)
+        return S_FALSE;
+    PCK_TRY(s->Seek(0, STREAM_SEEK_SET, NULL))
+    out.resize((size_t)size);
+    return ReadExact(s, out.data(), out.size());
+}
+} // namespace
+
+// Looks for the key in a file next to the .pck (the game's executable), instead of asking
+// the person to type it. Returns S_OK and fills _key/_haveKey/_keyVerified on success,
+// S_FALSE when no companion file yields a key that `verify` accepts (the caller then falls
+// back to the password prompt; nothing here is destructive on failure).
+HRESULT CHandler::TryAutoKeyFromCompanion(IArchiveOpenCallback *callback,
+    const std::function<bool(const Byte key[32])> &verify)
+{
+    if (!callback)
+        return S_FALSE;
+    CMyComPtr<IArchiveOpenVolumeCallback> volCb;
+    callback->QueryInterface(IID_IArchiveOpenVolumeCallback, (void **)&volCb);
+    if (!volCb)
+        return S_FALSE; // host does not support sibling-file lookup; nothing we can do
+
+    PROPVARIANT nameProp;
+    std::memset(&nameProp, 0, sizeof(nameProp));
+    if (volCb->GetProperty(kpidName, &nameProp) != S_OK || nameProp.vt != VT_BSTR || !nameProp.bstrVal)
+        return S_FALSE;
+    const std::wstring pckName(nameProp.bstrVal);
+    ::SysFreeString(nameProp.bstrVal);
+
+    for (const std::wstring &candidate : KeyFinder::CandidateCompanionNames(pckName))
+    {
+        CMyComPtr<IInStream> companionStream;
+        if (volCb->GetStream(candidate.c_str(), &companionStream) != S_OK || !companionStream)
+            continue;
+        std::vector<Byte> buf;
+        if (ReadWholeStream(companionStream, buf, kMaxCompanionSize) != S_OK)
+            continue;
+        if (KeyFinder::FindEncryptionKey(buf, verify, _key))
+        {
+            _haveKey = true;
+            _keyVerified = true;
+            return S_OK;
+        }
+    }
+    return S_FALSE;
 }
 
 Z7_COM7F_IMF(CHandler::Open(IInStream *stream, const UInt64 * /* maxCheckStartPosition */, IArchiveOpenCallback *callback))
@@ -262,13 +322,6 @@ Z7_COM7F_IMF(CHandler::Open(IInStream *stream, const UInt64 * /* maxCheckStartPo
 
     if (_dirEncrypted)
     {
-        const HRESULT hr = AcquireKey(callback);
-        if (hr != S_OK)
-        {
-            Close();
-            return (hr == S_FALSE || hr == E_NOTIMPL) ? S_FALSE : hr;
-        }
-
         Byte dirMd5[16], dirIv[16];
         UInt64 dirLen = 0;
         PCK_TRY(r.Read(dirMd5, 16))
@@ -280,15 +333,49 @@ Z7_COM7F_IMF(CHandler::Open(IInStream *stream, const UInt64 * /* maxCheckStartPo
         if (padded > fileSize)
             return S_FALSE;
 
-        std::vector<Byte> dir((size_t)padded);
-        PCK_TRY(r.Read(dir.data(), dir.size()))
-        if (!PckCrypto::DecryptAndVerify(_key, dirIv, dirMd5, dir, dirLen))
+        std::vector<Byte> dirCipher((size_t)padded);
+        PCK_TRY(r.Read(dirCipher.data(), dirCipher.size()))
+
+        std::vector<Byte> dirPlain; // filled by `verify` once a key is confirmed correct
+        const auto verify = [&](const Byte key[32]) -> bool
         {
-            Close(); // wrong key (or corrupt directory)
-            return S_FALSE;
+            if (dirCipher.size() >= 16)
+            {
+                // Cheap first filter: the plaintext starts with the first entry's path
+                // length, which must be a small, non-zero value. CFB lets us decrypt just
+                // this one block without touching the rest, so a wrong key is rejected in
+                // a single AES block operation instead of a full decrypt.
+                PckCrypto::Aes256 aes;
+                aes.Init(key);
+                Byte block0[16];
+                PckCrypto::DecryptBlockWithPrev(aes, dirIv, dirCipher.data(), block0);
+                const UInt32 nameLen = Le32(block0);
+                if (nameLen == 0 || nameLen > (1u << 16))
+                    return false;
+            }
+            std::vector<Byte> scratch = dirCipher;
+            if (!PckCrypto::DecryptAndVerify(key, dirIv, dirMd5, scratch, dirLen))
+                return false;
+            dirPlain = std::move(scratch);
+            return true;
+        };
+
+        if (TryAutoKeyFromCompanion(callback, verify) != S_OK)
+        {
+            const HRESULT hr = AcquireKey(callback);
+            if (hr != S_OK)
+            {
+                Close();
+                return (hr == S_FALSE || hr == E_NOTIMPL) ? S_FALSE : hr;
+            }
+            if (!verify(_key))
+            {
+                Close(); // wrong key (or corrupt directory)
+                return S_FALSE;
+            }
+            _keyVerified = true;
         }
-        _keyVerified = true;
-        r.SetMemory(dir);
+        r.SetMemory(dirPlain);
     }
 
     std::vector<Item> items;
@@ -347,6 +434,45 @@ Z7_COM7F_IMF(CHandler::Open(IInStream *stream, const UInt64 * /* maxCheckStartPo
         it.size = size;
         it.flags = fileFlags;
         items.push_back(it);
+    }
+
+    if (!_haveKey)
+    {
+        // Directory wasn't encrypted (or we already have a key), but some files might be:
+        // try the same auto-detection against the smallest encrypted file, so extraction
+        // doesn't need a password prompt either.
+        const Item *smallest = nullptr;
+        for (const Item &it : items)
+            if ((it.flags & kFileEncrypted) && (!smallest || it.size < smallest->size))
+                smallest = &it;
+
+        if (smallest)
+        {
+            Byte hdr[44]; // "GDEC" | md5[16] | u64 length | iv[16]
+            if (stream->Seek((Int64)smallest->offset, STREAM_SEEK_SET, NULL) == S_OK &&
+                ReadExact(stream, hdr, sizeof(hdr)) == S_OK && Le32(hdr) == kEncMagic)
+            {
+                Byte md5[16], iv[16];
+                std::memcpy(md5, hdr + 4, 16);
+                std::memcpy(iv, hdr + 28, 16);
+                const UInt64 length = Le64(hdr + 20);
+                const UInt64 padded = (length + 15) & ~(UInt64)15;
+
+                if (padded <= fileSize) // already bounds-checked when the entry was parsed
+                {
+                    std::vector<Byte> cipher((size_t)padded);
+                    if (cipher.empty() || ReadExact(stream, cipher.data(), cipher.size()) == S_OK)
+                    {
+                        const auto verify = [&](const Byte key[32]) -> bool
+                        {
+                            std::vector<Byte> scratch = cipher;
+                            return PckCrypto::DecryptAndVerify(key, iv, md5, scratch, length);
+                        };
+                        TryAutoKeyFromCompanion(callback, verify); // best-effort
+                    }
+                }
+            }
+        }
     }
 
     _items.swap(items);
