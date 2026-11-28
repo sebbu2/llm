@@ -5,7 +5,6 @@
 #include <cstring>
 #include <cstdio>
 #include <cwctype>
-#include <fstream>
 #include <mutex>
 #include <string>
 
@@ -21,27 +20,71 @@ namespace {
     std::mutex g_LogMutex;
     std::mutex g_EvalMutex;
 
+    // Unbuffered Win32 CreateFileW + WriteFile so every log entry hits disk immediately.
     void LogStep(const char* msg) {
+        if (!msg) return;
         std::lock_guard<std::mutex> lock(g_LogMutex);
         wchar_t tempPath[MAX_PATH]{};
         if (GetTempPathW(MAX_PATH, tempPath) == 0) return;
+
         wchar_t logFile[MAX_PATH]{};
         swprintf_s(logFile, L"%s\\RpgMakerBridge_%u.log", tempPath, static_cast<unsigned int>(GetCurrentProcessId()));
-        FILE* f = nullptr;
-        if (_wfopen_s(&f, logFile, L"a, ccs=UTF-8") == 0 && f) {
-            SYSTEMTIME st{};
-            GetLocalTime(&st);
-            fprintf(f, "[%02u:%02u:%02u.%03u][tid=%u] %s\n",
-                    st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
-                    static_cast<unsigned int>(GetCurrentThreadId()), msg);
-            fclose(f);
+
+        HANDLE hFile = CreateFileW(
+            logFile,
+            FILE_APPEND_DATA,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr,
+            OPEN_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr
+        );
+        if (hFile == INVALID_HANDLE_VALUE) return;
+
+        LARGE_INTEGER fileSize{};
+        if (GetFileSizeEx(hFile, &fileSize) && fileSize.QuadPart == 0) {
+            const unsigned char bom[3] = { 0xEF, 0xBB, 0xBF };
+            DWORD writtenBom = 0;
+            WriteFile(hFile, bom, sizeof(bom), &writtenBom, nullptr);
         }
+
+        SYSTEMTIME st{};
+        GetLocalTime(&st);
+        char line[1024]{};
+        int len = snprintf(
+            line,
+            sizeof(line),
+            "[%02u:%02u:%02u.%03u][tid=%u] %s\r\n",
+            st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
+            static_cast<unsigned int>(GetCurrentThreadId()),
+            msg
+        );
+        if (len > 0) {
+            DWORD written = 0;
+            WriteFile(hFile, line, static_cast<DWORD>(len), &written, nullptr);
+        }
+        CloseHandle(hFile);
+    }
+
+    bool IsPointerInLoadedModule(const void* ptr, HMODULE expectedMod) {
+        if (!ptr) return false;
+        HMODULE actualMod = nullptr;
+        if (!GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                reinterpret_cast<LPCWSTR>(ptr),
+                &actualMod)) {
+            return false;
+        }
+        if (expectedMod && actualMod != expectedMod) {
+            return false;
+        }
+        return true;
     }
 
     std::string EscapeJsonString(const char* s) {
         if (!s) return "";
         std::string out;
-        out.reserve(strlen(s) + 8);
+        out.reserve(strlen(s) + 16);
         for (const char* p = s; *p; ++p) {
             switch (*p) {
                 case '\\': out += "\\\\"; break;
@@ -149,40 +192,36 @@ private:
         return nullptr;
     }
 
+    template <typename T>
+    T ResolveExport(HMODULE mod, const char* procName) {
+        if (!mod || !procName) return nullptr;
+        FARPROC p = GetProcAddress(mod, procName);
+        if (!p || !IsPointerInLoadedModule(reinterpret_cast<const void*>(p), mod)) {
+            return nullptr;
+        }
+        return reinterpret_cast<T>(p);
+    }
+
     bool BindSymbolsIfNeeded() {
         if (!m_rgssModule) {
             m_rgssModule = FindRgssModule();
         }
         if (!m_rgssModule) return false;
 
-        if (!fn_RGSSEval) {
-            fn_RGSSEval = reinterpret_cast<RGSSEval_t>(
-                GetProcAddress(m_rgssModule, "RGSSEval"));
+        // Verify module handle is still valid
+        wchar_t modPath[MAX_PATH]{};
+        if (GetModuleFileNameW(m_rgssModule, modPath, MAX_PATH) == 0) {
+            m_rgssModule = FindRgssModule();
+            if (!m_rgssModule) return false;
         }
-        if (!fn_RGSSGetInt) {
-            fn_RGSSGetInt = reinterpret_cast<RGSSGetInt_t>(
-                GetProcAddress(m_rgssModule, "RGSSGetInt"));
-        }
-        if (!fn_RGSSGetDouble) {
-            fn_RGSSGetDouble = reinterpret_cast<RGSSGetDouble_t>(
-                GetProcAddress(m_rgssModule, "RGSSGetDouble"));
-        }
-        if (!fn_RGSSGetBool) {
-            fn_RGSSGetBool = reinterpret_cast<RGSSGetBool_t>(
-                GetProcAddress(m_rgssModule, "RGSSGetBool"));
-        }
-        if (!fn_RGSSGetStringUTF8) {
-            fn_RGSSGetStringUTF8 = reinterpret_cast<RGSSGetStringUTF8_t>(
-                GetProcAddress(m_rgssModule, "RGSSGetStringUTF8"));
-        }
-        if (!fn_RGSSErrorType) {
-            fn_RGSSErrorType = reinterpret_cast<RGSSErrorType_t>(
-                GetProcAddress(m_rgssModule, "RGSSErrorType"));
-        }
-        if (!fn_RGSSErrorMessage) {
-            fn_RGSSErrorMessage = reinterpret_cast<RGSSErrorMessage_t>(
-                GetProcAddress(m_rgssModule, "RGSSErrorMessage"));
-        }
+
+        if (!fn_RGSSEval)          fn_RGSSEval          = ResolveExport<RGSSEval_t>(m_rgssModule, "RGSSEval");
+        if (!fn_RGSSGetInt)        fn_RGSSGetInt        = ResolveExport<RGSSGetInt_t>(m_rgssModule, "RGSSGetInt");
+        if (!fn_RGSSGetDouble)     fn_RGSSGetDouble     = ResolveExport<RGSSGetDouble_t>(m_rgssModule, "RGSSGetDouble");
+        if (!fn_RGSSGetBool)       fn_RGSSGetBool       = ResolveExport<RGSSGetBool_t>(m_rgssModule, "RGSSGetBool");
+        if (!fn_RGSSGetStringUTF8) fn_RGSSGetStringUTF8 = ResolveExport<RGSSGetStringUTF8_t>(m_rgssModule, "RGSSGetStringUTF8");
+        if (!fn_RGSSErrorType)     fn_RGSSErrorType     = ResolveExport<RGSSErrorType_t>(m_rgssModule, "RGSSErrorType");
+        if (!fn_RGSSErrorMessage)  fn_RGSSErrorMessage  = ResolveExport<RGSSErrorMessage_t>(m_rgssModule, "RGSSErrorMessage");
 
         return fn_RGSSEval != nullptr;
     }
@@ -199,22 +238,25 @@ public:
         std::lock_guard<std::mutex> lock(g_EvalMutex);
         LogStep(("Eval start: " + rubyCode).c_str());
 
+        if (rubyCode.empty()) {
+            LogStep("Empty rubyCode rejected");
+            return { false, "{\"error\":\"Empty Ruby expression\"}" };
+        }
+
         if (!BindSymbolsIfNeeded()) {
             LogStep("BindSymbolsIfNeeded failed");
             return { false, "{\"error\":\"RGSS Ruby VM not initialized yet (RGSS*.dll not loaded)\"}" };
         }
 
-        if (!fn_RGSSEval) {
-            LogStep("fn_RGSSEval is null");
-            return { false, "{\"error\":\"RGSSEval export not found in RGSS module\"}" };
+        if (!fn_RGSSEval || !IsPointerInLoadedModule(reinterpret_cast<const void*>(fn_RGSSEval), m_rgssModule)) {
+            LogStep("fn_RGSSEval invalid or null");
+            return { false, "{\"error\":\"RGSSEval export not found or invalid in RGSS module\"}" };
         }
 
-        // Do NOT chain another RGSSEval or call .inspect on large RPG objects like $game_actors[1]
-        // directly when they may crash RGSS301's Ruby runtime; assign to a global and query via RGSSGet*.
         const char* globalVarName = "$__rmb_last_result";
         std::string assignScript = std::string(globalVarName) + " = (" + rubyCode + ")";
 
-        LogStep("Calling RGSSEval assignScript");
+        LogStep(("Calling RGSSEval: " + assignScript).c_str());
         int evalCode = 0;
         DWORD exCode = 0;
         if (!InvokeRgssEvalSeh(fn_RGSSEval, assignScript.c_str(), &evalCode, &exCode)) {
@@ -224,16 +266,28 @@ public:
             return { false, "{\"error\":\"" + EscapeJsonString(buf) + "\"}" };
         }
 
-        LogStep("Checking RGSSErrorType");
-        int errType = fn_RGSSErrorType ? fn_RGSSErrorType() : 0;
+        char codeBuf[128]{};
+        sprintf_s(codeBuf, "RGSSEval returned %d", evalCode);
+        LogStep(codeBuf);
+
+        int errType = 0;
+        if (fn_RGSSErrorType && IsPointerInLoadedModule(reinterpret_cast<const void*>(fn_RGSSErrorType), m_rgssModule)) {
+            errType = fn_RGSSErrorType();
+        }
+        char errTypeBuf[128]{};
+        sprintf_s(errTypeBuf, "RGSSErrorType = %d", errType);
+        LogStep(errTypeBuf);
+
         if (errType != 0) {
-            const char* errMsg = fn_RGSSErrorMessage ? fn_RGSSErrorMessage() : "RGSS eval error";
+            const char* errMsg = nullptr;
+            if (fn_RGSSErrorMessage && IsPointerInLoadedModule(reinterpret_cast<const void*>(fn_RGSSErrorMessage), m_rgssModule)) {
+                errMsg = fn_RGSSErrorMessage();
+            }
             LogStep(errMsg ? errMsg : "RGSS eval error");
             return { false, "{\"error\":\"" + EscapeJsonString(errMsg ? errMsg : "RGSS eval error") + "\"}" };
         }
 
-        // Try RGSSGetInt first for integer results (such as $game_party.gold)
-        if (fn_RGSSGetInt) {
+        if (fn_RGSSGetInt && IsPointerInLoadedModule(reinterpret_cast<const void*>(fn_RGSSGetInt), m_rgssModule)) {
             LogStep("Trying RGSSGetInt");
             int iv = 0;
             if (InvokeRgssGetIntSeh(fn_RGSSGetInt, globalVarName, &iv, &exCode)) {
@@ -244,8 +298,7 @@ public:
             }
         }
 
-        // Try RGSSGetStringUTF8 directly on $__rmb_last_result without running a second RGSSEval
-        if (fn_RGSSGetStringUTF8) {
+        if (fn_RGSSGetStringUTF8 && IsPointerInLoadedModule(reinterpret_cast<const void*>(fn_RGSSGetStringUTF8), m_rgssModule)) {
             LogStep("Trying RGSSGetStringUTF8");
             const char* outStr = nullptr;
             if (InvokeRgssGetStringSeh(fn_RGSSGetStringUTF8, globalVarName, &outStr, &exCode) && outStr) {
@@ -254,7 +307,7 @@ public:
             }
         }
 
-        if (fn_RGSSGetBool) {
+        if (fn_RGSSGetBool && IsPointerInLoadedModule(reinterpret_cast<const void*>(fn_RGSSGetBool), m_rgssModule)) {
             LogStep("Trying RGSSGetBool");
             int bv = 0;
             if (InvokeRgssGetBoolSeh(fn_RGSSGetBool, globalVarName, &bv, &exCode)) {
