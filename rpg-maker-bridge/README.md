@@ -20,7 +20,7 @@ cmake --build build-x64 --config Release
 cmake -G "Visual Studio 18 2026" -A Win32 -B build-win32
 cmake --build build-win32 --config Release
 ```
-Alternatively, configure via `CMakePresets.json`:
+Alternatively, run `build_vs2026.bat` or use `CMakePresets.json`:
 ```bash
 cmake --preset vs2026-x64
 cmake --build --preset release-x64

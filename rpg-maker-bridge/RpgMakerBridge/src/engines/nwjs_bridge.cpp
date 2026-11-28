@@ -74,8 +74,8 @@ private:
             escaped += c;
         }
 
-        std::string payload = R"({"id":1,"method":"Runtime.evaluate","params":{"expression":")" +
-                              escaped + R"(","returnByValue":true}})";
+        std::string payload = std::string("{\"id\":1,\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":\"") +
+                              escaped + "\",\"returnByValue\":true}}";
 
         WinHttpWebSocketSend(hWebSocket, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
                              (PVOID)payload.data(), static_cast<DWORD>(payload.size()));

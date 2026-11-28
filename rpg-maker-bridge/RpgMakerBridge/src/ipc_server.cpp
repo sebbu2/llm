@@ -27,7 +27,7 @@ void RunIpcServer(IEngineBridge* bridge) {
                 BridgeResponse resp;
 
                 if (request == "ENGINE") {
-                    resp = { true, std::string(R"({"engine":")") + bridge->GetName() + ""}" };
+                    resp = { true, std::string("{\"engine\":\"") + bridge->GetName() + "\"}" };
                 } else if (request.rfind("EVAL ", 0) == 0) {
                     resp = bridge->Eval(request.substr(5));
                 } else if (request.rfind("INSPECT ", 0) == 0) {

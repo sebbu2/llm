@@ -66,12 +66,12 @@ public:
         if (state != 0) {
             VALUE err = fn_rb_eval_string_protect("$!.to_s", &state);
             const char* errMsg = (fn_rb_string_value_cstr && err) ? fn_rb_string_value_cstr(&err) : "Ruby exception";
-            return { false, std::string(R"({"error":")") + errMsg + ""}" };
+            return { false, std::string("{\"error\":\"") + errMsg + "\"}" };
         }
 
         if (fn_rb_string_value_cstr && res) {
             const char* cstr = fn_rb_string_value_cstr(&res);
-            return { true, std::string(R"({"result":)") + (cstr ? cstr : "null") + "}" };
+            return { true, std::string("{\"result\":") + (cstr ? cstr : "null") + "}" };
         }
 
         return { true, R"({"result":"ok"})" };
