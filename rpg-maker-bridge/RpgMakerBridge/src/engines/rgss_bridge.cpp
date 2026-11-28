@@ -73,7 +73,7 @@ public:
 
     BridgeResponse Eval(const std::string& rubyCode) override {
         if (!BindSymbolsIfNeeded()) {
-            return { false, R"({"error":"RGSS Ruby VM not initialized yet (RGSS*.dll not loaded)"})" };
+            return { false, "{\"error\":\"RGSS Ruby VM not initialized yet (RGSS*.dll not loaded)\"}" };
         }
 
         std::string wrapped = "(" + rubyCode + ").inspect";
@@ -91,7 +91,7 @@ public:
             return { true, std::string("{\"result\":") + (cstr ? cstr : "null") + "}" };
         }
 
-        return { true, R"({"result":"ok"})" };
+        return { true, "{\"result\":\"ok\"}" };
     }
 
     BridgeResponse GetSwitch(int id) override {

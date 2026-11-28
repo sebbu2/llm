@@ -82,13 +82,13 @@ public:
         if (sscanf_s(command.c_str(), "VAR[%d]", &id) == 1) {
             return GetVariable(id);
         }
-        return { false, R"({"error":"RM2k/2k3 supports SWITCH[id], VAR[id], GOLD commands"})" };
+        return { false, "{\"error\":\"RM2k/2k3 supports SWITCH[id], VAR[id], GOLD commands\"}" };
     }
 
     BridgeResponse GetSwitch(int id) override {
         int idx = id - 1;
         if (!m_sysData.switchesArray || idx < 0 || idx >= m_sysData.switchesCount) {
-            return { false, R"({"error":"Switch out of bounds or TLcfSystem not bound"})" };
+            return { false, "{\"error\":\"Switch out of bounds or TLcfSystem not bound\"}" };
         }
         bool state = m_sysData.switchesArray[idx] != 0;
         return { true, std::string("{\"id\":") + std::to_string(id) + ",\"value\":" + (state ? "true}" : "false}") };
@@ -97,16 +97,16 @@ public:
     BridgeResponse SetSwitch(int id, bool value) override {
         int idx = id - 1;
         if (!m_sysData.switchesArray || idx < 0 || idx >= m_sysData.switchesCount) {
-            return { false, R"({"error":"Switch out of bounds or TLcfSystem not bound"})" };
+            return { false, "{\"error\":\"Switch out of bounds or TLcfSystem not bound\"}" };
         }
         m_sysData.switchesArray[idx] = value ? 1 : 0;
-        return { true, R"({"status":"ok"})" };
+        return { true, "{\"status\":\"ok\"}" };
     }
 
     BridgeResponse GetVariable(int id) override {
         int idx = id - 1;
         if (!m_sysData.variablesArray || idx < 0 || idx >= m_sysData.variablesCount) {
-            return { false, R"({"error":"Variable out of bounds or TLcfSystem not bound"})" };
+            return { false, "{\"error\":\"Variable out of bounds or TLcfSystem not bound\"}" };
         }
         return { true, std::string("{\"id\":") + std::to_string(id) + ",\"value\":" + std::to_string(m_sysData.variablesArray[idx]) + "}" };
     }
@@ -114,17 +114,17 @@ public:
     BridgeResponse SetVariable(int id, int value) override {
         int idx = id - 1;
         if (!m_sysData.variablesArray || idx < 0 || idx >= m_sysData.variablesCount) {
-            return { false, R"({"error":"Variable out of bounds or TLcfSystem not bound"})" };
+            return { false, "{\"error\":\"Variable out of bounds or TLcfSystem not bound\"}" };
         }
         m_sysData.variablesArray[idx] = value;
-        return { true, R"({"status":"ok"})" };
+        return { true, "{\"status\":\"ok\"}" };
     }
 
     BridgeResponse InspectObject(const std::string& expression) override {
         if (expression == "GOLD" && m_sysData.goldPtr) {
             return { true, std::string("{\"gold\":") + std::to_string(*m_sysData.goldPtr) + "}" };
         }
-        return { false, R"({"error":"Unsupported RM2k/2k3 entity"})" };
+        return { false, "{\"error\":\"Unsupported RM2k/2k3 entity\"}" };
     }
 };
 
