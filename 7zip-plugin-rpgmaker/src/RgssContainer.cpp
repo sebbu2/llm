@@ -1,4 +1,5 @@
 #include "RgssContainer.h"
+#include "MarshalJson.h"
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -118,7 +119,20 @@ std::string RgssContainer::NormalizeCanonicalPath(const std::string& inputPath,
     if (!p.empty() && p.back() == '_') {
         p.pop_back();
     }
+    // "Data/Actors.rvdata2.json" (the decrypted view) maps back to "Data/Actors.rvdata2"
+    if (p.size() > 5 && ToLowerAscii(p.substr(p.size() - 5)) == ".json" && IsMarshalDataPath(p.substr(0, p.size() - 5))) {
+        p.erase(p.size() - 5);
+    }
     return p;
+}
+
+bool RgssContainer::IsMarshalDataPath(const std::string& canonicalPath) {
+    std::string l = ToLowerAscii(canonicalPath);
+    auto ends = [&](const char* ext) {
+        size_t n = std::strlen(ext);
+        return l.size() >= n && l.compare(l.size() - n, n, ext) == 0;
+    };
+    return ends(".rxdata") || ends(".rvdata") || ends(".rvdata2");
 }
 
 // RGSS3 file names are XORed with the *constant* base key, cycling through its
@@ -128,28 +142,58 @@ uint8_t RgssContainer::Rgss3ByteKey(uint32_t baseKey, size_t byteIndex) {
 }
 
 std::vector<uint8_t> RgssContainer::ComputeDecryptedForEntry(const std::string& canonicalPath,
-                                                             const std::vector<uint8_t>& rawBytes) {
-    if (RpgCrypto::IsRubyMarshal(rawBytes)) {
+                                                             const std::vector<uint8_t>& rawBytes,
+                                                             bool& outIsJson) {
+    outIsJson = false;
+    if (!RpgCrypto::IsRubyMarshal(rawBytes)) return rawBytes;
+
+    // Scripts.* keeps its dedicated "=== SCRIPT #n: title ===" text view (zlib-inflated sources).
+    if (ToLowerAscii(canonicalPath).find("scripts") != std::string::npos) {
         std::string summary = RpgCrypto::RenderHumanSummary(canonicalPath, rawBytes);
         return std::vector<uint8_t>(summary.begin(), summary.end());
     }
-    return rawBytes;
+    // Everything else (.rxdata/.rvdata/.rvdata2): lossless JSON.
+    if (IsMarshalDataPath(canonicalPath)) {
+        std::string json;
+        if (MarshalJson::MarshalToJson(rawBytes, json)) {
+            outIsJson = true;
+            return std::vector<uint8_t>(json.begin(), json.end());
+        }
+    }
+    return rawBytes; // unsupported content: show the real bytes rather than a lossy summary
 }
 
-std::vector<uint8_t> RgssContainer::ComputeRawForEntry(const std::string& canonicalPath,
-                                                       const std::vector<uint8_t>& decryptedBytes,
-                                                       RgssVersion /*ver*/) {
+void RgssContainer::FillDecrypted(DualArchivePair& pair) {
+    bool isJson = false;
+    pair.decryptedBytes = ComputeDecryptedForEntry(pair.canonicalPath, pair.rawBytes, isJson);
+    pair.decryptedName = isJson ? pair.canonicalPath + ".json" : pair.canonicalPath;
+}
+
+bool RgssContainer::ComputeRawForEntry(const std::string& canonicalPath,
+                                       const std::vector<uint8_t>& decryptedBytes,
+                                       RgssVersion /*ver*/,
+                                       std::vector<uint8_t>& outRaw,
+                                       std::string* errorOut) {
     std::string lower = ToLowerAscii(canonicalPath);
     if (lower.find("scripts") != std::string::npos) {
         std::string text(reinterpret_cast<const char*>(decryptedBytes.data()), decryptedBytes.size());
         if (text.find("=== SCRIPT #") != std::string::npos) {
-            return RpgCrypto::RebuildScriptsMarshalFromText(text, 6);
+            outRaw = RpgCrypto::RebuildScriptsMarshalFromText(text, 6);
+            return true;
         }
     }
-    if (RpgCrypto::IsRubyMarshal(decryptedBytes)) {
-        return decryptedBytes;
+    if (IsMarshalDataPath(canonicalPath) && !RpgCrypto::IsRubyMarshal(decryptedBytes)) {
+        // Not already Marshal bytes: expect the JSON view
+        std::string json(reinterpret_cast<const char*>(decryptedBytes.data()), decryptedBytes.size());
+        std::string err;
+        if (!MarshalJson::JsonToMarshal(json, outRaw, &err)) {
+            if (errorOut) *errorOut = canonicalPath + ": " + err;
+            return false;
+        }
+        return true;
     }
-    return decryptedBytes;
+    outRaw = decryptedBytes;
+    return true;
 }
 
 bool RgssContainer::ParseFromBytes(const uint8_t* data, size_t size, RgssVersion forcedVersion, uint64_t archiveFileTime) {
@@ -196,12 +240,11 @@ bool RgssContainer::ParseFromBytes(const uint8_t* data, size_t size, RgssVersion
 
             bool dFlag = false, rFlag = false;
             std::string canon = NormalizeCanonicalPath(name, dFlag, rFlag);
-            std::vector<uint8_t> dec = ComputeDecryptedForEntry(canon, entryBytes);
 
             DualArchivePair pair;
             pair.canonicalPath = std::move(canon);
             pair.rawBytes = std::move(entryBytes);
-            pair.decryptedBytes = std::move(dec);
+            FillDecrypted(pair);
             pair.fileTime = archiveFileTime;
             _pairs.push_back(std::move(pair));
         }
@@ -239,12 +282,11 @@ bool RgssContainer::ParseFromBytes(const uint8_t* data, size_t size, RgssVersion
 
                 bool dFlag = false, rFlag = false;
                 std::string canon = NormalizeCanonicalPath(name, dFlag, rFlag);
-                std::vector<uint8_t> dec = ComputeDecryptedForEntry(canon, entryBytes);
 
                 DualArchivePair pair;
                 pair.canonicalPath = std::move(canon);
                 pair.rawBytes = std::move(entryBytes);
-                pair.decryptedBytes = std::move(dec);
+                FillDecrypted(pair);
                 pair.fileTime = archiveFileTime;
                 _pairs.push_back(std::move(pair));
             }
@@ -331,12 +373,11 @@ std::vector<uint8_t> RgssContainer::SerializeToBytes(RgssVersion version, uint32
 void RgssContainer::UpsertFromRaw(const std::string& path, const std::vector<uint8_t>& rawBytes, uint64_t fileTime) {
     bool dFlag = false, rFlag = false;
     std::string canon = NormalizeCanonicalPath(path, dFlag, rFlag);
-    std::vector<uint8_t> dec = ComputeDecryptedForEntry(canon, rawBytes);
 
     for (auto& existing : _pairs) {
         if (existing.canonicalPath == canon) {
             existing.rawBytes = rawBytes;
-            existing.decryptedBytes = std::move(dec);
+            FillDecrypted(existing);
             if (fileTime != 0) existing.fileTime = fileTime;
             return;
         }
@@ -344,30 +385,32 @@ void RgssContainer::UpsertFromRaw(const std::string& path, const std::vector<uin
     DualArchivePair pair;
     pair.canonicalPath = std::move(canon);
     pair.rawBytes = rawBytes;
-    pair.decryptedBytes = std::move(dec);
+    FillDecrypted(pair);
     pair.fileTime = fileTime;
     _pairs.push_back(std::move(pair));
 }
 
-void RgssContainer::UpsertFromDecrypted(const std::string& path, const std::vector<uint8_t>& decryptedBytes, uint64_t fileTime) {
+bool RgssContainer::UpsertFromDecrypted(const std::string& path, const std::vector<uint8_t>& decryptedBytes, uint64_t fileTime, std::string* errorOut) {
     bool dFlag = false, rFlag = false;
     std::string canon = NormalizeCanonicalPath(path, dFlag, rFlag);
-    std::vector<uint8_t> raw = ComputeRawForEntry(canon, decryptedBytes, _version);
+    std::vector<uint8_t> raw;
+    if (!ComputeRawForEntry(canon, decryptedBytes, _version, raw, errorOut)) return false;
 
     for (auto& existing : _pairs) {
         if (existing.canonicalPath == canon) {
-            existing.decryptedBytes = decryptedBytes;
             existing.rawBytes = std::move(raw);
+            FillDecrypted(existing); // normalise the shown view from the stored bytes
             if (fileTime != 0) existing.fileTime = fileTime;
-            return;
+            return true;
         }
     }
     DualArchivePair pair;
     pair.canonicalPath = std::move(canon);
     pair.rawBytes = std::move(raw);
-    pair.decryptedBytes = decryptedBytes;
+    FillDecrypted(pair);
     pair.fileTime = fileTime;
     _pairs.push_back(std::move(pair));
+    return true;
 }
 
 std::vector<VirtualListingItem> RgssContainer::BuildVirtualListing() const {
@@ -376,6 +419,7 @@ std::vector<VirtualListingItem> RgssContainer::BuildVirtualListing() const {
 
     for (const auto& p : _pairs) {
         std::wstring wCanon = ToWide(p.canonicalPath);
+        std::wstring wDec = ToWide(p.decryptedName.empty() ? p.canonicalPath : p.decryptedName);
 
         VirtualListingItem rawItem;
         rawItem.displayPath = L"raw/" + wCanon;
@@ -388,7 +432,7 @@ std::vector<VirtualListingItem> RgssContainer::BuildVirtualListing() const {
         list.push_back(rawItem);
 
         VirtualListingItem decItem;
-        decItem.displayPath = L"decrypted/" + wCanon;
+        decItem.displayPath = L"decrypted/" + wDec;
         decItem.canonicalPath = p.canonicalPath;
         decItem.isDecryptedView = true;
         decItem.size = p.decryptedBytes.size();

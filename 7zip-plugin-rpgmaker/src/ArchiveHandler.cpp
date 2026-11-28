@@ -10,10 +10,12 @@ namespace {
 constexpr Int32 kAskExtractVal = NArchive::NExtract::NAskMode::kExtract;
 constexpr Int32 kAskTestVal    = NArchive::NExtract::NAskMode::kTest;
 constexpr Int32 kOpOkVal       = NArchive::NExtract::NOperationResult::kOK;
+constexpr Int32 kOpDataErrorVal = NArchive::NExtract::NOperationResult::kDataError;
 #else
 constexpr Int32 kAskExtractVal = kRpgAskExtract;
 constexpr Int32 kAskTestVal    = kRpgAskTest;
 constexpr Int32 kOpOkVal       = kRpgOpOK;
+constexpr Int32 kOpDataErrorVal = kRpgOpDataError;
 #endif
 
 std::string NarrowFromWide(const wchar_t* ws) {
@@ -300,7 +302,11 @@ HRESULT CRpgArchiveHandler::UpdateItems(ISequentialOutStream* outStream, UInt32 
             if (itemPath.rfind("raw/", 0) == 0 || (!itemPath.empty() && itemPath.back() == '_')) {
                 _container.UpsertFromRaw(itemPath, bytes, ft);
             } else {
-                _container.UpsertFromDecrypted(itemPath, bytes, ft);
+                std::string convErr;
+                if (!_container.UpsertFromDecrypted(itemPath, bytes, ft, &convErr)) {
+                    updateCallback->SetOperationResult(kOpDataErrorVal);
+                    return E_FAIL;
+                }
             }
 
             UInt64 done = i + 1;
