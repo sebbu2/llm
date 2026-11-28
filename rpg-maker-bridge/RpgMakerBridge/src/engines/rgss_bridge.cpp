@@ -164,7 +164,10 @@ private:
 
     static LRESULT CALLBACK GameThreadGetMsgProc(int nCode, WPARAM wParam, LPARAM lParam) {
         if (nCode >= 0 && s_BridgeInstance) {
-            s_BridgeInstance->TryProcessQueuedJobOnGameThread("WH_GETMESSAGE");
+            MSG* msg = reinterpret_cast<MSG*>(lParam);
+            if (msg && msg->message == WM_RMB_EVAL_JOB) {
+                s_BridgeInstance->TryProcessQueuedJobOnGameThread("WH_GETMESSAGE");
+            }
         }
         return CallNextHookEx(g_GetMsgHook, nCode, wParam, lParam);
     }
@@ -177,28 +180,25 @@ private:
             return;
         }
 
-        if (g_HookedThreadId != 0 && g_HookedThreadId != tid) {
-            if (g_GetMsgHook) { UnhookWindowsHookEx(g_GetMsgHook); g_GetMsgHook = nullptr; }
-            g_HookedThreadId = 0;
+        // Re-install hook cleanly before posting so any window/subclass/hook changes don't swallow it
+        if (g_GetMsgHook) {
+            UnhookWindowsHookEx(g_GetMsgHook);
+            g_GetMsgHook = nullptr;
+        }
+        g_HookedThreadId = tid;
+        g_GetMsgHook = SetWindowsHookExW(WH_GETMESSAGE, GameThreadGetMsgProc, nullptr, tid);
+        if (logDetails) {
+            char buf[192]{};
+            snprintf(buf, sizeof(buf), "Refreshed WH_GETMESSAGE hook on game thread tid=%u (hook=%p)",
+                     static_cast<unsigned int>(tid), g_GetMsgHook);
+            LogStep(buf);
         }
 
-        if (g_HookedThreadId == 0) {
-            g_HookedThreadId = tid;
-            g_GetMsgHook = SetWindowsHookExW(WH_GETMESSAGE, GameThreadGetMsgProc, nullptr, tid);
-            if (logDetails) {
-                char buf[192]{};
-                snprintf(buf, sizeof(buf), "Installed WH_GETMESSAGE hook on game thread tid=%u (hook=%p)",
-                         static_cast<unsigned int>(tid), g_GetMsgHook);
-                LogStep(buf);
-            }
-        }
-
-        // Post an async message so WH_GETMESSAGE fires on the next GetMessage/PeekMessage without blocking
         BOOL posted = hwnd ? PostMessageW(hwnd, WM_RMB_EVAL_JOB, 0, 0) : PostThreadMessageW(tid, WM_RMB_EVAL_JOB, 0, 0);
         if (logDetails) {
             char pBuf[160]{};
-            snprintf(pBuf, sizeof(pBuf), "Posted WM_RMB_EVAL_JOB to hwnd=%p tid=%u (posted=%d, err=%u)",
-                     hwnd, static_cast<unsigned int>(tid), posted ? 1 : 0, static_cast<unsigned int>(GetLastError()));
+            snprintf(pBuf, sizeof(pBuf), "Posted WM_RMB_EVAL_JOB to hwnd=%p tid=%u (posted=%d)",
+                     hwnd, static_cast<unsigned int>(tid), posted ? 1 : 0);
             LogStep(pBuf);
         }
     }
