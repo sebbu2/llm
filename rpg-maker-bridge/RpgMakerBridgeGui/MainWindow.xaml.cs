@@ -258,16 +258,13 @@ namespace RpgMakerBridgeGui
             {
                 string js = "EVAL JSON.stringify(Array.from({length:" + count + "}, (_,i)=>{ const id=" + start + "+i; return { id, name: ($dataSystem && $dataSystem.switches && $dataSystem.switches[id]) || '', value: Boolean($gameSwitches && $gameSwitches.value(id)) }; }))";
                 string raw = await SendPipeCommandAsync(js);
-                using var items = ParseJsonElementArrayFromResponse(raw);
-                if (items != null)
+                var items = ParseJsonElementListFromResponse(raw);
+                foreach (var el in items)
                 {
-                    foreach (var el in items)
-                    {
-                        int id = el.TryGetProperty("id", out var pId) ? pId.GetInt32() : start;
-                        string name = el.TryGetProperty("name", out var pName) ? (pName.GetString() ?? "") : "";
-                        bool val = el.TryGetProperty("value", out var pVal) && pVal.ValueKind == JsonValueKind.True;
-                        _switches.Add(new SwitchItem { Id = id, Name = name, State = val });
-                    }
+                    int id = el.TryGetProperty("id", out var pId) ? pId.GetInt32() : start;
+                    string name = el.TryGetProperty("name", out var pName) ? (pName.GetString() ?? "") : "";
+                    bool val = el.TryGetProperty("value", out var pVal) && pVal.ValueKind == JsonValueKind.True;
+                    _switches.Add(new SwitchItem { Id = id, Name = name, State = val });
                 }
             }
             else if (IsRgss)
@@ -349,16 +346,13 @@ namespace RpgMakerBridgeGui
             {
                 string js = "EVAL JSON.stringify(Array.from({length:" + count + "}, (_,i)=>{ const id=" + start + "+i; const v = ($gameVariables && $gameVariables.value(id)); return { id, name: ($dataSystem && $dataSystem.variables && $dataSystem.variables[id]) || '', value: v === undefined || v === null ? 0 : v }; }))";
                 string raw = await SendPipeCommandAsync(js);
-                using var items = ParseJsonElementArrayFromResponse(raw);
-                if (items != null)
+                var items = ParseJsonElementListFromResponse(raw);
+                foreach (var el in items)
                 {
-                    foreach (var el in items)
-                    {
-                        int id = el.TryGetProperty("id", out var pId) ? pId.GetInt32() : start;
-                        string name = el.TryGetProperty("name", out var pName) ? (pName.GetString() ?? "") : "";
-                        string valStr = el.TryGetProperty("value", out var pVal) ? pVal.ToString() : "0";
-                        _variables.Add(new VariableItem { Id = id, Name = name, Value = valStr });
-                    }
+                    int id = el.TryGetProperty("id", out var pId) ? pId.GetInt32() : start;
+                    string name = el.TryGetProperty("name", out var pName) ? (pName.GetString() ?? "") : "";
+                    string valStr = el.TryGetProperty("value", out var pVal) ? pVal.ToString() : "0";
+                    _variables.Add(new VariableItem { Id = id, Name = name, Value = valStr });
                 }
             }
             else if (IsRgss)
@@ -406,19 +400,16 @@ namespace RpgMakerBridgeGui
             {
                 string js = "EVAL JSON.stringify(Object.entries(($gameSelfSwitches && $gameSelfSwitches._data) || {}).map(([k, v]) => { const parts = k.split(','); return { mapId: parts[0] || '', eventId: parts[1] || '', key: parts[2] || '', value: Boolean(v) }; }))";
                 string raw = await SendPipeCommandAsync(js);
-                using var items = ParseJsonElementArrayFromResponse(raw);
-                if (items != null)
+                var items = ParseJsonElementListFromResponse(raw);
+                foreach (var el in items)
                 {
-                    foreach (var el in items)
+                    _selfSwitches.Add(new SelfSwitchEntry
                     {
-                        _selfSwitches.Add(new SelfSwitchEntry
-                        {
-                            MapId = el.TryGetProperty("mapId", out var pM) ? pM.ToString() : "",
-                            EventId = el.TryGetProperty("eventId", out var pE) ? pE.ToString() : "",
-                            Key = el.TryGetProperty("key", out var pK) ? (pK.GetString() ?? "") : "",
-                            State = el.TryGetProperty("value", out var pV) && pV.ValueKind == JsonValueKind.True
-                        });
-                    }
+                        MapId = el.TryGetProperty("mapId", out var pM) ? pM.ToString() : "",
+                        EventId = el.TryGetProperty("eventId", out var pE) ? pE.ToString() : "",
+                        Key = el.TryGetProperty("key", out var pK) ? (pK.GetString() ?? "") : "",
+                        State = el.TryGetProperty("value", out var pV) && pV.ValueKind == JsonValueKind.True
+                    });
                 }
                 StatusFooter.Text = $"Listed {_selfSwitches.Count} active self-switches.";
             }
@@ -639,19 +630,22 @@ namespace RpgMakerBridgeGui
             return null;
         }
 
-        private static JsonDocument? ParseJsonElementArrayFromResponse(string raw)
+        private static List<JsonElement> ParseJsonElementListFromResponse(string raw)
         {
+            var result = new List<JsonElement>();
             string? inner = ExtractUnwrappedValue(raw);
-            if (string.IsNullOrEmpty(inner)) return null;
+            if (string.IsNullOrEmpty(inner)) return result;
             try
             {
-                var doc = JsonDocument.Parse(inner);
+                using var doc = JsonDocument.Parse(inner);
                 if (doc.RootElement.ValueKind == JsonValueKind.Array)
-                    return doc;
-                doc.Dispose();
+                {
+                    foreach (var el in doc.RootElement.EnumerateArray())
+                        result.Add(el.Clone());
+                }
             }
             catch { }
-            return null;
+            return result;
         }
     }
 }

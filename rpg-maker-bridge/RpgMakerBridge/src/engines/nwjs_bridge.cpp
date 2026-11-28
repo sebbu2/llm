@@ -117,7 +117,6 @@ private:
             fullResponse.append(buffer, bytesRead);
             if (bufferType == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE ||
                 bufferType == WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE) {
-                // Check if JSON braces are balanced
                 int depth = 0;
                 bool inStr = false;
                 for (size_t i = 0; i < fullResponse.size(); ++i) {
