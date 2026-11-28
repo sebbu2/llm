@@ -22,7 +22,8 @@ struct GUID {
     uint8_t  Data4[8];
 };
 typedef GUID CLSID;
-typedef GUID REFIID;
+typedef GUID IID;
+typedef const GUID& REFIID;
 
 struct FILETIME {
     uint32_t dwLowDateTime;
@@ -61,30 +62,14 @@ struct PROPVARIANT {
         BSTR bstrVal;
     };
     PROPVARIANT() : uhVal(0) {}
-    ~PROPVARIANT() { clear(); }
-    void clear() {
-        if (vt == VT_BSTR && bstrVal) {
-            delete[] bstrVal;
-            bstrVal = nullptr;
-        }
-        vt = VT_EMPTY;
-        uhVal = 0;
-    }
 };
-
-inline BSTR AllocSysStringCompat(const wchar_t* s) {
-    if (!s) s = L"";
-    size_t len = std::wcslen(s);
-    wchar_t* buf = new wchar_t[len + 1];
-    std::wmemcpy(buf, s, len + 1);
-    return buf;
-}
 #else
 #include <windows.h>
 #include <objbase.h>
-inline BSTR AllocSysStringCompat(const wchar_t* s) {
-    return SysAllocString(s ? s : L"");
-}
+typedef uint64_t UInt64;
+typedef uint32_t UInt32;
+typedef int32_t Int32;
+typedef int16_t Int16;
 #endif
 
 enum {
@@ -95,11 +80,7 @@ enum {
     kpidMTime = 14,
     kpidCTime = 15,
     kpidATime = 16,
-    kpidEncrypted = 29,
-    kpidName = 0,
-    kpidExtension = 12,
-    kpidClassID = 16,
-    kpidUpdate = 25
+    kpidEncrypted = 29
 };
 
 enum {
@@ -112,66 +93,65 @@ enum {
     NArchive_NExtract_NAskMode_kSkip = 2
 };
 
-struct IUnknownCompat {
-    virtual ~IUnknownCompat() = default;
-    virtual HRESULT QueryInterface(REFIID iid, void** outObject) = 0;
-    virtual ULONG AddRef() = 0;
-    virtual ULONG Release() = 0;
+struct IUnknown {
+    virtual HRESULT QueryInterface(REFIID iid, void** outObject) noexcept = 0;
+    virtual ULONG AddRef() noexcept = 0;
+    virtual ULONG Release() noexcept = 0;
 };
 
-struct ISequentialInStream : public IUnknownCompat {
-    virtual HRESULT Read(void* data, UInt32 size, UInt32* processedSize) = 0;
+struct ISequentialInStream : public IUnknown {
+    virtual HRESULT Read(void* data, UInt32 size, UInt32* processedSize) noexcept = 0;
 };
 
-struct ISequentialOutStream : public IUnknownCompat {
-    virtual HRESULT Write(const void* data, UInt32 size, UInt32* processedSize) = 0;
+struct ISequentialOutStream : public IUnknown {
+    virtual HRESULT Write(const void* data, UInt32 size, UInt32* processedSize) noexcept = 0;
 };
 
 struct IInStream : public ISequentialInStream {
-    virtual HRESULT Seek(int64_t offset, UInt32 seekOrigin, uint64_t* newPosition) = 0;
+    virtual HRESULT Seek(int64_t offset, UInt32 seekOrigin, UInt64* newPosition) noexcept = 0;
 };
 
 struct IOutStream : public ISequentialOutStream {
-    virtual HRESULT Seek(int64_t offset, UInt32 seekOrigin, uint64_t* newPosition) = 0;
-    virtual HRESULT SetSize(uint64_t newSize) = 0;
+    virtual HRESULT Seek(int64_t offset, UInt32 seekOrigin, UInt64* newPosition) noexcept = 0;
+    virtual HRESULT SetSize(UInt64 newSize) noexcept = 0;
 };
 
-struct IArchiveOpenCallback : public IUnknownCompat {
-    virtual HRESULT SetTotal(const uint64_t* files, const uint64_t* bytes) = 0;
-    virtual HRESULT SetCompleted(const uint64_t* files, const uint64_t* bytes) = 0;
+struct IArchiveOpenCallback : public IUnknown {
+    virtual HRESULT SetTotal(const UInt64* files, const UInt64* bytes) noexcept = 0;
+    virtual HRESULT SetCompleted(const UInt64* files, const UInt64* bytes) noexcept = 0;
 };
 
-struct IArchiveExtractCallback : public IUnknownCompat {
-    virtual HRESULT SetTotal(uint64_t total) = 0;
-    virtual HRESULT SetCompleted(const uint64_t* completeValue) = 0;
-    virtual HRESULT GetStream(UInt32 index, ISequentialOutStream** outStream, Int32 askExtractMode) = 0;
-    virtual HRESULT PrepareOperation(Int32 askExtractMode) = 0;
-    virtual HRESULT SetOperationResult(Int32 opResult) = 0;
+struct IArchiveExtractCallback : public IUnknown {
+    virtual HRESULT SetTotal(UInt64 total) noexcept = 0;
+    virtual HRESULT SetCompleted(const UInt64* completeValue) noexcept = 0;
+    virtual HRESULT GetStream(UInt32 index, ISequentialOutStream** outStream, Int32 askExtractMode) noexcept = 0;
+    virtual HRESULT PrepareOperation(Int32 askExtractMode) noexcept = 0;
+    virtual HRESULT SetOperationResult(Int32 opResult) noexcept = 0;
 };
 
-struct IArchiveUpdateCallback : public IUnknownCompat {
-    virtual HRESULT SetTotal(uint64_t total) = 0;
-    virtual HRESULT SetCompleted(const uint64_t* completeValue) = 0;
-    virtual HRESULT GetUpdateItemInfo(UInt32 index, Int32* newData, Int32* newProperties, UInt32* indexInArchive) = 0;
-    virtual HRESULT GetProperty(UInt32 index, PROPID propID, PROPVARIANT* value) = 0;
-    virtual HRESULT GetStream(UInt32 index, ISequentialInStream** inStream) = 0;
-    virtual HRESULT SetOperationResult(Int32 opResult) = 0;
+struct IArchiveUpdateCallback : public IUnknown {
+    virtual HRESULT SetTotal(UInt64 total) noexcept = 0;
+    virtual HRESULT SetCompleted(const UInt64* completeValue) noexcept = 0;
+    virtual HRESULT GetUpdateItemInfo(UInt32 index, Int32* newData, Int32* newProperties, UInt32* indexInArchive) noexcept = 0;
+    virtual HRESULT GetProperty(UInt32 index, PROPID propID, PROPVARIANT* value) noexcept = 0;
+    virtual HRESULT GetStream(UInt32 index, ISequentialInStream** inStream) noexcept = 0;
+    virtual HRESULT SetOperationResult(Int32 opResult) noexcept = 0;
 };
 
-struct IInArchive : public IUnknownCompat {
-    virtual HRESULT Open(IInStream* stream, const uint64_t* maxCheckStartPosition, IArchiveOpenCallback* openCallback) = 0;
-    virtual HRESULT Close() = 0;
-    virtual HRESULT GetNumberOfItems(UInt32* numItems) = 0;
-    virtual HRESULT GetProperty(UInt32 index, PROPID propID, PROPVARIANT* value) = 0;
-    virtual HRESULT Extract(const UInt32* indices, UInt32 numItems, Int32 testMode, IArchiveExtractCallback* extractCallback) = 0;
-    virtual HRESULT GetArchiveProperty(PROPID propID, PROPVARIANT* value) = 0;
-    virtual HRESULT GetNumberOfProperties(UInt32* numProps) = 0;
-    virtual HRESULT GetPropertyInfo(UInt32 index, BSTR* name, PROPID* propID, VARTYPE* varType) = 0;
-    virtual HRESULT GetNumberOfArchiveProperties(UInt32* numProps) = 0;
-    virtual HRESULT GetArchivePropertyInfo(UInt32 index, BSTR* name, PROPID* propID, VARTYPE* varType) = 0;
+struct IInArchive : public IUnknown {
+    virtual HRESULT Open(IInStream* stream, const UInt64* maxCheckStartPosition, IArchiveOpenCallback* openCallback) noexcept = 0;
+    virtual HRESULT Close() noexcept = 0;
+    virtual HRESULT GetNumberOfItems(UInt32* numItems) noexcept = 0;
+    virtual HRESULT GetProperty(UInt32 index, PROPID propID, PROPVARIANT* value) noexcept = 0;
+    virtual HRESULT Extract(const UInt32* indices, UInt32 numItems, Int32 testMode, IArchiveExtractCallback* extractCallback) noexcept = 0;
+    virtual HRESULT GetArchiveProperty(PROPID propID, PROPVARIANT* value) noexcept = 0;
+    virtual HRESULT GetNumberOfProperties(UInt32* numProps) noexcept = 0;
+    virtual HRESULT GetPropertyInfo(UInt32 index, BSTR* name, PROPID* propID, VARTYPE* varType) noexcept = 0;
+    virtual HRESULT GetNumberOfArchiveProperties(UInt32* numProps) noexcept = 0;
+    virtual HRESULT GetArchivePropertyInfo(UInt32 index, BSTR* name, PROPID* propID, VARTYPE* varType) noexcept = 0;
 };
 
-struct IOutArchive : public IUnknownCompat {
-    virtual HRESULT UpdateItems(ISequentialOutStream* outStream, UInt32 numItems, IArchiveUpdateCallback* updateCallback) = 0;
-    virtual HRESULT GetFileTimeType(UInt32* type) = 0;
+struct IOutArchive : public IUnknown {
+    virtual HRESULT UpdateItems(ISequentialOutStream* outStream, UInt32 numItems, IArchiveUpdateCallback* updateCallback) noexcept = 0;
+    virtual HRESULT GetFileTimeType(UInt32* type) noexcept = 0;
 };

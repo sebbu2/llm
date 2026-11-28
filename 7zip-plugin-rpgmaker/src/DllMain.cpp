@@ -1,11 +1,12 @@
 #include "ArchiveHandler.h"
 #include "Guid.h"
+#include <cstdio>
 
 using namespace RpgMakerPlugin;
 
 extern "C" {
 
-HRESULT CreateObject(const CLSID* clsID, const IID* iid, void** outObject) {
+HRESULT CreateObject(const CLSID* clsID, const IID* iid, void** outObject) noexcept {
     if (!clsID || !iid || !outObject) return E_INVALIDARG;
     *outObject = nullptr;
 
@@ -25,9 +26,9 @@ HRESULT CreateObject(const CLSID* clsID, const IID* iid, void** outObject) {
     return hr;
 }
 
-HRESULT GetHandlerProperty2(UInt32 formatIndex, PROPID propID, PROPVARIANT* value) {
+HRESULT GetHandlerProperty2(UInt32 formatIndex, PROPID propID, PROPVARIANT* value) noexcept {
     if (!value) return E_INVALIDARG;
-    value->clear();
+    ClearPropVariant(value);
 
     static const wchar_t* const kNames[3] = {L"RGSS1", L"RGSS2", L"RGSS3"};
     static const wchar_t* const kExts[3] = {L"rgssad", L"rgss2a", L"rgss3a"};
@@ -38,19 +39,19 @@ HRESULT GetHandlerProperty2(UInt32 formatIndex, PROPID propID, PROPVARIANT* valu
     if (formatIndex >= 3) return E_INVALIDARG;
 
     switch (propID) {
-        case kpidName:
+        case kHandlerPropName:
             value->vt = VT_BSTR;
-            value->bstrVal = AllocSysStringCompat(kNames[formatIndex]);
+            value->bstrVal = AllocBstr(kNames[formatIndex]);
             return S_OK;
-        case kpidExtension:
+        case kHandlerPropExtension:
             value->vt = VT_BSTR;
-            value->bstrVal = AllocSysStringCompat(kExts[formatIndex]);
+            value->bstrVal = AllocBstr(kExts[formatIndex]);
             return S_OK;
-        case kpidUpdate:
+        case kHandlerPropUpdate:
             value->vt = VT_BOOL;
             value->iVal = -1;
             return S_OK;
-        case kpidClassID: {
+        case kHandlerPropClassID: {
             value->vt = VT_BSTR;
             wchar_t guidBuf[64]{};
             const CLSID& g = *kClsids[formatIndex];
@@ -58,7 +59,7 @@ HRESULT GetHandlerProperty2(UInt32 formatIndex, PROPID propID, PROPVARIANT* valu
                           g.Data1, g.Data2, g.Data3,
                           g.Data4[0], g.Data4[1], g.Data4[2], g.Data4[3],
                           g.Data4[4], g.Data4[5], g.Data4[6], g.Data4[7]);
-            value->bstrVal = AllocSysStringCompat(guidBuf);
+            value->bstrVal = AllocBstr(guidBuf);
             return S_OK;
         }
         default:
@@ -66,7 +67,7 @@ HRESULT GetHandlerProperty2(UInt32 formatIndex, PROPID propID, PROPVARIANT* valu
     }
 }
 
-HRESULT GetHandlerProperty(PROPID propID, PROPVARIANT* value) {
+HRESULT GetHandlerProperty(PROPID propID, PROPVARIANT* value) noexcept {
     return GetHandlerProperty2(0, propID, value);
 }
 

@@ -1,6 +1,7 @@
 #include "RpgCrypto.h"
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstring>
 #include <sstream>
 
@@ -36,11 +37,8 @@ void RpgCrypto::XorRgss3(std::vector<uint8_t>& data, uint32_t entryKey) {
     uint32_t key = entryKey;
     size_t bytePos = 0;
     for (size_t i = 0; i < data.size(); ++i) {
-        if (bytePos == 0) {
-            // Advance key every 4 bytes using standard RGSS3 stream progression
-            if (i >= 4) {
-                key = key * 7u + 3u;
-            }
+        if (bytePos == 0 && i >= 4) {
+            key = key * 7u + 3u;
         }
         uint8_t kByte = static_cast<uint8_t>((key >> (bytePos * 8u)) & 0xFFu);
         data[i] ^= kByte;
@@ -139,6 +137,9 @@ struct HuffmanTree {
     static constexpr int kMaxBits = 15;
     int counts[kMaxBits + 1]{};
     std::vector<int> symbols;
+    int tableBits = 15;
+    struct Entry { int sym; int len; };
+    std::vector<Entry> table;
 
     bool build(const int* lengths, int numSymbols) {
         std::memset(counts, 0, sizeof(counts));
@@ -176,7 +177,6 @@ struct HuffmanTree {
             }
         }
         std::sort(entries.begin(), entries.end());
-        // Build lookup table for fast decode
         tableBits = kMaxBits;
         table.assign(1u << tableBits, {-1, 0});
         for (const auto& e : entries) {
@@ -191,10 +191,6 @@ struct HuffmanTree {
         }
         return true;
     }
-
-    int tableBits = 15;
-    struct Entry { int sym; int len; };
-    std::vector<Entry> table;
 
     int decode(BitReader& br) const {
         br.ensure(tableBits);
@@ -333,7 +329,6 @@ bool RpgCrypto::ZlibInflate(const uint8_t* src, size_t srcLen, std::vector<uint8
         }
     }
 
-    // Verify Adler-32 trailer
     size_t adlerPos = srcLen - 4;
     uint32_t expectedAdler = (static_cast<uint32_t>(src[adlerPos]) << 24) |
                            (static_cast<uint32_t>(src[adlerPos + 1]) << 16) |
@@ -345,11 +340,12 @@ bool RpgCrypto::ZlibInflate(const uint8_t* src, size_t srcLen, std::vector<uint8
     return true;
 }
 
-std::vector<uint8_t> RpgCrypto::ZlibDeflate(const uint8_t* src, size_t srcLen, int /*level*/, std::vector<uint8_t>& dst) {
-    // Emit valid RFC 1950 zlib stream using uncompressed (BTYPE=00) blocks + Adler-32 checksum
+bool RpgCrypto::ZlibDeflate(const uint8_t* src, size_t srcLen, int /*level*/, std::vector<uint8_t>& dst) {
     dst.clear();
-    uint8_t cmf = 0x78; // CM=8, CINFO=7
-    uint8_t flg = 0x01; // FCHECK so (cmf*256+flg)%31 == 0
+    if (!src && srcLen > 0) return false;
+
+    uint8_t cmf = 0x78;
+    uint8_t flg = 0x01;
     while (((static_cast<uint16_t>(cmf) << 8) + flg) % 31 != 0) flg++;
     dst.push_back(cmf);
     dst.push_back(flg);
@@ -376,7 +372,7 @@ std::vector<uint8_t> RpgCrypto::ZlibDeflate(const uint8_t* src, size_t srcLen, i
     dst.push_back(static_cast<uint8_t>((adler >> 16) & 0xFFu));
     dst.push_back(static_cast<uint8_t>((adler >> 8) & 0xFFu));
     dst.push_back(static_cast<uint8_t>(adler & 0xFFu));
-    return dst;
+    return true;
 }
 
 // --- Ruby Marshal 4.8 Parser & Serializer ---
@@ -410,9 +406,9 @@ struct MarshalReader {
         int8_t sc = static_cast<int8_t>(c);
         if (sc == 0) { out = 0; return true; }
         if (sc > 0) {
-            if (sc >= 5 && sc <= 127) {
+            if (sc >= 5) {
                 int len = sc;
-                if (pos + len > n) return false;
+                if (pos + static_cast<size_t>(len) > n) return false;
                 int64_t val = 0;
                 for (int i = 0; i < len; ++i) {
                     val |= static_cast<int64_t>(p[pos++]) << (i * 8);
@@ -423,9 +419,9 @@ struct MarshalReader {
             out = sc - 5;
             return true;
         } else {
-            if (sc <= -5 && sc >= -128) {
+            if (sc <= -5) {
                 int len = -sc;
-                if (pos + len > n) return false;
+                if (pos + static_cast<size_t>(len) > n) return false;
                 int64_t val = -1;
                 for (int i = 0; i < len; ++i) {
                     val &= ~(static_cast<int64_t>(0xFF) << (i * 8));
@@ -580,7 +576,6 @@ bool ParseMarshalNode(MarshalReader& r, MarshalValue& out) {
             return r.readBytes(static_cast<size_t>(len), out.rawBytes);
         }
         case 'I': {
-            // Instance-variable wrapper around another object (e.g., UTF-8 string)
             MarshalValue inner;
             if (!ParseMarshalNode(r, inner)) return false;
             int64_t ivCount = 0;
@@ -594,7 +589,6 @@ bool ParseMarshalNode(MarshalReader& r, MarshalValue& out) {
             return true;
         }
         default: {
-            // Preserve remaining tail as RawBlob so unknown/custom Ruby objects aren't dropped
             out.type = MarshalValueType::RawBlob;
             out.rawBytes.push_back(t);
             if (r.pos < r.n) {
@@ -729,7 +723,6 @@ DataFileSummary RpgCrypto::InspectDataFile(const std::string& virtualPath, const
     }
     summary.parsedOk = true;
 
-    // Scripts.* in RPG Maker XP/VX/VX Ace is an Array of [id, title, zlib_bytes]
     if (summary.root.type == MarshalValueType::ArrayVal &&
         (summary.kind == "Scripts" ||
          (!summary.root.elements.empty() && summary.root.elements[0].type == MarshalValueType::ArrayVal))) {
@@ -856,7 +849,6 @@ std::vector<uint8_t> RpgCrypto::RebuildScriptsMarshalFromText(const std::string&
             ? packedScriptText.substr(bodyStart)
             : packedScriptText.substr(bodyStart, nextStart - bodyStart);
 
-        // Trim trailing blank lines separating sections
         while (!body.empty() && (body.back() == '\n' || body.back() == '\r')) {
             body.pop_back();
         }

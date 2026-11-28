@@ -1,5 +1,6 @@
 #include "RgssContainer.h"
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 
 namespace RpgMakerPlugin {
@@ -36,17 +37,14 @@ std::string ToLowerAscii(std::string s) {
 
 bool RgssContainer::DetectVersionFromHeader(const uint8_t* header8, RgssVersion& outVersion) {
     if (!header8) return false;
-    // RGSS1: "RGSSAD\0\x01"
     if (std::memcmp(header8, "RGSSAD\0\x01", 8) == 0) {
         outVersion = RgssVersion::Rgss1;
         return true;
     }
-    // RGSS2: "RGSSAD\0\x02"
     if (std::memcmp(header8, "RGSSAD\0\x02", 8) == 0) {
         outVersion = RgssVersion::Rgss2;
         return true;
     }
-    // RGSS3: "RGSS3A\0\x00"
     if (std::memcmp(header8, "RGSS3A\0\x00", 8) == 0) {
         outVersion = RgssVersion::Rgss3;
         return true;
@@ -75,7 +73,6 @@ std::string RgssContainer::NormalizeCanonicalPath(const std::string& inputPath,
         p.erase(0, rawPrefix.size());
     }
 
-    // If user adds a "*.*_" encrypted asset file, canonicalize trailing '_' if desired while keeping raw preserved
     if (!p.empty() && p.back() == '_') {
         p.pop_back();
     }
@@ -93,8 +90,6 @@ uint8_t RgssContainer::Rgss3ByteKey(uint32_t entryKey, size_t byteIndex) {
 
 std::vector<uint8_t> RgssContainer::ComputeDecryptedForEntry(const std::string& canonicalPath,
                                                              const std::vector<uint8_t>& rawBytes) {
-    // If the entry is a Ruby Marshal data file (Scripts, System, States, Maps, etc.),
-    // produce a readable/unpacked representation so Scripts/System/States are never skipped.
     if (RpgCrypto::IsRubyMarshal(rawBytes)) {
         std::string summary = RpgCrypto::RenderHumanSummary(canonicalPath, rawBytes);
         return std::vector<uint8_t>(summary.begin(), summary.end());
@@ -183,7 +178,6 @@ bool RgssContainer::ParseFromBytes(const uint8_t* data, size_t size, RgssVersion
             pos += 16;
 
             if (nameLen == 0) {
-                // End-of-table sentinel entry in RGSS3
                 break;
             }
             if (nameLen > 4096 || pos + nameLen > size) break;
@@ -241,7 +235,6 @@ std::vector<uint8_t> RgssContainer::SerializeToBytes(RgssVersion version, uint32
         return out;
     }
 
-    // RGSS3 container format
     out.insert(out.end(), "RGSS3A\0\x00", "RGSS3A\0\x00" + 8);
     uint32_t rawKey = (customSeed != 0) ? customSeed : 0x12345678u;
     WriteU32LE(out, rawKey);
@@ -255,7 +248,7 @@ std::vector<uint8_t> RgssContainer::SerializeToBytes(RgssVersion version, uint32
     std::vector<Pending> items;
     items.reserve(_pairs.size());
 
-    size_t tableBytes = 16; // Sentinel entry at end of TOC
+    size_t tableBytes = 16;
     for (size_t idx = 0; idx < _pairs.size(); ++idx) {
         const auto& p = _pairs[idx];
         uint32_t eKey = RpgCrypto::DeriveRgss3EntryKey(baseKey, static_cast<uint32_t>(p.rawBytes.size())) ^ static_cast<uint32_t>(idx + 1);
@@ -278,7 +271,6 @@ std::vector<uint8_t> RgssContainer::SerializeToBytes(RgssVersion version, uint32
         curDataOffset += sz;
     }
 
-    // Sentinel terminator
     WriteU32LE(out, 0);
     WriteU32LE(out, 0);
     WriteU32LE(out, 0);
@@ -339,7 +331,6 @@ std::vector<VirtualListingItem> RgssContainer::BuildVirtualListing() const {
     for (const auto& p : _pairs) {
         std::wstring wCanon = ToWide(p.canonicalPath);
 
-        // 1. Real / raw compressed/encrypted entry
         VirtualListingItem rawItem;
         rawItem.displayPath = L"raw/" + wCanon;
         rawItem.canonicalPath = p.canonicalPath;
@@ -350,7 +341,6 @@ std::vector<VirtualListingItem> RgssContainer::BuildVirtualListing() const {
         rawItem.payloadPtr = &p.rawBytes;
         list.push_back(rawItem);
 
-        // 2. Decrypted / unpacked entry with IDENTICAL timestamp
         VirtualListingItem decItem;
         decItem.displayPath = L"decrypted/" + wCanon;
         decItem.canonicalPath = p.canonicalPath;

@@ -15,37 +15,37 @@ std::string NarrowFromWide(const wchar_t* ws) {
     return out;
 }
 
-FILETIME FileTimeFromU64(uint64_t ft) {
+FILETIME FileTimeFromU64(uint64_t ft) noexcept {
     FILETIME out{};
     out.dwLowDateTime = static_cast<uint32_t>(ft & 0xFFFFFFFFu);
     out.dwHighDateTime = static_cast<uint32_t>((ft >> 32) & 0xFFFFFFFFu);
     return out;
 }
 
-uint64_t U64FromFileTime(const FILETIME& ft) {
+uint64_t U64FromFileTime(const FILETIME& ft) noexcept {
     return (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | static_cast<uint64_t>(ft.dwLowDateTime);
 }
 
-void SetPropU64(PROPVARIANT* value, uint64_t v) {
+void SetPropU64(PROPVARIANT* value, uint64_t v) noexcept {
     value->vt = VT_UI8;
     value->uhVal = v;
 }
 
-void SetPropFileTime(PROPVARIANT* value, uint64_t ft) {
+void SetPropFileTime(PROPVARIANT* value, uint64_t ft) noexcept {
     value->vt = VT_FILETIME;
     value->filetime = FileTimeFromU64(ft);
 }
 
-void SetPropString(PROPVARIANT* value, const wchar_t* s) {
+void SetPropString(PROPVARIANT* value, const wchar_t* s) noexcept {
     value->vt = VT_BSTR;
-    value->bstrVal = AllocSysStringCompat(s);
+    value->bstrVal = AllocBstr(s);
 }
 
 } // namespace
 
-CRpgArchiveHandler::CRpgArchiveHandler(RgssVersion version) : _version(version) {}
+CRpgArchiveHandler::CRpgArchiveHandler(RgssVersion version) noexcept : _version(version) {}
 
-HRESULT CRpgArchiveHandler::QueryInterface(REFIID iid, void** outObject) {
+HRESULT CRpgArchiveHandler::QueryInterface(REFIID iid, void** outObject) noexcept {
     if (!outObject) return E_INVALIDARG;
     *outObject = nullptr;
     if (GuidEquals(iid, IID_IInArchiveLocal)) {
@@ -61,11 +61,11 @@ HRESULT CRpgArchiveHandler::QueryInterface(REFIID iid, void** outObject) {
     return E_NOINTERFACE;
 }
 
-ULONG CRpgArchiveHandler::AddRef() {
+ULONG CRpgArchiveHandler::AddRef() noexcept {
     return _refCount.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 
-ULONG CRpgArchiveHandler::Release() {
+ULONG CRpgArchiveHandler::Release() noexcept {
     ULONG next = _refCount.fetch_sub(1, std::memory_order_acq_rel) - 1;
     if (next == 0) {
         delete this;
@@ -77,47 +77,51 @@ void CRpgArchiveHandler::RefreshListing() {
     _listing = _container.BuildVirtualListing();
 }
 
-HRESULT CRpgArchiveHandler::Open(IInStream* stream, const uint64_t* /*maxCheckStartPosition*/, IArchiveOpenCallback* /*openCallback*/) {
+HRESULT CRpgArchiveHandler::Open(IInStream* stream, const UInt64* /*maxCheckStartPosition*/, IArchiveOpenCallback* /*openCallback*/) noexcept {
     if (!stream) return E_INVALIDARG;
-    Close();
+    try {
+        Close();
 
-    uint64_t startPos = 0;
-    stream->Seek(0, 0, &startPos);
+        UInt64 startPos = 0;
+        stream->Seek(0, 0, &startPos);
 
-    std::vector<uint8_t> buf;
-    uint8_t chunk[65536];
-    while (true) {
-        UInt32 readBytes = 0;
-        HRESULT hr = stream->Read(chunk, sizeof(chunk), &readBytes);
-        if (hr != S_OK) return hr;
-        if (readBytes == 0) break;
-        buf.insert(buf.end(), chunk, chunk + readBytes);
+        std::vector<uint8_t> buf;
+        uint8_t chunk[65536];
+        while (true) {
+            UInt32 readBytes = 0;
+            HRESULT hr = stream->Read(chunk, sizeof(chunk), &readBytes);
+            if (hr != S_OK) return hr;
+            if (readBytes == 0) break;
+            buf.insert(buf.end(), chunk, chunk + readBytes);
+        }
+
+        if (!_container.ParseFromBytes(buf.data(), buf.size(), _version, _archiveFileTime)) {
+            return S_FALSE;
+        }
+        _version = _container.version();
+        RefreshListing();
+        return S_OK;
+    } catch (...) {
+        return E_OUTOFMEMORY;
     }
-
-    if (!_container.ParseFromBytes(buf.data(), buf.size(), _version, _archiveFileTime)) {
-        return S_FALSE;
-    }
-    _version = _container.version();
-    RefreshListing();
-    return S_OK;
 }
 
-HRESULT CRpgArchiveHandler::Close() {
+HRESULT CRpgArchiveHandler::Close() noexcept {
     _listing.clear();
     _container = RgssContainer();
     _container.setVersion(_version);
     return S_OK;
 }
 
-HRESULT CRpgArchiveHandler::GetNumberOfItems(UInt32* numItems) {
+HRESULT CRpgArchiveHandler::GetNumberOfItems(UInt32* numItems) noexcept {
     if (!numItems) return E_INVALIDARG;
     *numItems = static_cast<UInt32>(_listing.size());
     return S_OK;
 }
 
-HRESULT CRpgArchiveHandler::GetProperty(UInt32 index, PROPID propID, PROPVARIANT* value) {
+HRESULT CRpgArchiveHandler::GetProperty(UInt32 index, PROPID propID, PROPVARIANT* value) noexcept {
     if (!value) return E_INVALIDARG;
-    value->clear();
+    ClearPropVariant(value);
     if (index >= _listing.size()) return E_INVALIDARG;
 
     const VirtualListingItem& item = _listing[index];
@@ -138,7 +142,6 @@ HRESULT CRpgArchiveHandler::GetProperty(UInt32 index, PROPID propID, PROPVARIANT
         case kpidMTime:
         case kpidCTime:
         case kpidATime:
-            // Both raw/<path> and decrypted/<path> share the exact same timestamp
             SetPropFileTime(value, item.fileTime);
             return S_OK;
         case kpidEncrypted:
@@ -150,17 +153,17 @@ HRESULT CRpgArchiveHandler::GetProperty(UInt32 index, PROPID propID, PROPVARIANT
     }
 }
 
-HRESULT CRpgArchiveHandler::Extract(const UInt32* indices, UInt32 numItems, Int32 testMode, IArchiveExtractCallback* extractCallback) {
+HRESULT CRpgArchiveHandler::Extract(const UInt32* indices, UInt32 numItems, Int32 testMode, IArchiveExtractCallback* extractCallback) noexcept {
     if (!extractCallback) return E_INVALIDARG;
 
-    uint64_t totalSize = 0;
+    UInt64 totalSize = 0;
     for (UInt32 i = 0; i < numItems; ++i) {
         UInt32 idx = indices ? indices[i] : i;
         if (idx < _listing.size()) totalSize += _listing[idx].size;
     }
     extractCallback->SetTotal(totalSize);
 
-    uint64_t completed = 0;
+    UInt64 completed = 0;
     for (UInt32 i = 0; i < numItems; ++i) {
         UInt32 idx = indices ? indices[i] : i;
         if (idx >= _listing.size()) continue;
@@ -194,22 +197,22 @@ HRESULT CRpgArchiveHandler::Extract(const UInt32* indices, UInt32 numItems, Int3
     return S_OK;
 }
 
-HRESULT CRpgArchiveHandler::GetArchiveProperty(PROPID propID, PROPVARIANT* value) {
+HRESULT CRpgArchiveHandler::GetArchiveProperty(PROPID propID, PROPVARIANT* value) noexcept {
     if (!value) return E_INVALIDARG;
-    value->clear();
+    ClearPropVariant(value);
     if (propID == kpidMTime || propID == kpidCTime || propID == kpidATime) {
         SetPropFileTime(value, _archiveFileTime);
     }
     return S_OK;
 }
 
-HRESULT CRpgArchiveHandler::GetNumberOfProperties(UInt32* numProps) {
+HRESULT CRpgArchiveHandler::GetNumberOfProperties(UInt32* numProps) noexcept {
     if (!numProps) return E_INVALIDARG;
     *numProps = 6;
     return S_OK;
 }
 
-HRESULT CRpgArchiveHandler::GetPropertyInfo(UInt32 index, BSTR* name, PROPID* propID, VARTYPE* varType) {
+HRESULT CRpgArchiveHandler::GetPropertyInfo(UInt32 index, BSTR* name, PROPID* propID, VARTYPE* varType) noexcept {
     if (!name || !propID || !varType) return E_INVALIDARG;
     static const PROPID kProps[6] = {kpidPath, kpidIsDir, kpidSize, kpidPackSize, kpidMTime, kpidEncrypted};
     static const VARTYPE kTypes[6] = {VT_BSTR, VT_BOOL, VT_UI8, VT_UI8, VT_FILETIME, VT_BOOL};
@@ -217,81 +220,85 @@ HRESULT CRpgArchiveHandler::GetPropertyInfo(UInt32 index, BSTR* name, PROPID* pr
     if (index >= 6) return E_INVALIDARG;
     *propID = kProps[index];
     *varType = kTypes[index];
-    *name = AllocSysStringCompat(kNames[index]);
+    *name = AllocBstr(kNames[index]);
     return S_OK;
 }
 
-HRESULT CRpgArchiveHandler::GetNumberOfArchiveProperties(UInt32* numProps) {
+HRESULT CRpgArchiveHandler::GetNumberOfArchiveProperties(UInt32* numProps) noexcept {
     if (!numProps) return E_INVALIDARG;
     *numProps = 0;
     return S_OK;
 }
 
-HRESULT CRpgArchiveHandler::GetArchivePropertyInfo(UInt32 /*index*/, BSTR* /*name*/, PROPID* /*propID*/, VARTYPE* /*varType*/) {
+HRESULT CRpgArchiveHandler::GetArchivePropertyInfo(UInt32 /*index*/, BSTR* /*name*/, PROPID* /*propID*/, VARTYPE* /*varType*/) noexcept {
     return E_INVALIDARG;
 }
 
-HRESULT CRpgArchiveHandler::UpdateItems(ISequentialOutStream* outStream, UInt32 numItems, IArchiveUpdateCallback* updateCallback) {
+HRESULT CRpgArchiveHandler::UpdateItems(ISequentialOutStream* outStream, UInt32 numItems, IArchiveUpdateCallback* updateCallback) noexcept {
     if (!outStream || !updateCallback) return E_INVALIDARG;
 
-    updateCallback->SetTotal(numItems);
-    for (UInt32 i = 0; i < numItems; ++i) {
-        Int32 newData = 1, newProps = 1;
-        UInt32 idxInArchive = 0xFFFFFFFFu;
-        updateCallback->GetUpdateItemInfo(i, &newData, &newProps, &idxInArchive);
+    try {
+        updateCallback->SetTotal(numItems);
+        for (UInt32 i = 0; i < numItems; ++i) {
+            Int32 newData = 1, newProps = 1;
+            UInt32 idxInArchive = 0xFFFFFFFFu;
+            updateCallback->GetUpdateItemInfo(i, &newData, &newProps, &idxInArchive);
 
-        PROPVARIANT pathProp;
-        updateCallback->GetProperty(i, kpidPath, &pathProp);
-        std::string itemPath = (pathProp.vt == VT_BSTR && pathProp.bstrVal) ? NarrowFromWide(pathProp.bstrVal) : ("item_" + std::to_string(i));
-        pathProp.clear();
+            PROPVARIANT pathProp{};
+            updateCallback->GetProperty(i, kpidPath, &pathProp);
+            std::string itemPath = (pathProp.vt == VT_BSTR && pathProp.bstrVal)
+                ? NarrowFromWide(pathProp.bstrVal)
+                : ("item_" + std::to_string(i));
+            ClearPropVariant(&pathProp);
 
-        PROPVARIANT mtimeProp;
-        updateCallback->GetProperty(i, kpidMTime, &mtimeProp);
-        uint64_t ft = (mtimeProp.vt == VT_FILETIME) ? U64FromFileTime(mtimeProp.filetime) : _archiveFileTime;
-        mtimeProp.clear();
+            PROPVARIANT mtimeProp{};
+            updateCallback->GetProperty(i, kpidMTime, &mtimeProp);
+            uint64_t ft = (mtimeProp.vt == VT_FILETIME) ? U64FromFileTime(mtimeProp.filetime) : _archiveFileTime;
+            ClearPropVariant(&mtimeProp);
 
-        ISequentialInStream* inStream = nullptr;
-        HRESULT hr = updateCallback->GetStream(i, &inStream);
-        std::vector<uint8_t> bytes;
-        if (hr == S_OK && inStream) {
-            uint8_t chunk[65536];
-            while (true) {
-                UInt32 readBytes = 0;
-                HRESULT rhr = inStream->Read(chunk, sizeof(chunk), &readBytes);
-                if (rhr != S_OK || readBytes == 0) break;
-                bytes.insert(bytes.end(), chunk, chunk + readBytes);
+            ISequentialInStream* inStream = nullptr;
+            HRESULT hr = updateCallback->GetStream(i, &inStream);
+            std::vector<uint8_t> bytes;
+            if (hr == S_OK && inStream) {
+                uint8_t chunk[65536];
+                while (true) {
+                    UInt32 readBytes = 0;
+                    HRESULT rhr = inStream->Read(chunk, sizeof(chunk), &readBytes);
+                    if (rhr != S_OK || readBytes == 0) break;
+                    bytes.insert(bytes.end(), chunk, chunk + readBytes);
+                }
+                inStream->Release();
             }
-            inStream->Release();
+
+            if (itemPath.rfind("raw/", 0) == 0 || (!itemPath.empty() && itemPath.back() == '_')) {
+                _container.UpsertFromRaw(itemPath, bytes, ft);
+            } else {
+                _container.UpsertFromDecrypted(itemPath, bytes, ft);
+            }
+
+            UInt64 done = i + 1;
+            updateCallback->SetCompleted(&done);
+            updateCallback->SetOperationResult(NArchive_NExtract_NOperationResult_kOK);
         }
 
-        // Bidirectional behavior: if user adds decrypted/<path> (or unprefixed asset), upsert decrypted;
-        // if user adds raw/<path> or *.*_, upsert raw. Either way, both raw and decrypted stay synced!
-        if (itemPath.rfind("raw/", 0) == 0 || (!itemPath.empty() && itemPath.back() == '_')) {
-            _container.UpsertFromRaw(itemPath, bytes, ft);
-        } else {
-            _container.UpsertFromDecrypted(itemPath, bytes, ft);
+        std::vector<uint8_t> packed = _container.SerializeToBytes(_version, 0);
+        size_t offset = 0;
+        while (offset < packed.size()) {
+            UInt32 toWrite = static_cast<UInt32>(std::min<size_t>(packed.size() - offset, 65536u));
+            UInt32 written = 0;
+            HRESULT whr = outStream->Write(packed.data() + offset, toWrite, &written);
+            if (whr != S_OK || written == 0) return E_FAIL;
+            offset += written;
         }
 
-        uint64_t done = i + 1;
-        updateCallback->SetCompleted(&done);
-        updateCallback->SetOperationResult(NArchive_NExtract_NOperationResult_kOK);
+        RefreshListing();
+        return S_OK;
+    } catch (...) {
+        return E_OUTOFMEMORY;
     }
-
-    std::vector<uint8_t> packed = _container.SerializeToBytes(_version, 0);
-    size_t offset = 0;
-    while (offset < packed.size()) {
-        UInt32 toWrite = static_cast<UInt32>(std::min<size_t>(packed.size() - offset, 65536u));
-        UInt32 written = 0;
-        HRESULT whr = outStream->Write(packed.data() + offset, toWrite, &written);
-        if (whr != S_OK || written == 0) return E_FAIL;
-        offset += written;
-    }
-
-    RefreshListing();
-    return S_OK;
 }
 
-HRESULT CRpgArchiveHandler::GetFileTimeType(UInt32* type) {
+HRESULT CRpgArchiveHandler::GetFileTimeType(UInt32* type) noexcept {
     if (!type) return E_INVALIDARG;
     *type = 0; // kWindowsTime
     return S_OK;

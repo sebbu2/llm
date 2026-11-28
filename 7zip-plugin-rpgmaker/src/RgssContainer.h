@@ -7,14 +7,14 @@
 namespace RpgMakerPlugin {
 
 struct DualArchivePair {
-    std::string canonicalPath;        // e.g., "Data/Scripts.rvdata2" or "Graphics/Pictures/Hero.png"
-    std::vector<uint8_t> rawBytes;      // Actual compressed/encrypted bytes stored in container
-    std::vector<uint8_t> decryptedBytes;// Decrypted / unpacked representation
-    uint64_t fileTime = 0;              // Shared Windows FILETIME for both raw and decrypted entries
+    std::string canonicalPath;         // e.g., "Data/Scripts.rvdata2" or "Graphics/Pictures/Hero.png"
+    std::vector<uint8_t> rawBytes;       // Actual compressed/encrypted bytes stored in container
+    std::vector<uint8_t> decryptedBytes; // Decrypted / unpacked representation
+    uint64_t fileTime = 0;               // Shared Windows FILETIME for both raw and decrypted entries
 };
 
 struct VirtualListingItem {
-    std::wstring displayPath;           // "raw/<path>" or "decrypted/<path>"
+    std::wstring displayPath;            // "raw/<path>" or "decrypted/<path>"
     std::string canonicalPath;
     bool isDecryptedView = false;
     uint64_t size = 0;

@@ -1,8 +1,11 @@
 #pragma once
 #include <cstdint>
+#include <cstring>
+#include <cwchar>
 
 #if HAS_SEVENZIP_SDK
 #include <7zip/Archive/IArchive.h>
+#include <7zip/PropID.h>
 #include <Common/MyCom.h>
 #include <Windows/PropVariant.h>
 #else
@@ -32,7 +35,23 @@ static const GUID IID_IOutArchiveLocal = {
     0x23170F69, 0x40C1, 0x278A, {0x00, 0x00, 0x00, 0x06, 0x00, 0xA0, 0x00, 0x00}
 };
 
-inline bool GuidEquals(const GUID& a, const GUID& b) {
+// Handler property IDs from 7-Zip DLL export specification (NArchive::NHandlerPropID)
+enum HandlerPropID : PROPID {
+    kHandlerPropName = 0,
+    kHandlerPropClassID = 1,
+    kHandlerPropExtension = 2,
+    kHandlerPropAddExtension = 3,
+    kHandlerPropUpdate = 4,
+    kHandlerPropKeepName = 5,
+    kHandlerPropSignature = 6,
+    kHandlerPropMultiSignature = 7,
+    kHandlerPropSignatureOffset = 8,
+    kHandlerPropAltStreams = 9,
+    kHandlerPropNtSecure = 10,
+    kHandlerPropFlags = 11
+};
+
+inline bool GuidEquals(const GUID& a, const GUID& b) noexcept {
     return a.Data1 == b.Data1 &&
            a.Data2 == b.Data2 &&
            a.Data3 == b.Data3 &&
@@ -40,6 +59,32 @@ inline bool GuidEquals(const GUID& a, const GUID& b) {
            a.Data4[2] == b.Data4[2] && a.Data4[3] == b.Data4[3] &&
            a.Data4[4] == b.Data4[4] && a.Data4[5] == b.Data4[5] &&
            a.Data4[6] == b.Data4[6] && a.Data4[7] == b.Data4[7];
+}
+
+inline BSTR AllocBstr(const wchar_t* s) noexcept {
+    if (!s) s = L"";
+#ifdef _WIN32
+    return ::SysAllocString(s);
+#else
+    size_t len = std::wcslen(s);
+    wchar_t* buf = new wchar_t[len + 1];
+    std::wmemcpy(buf, s, len + 1);
+    return buf;
+#endif
+}
+
+inline void ClearPropVariant(PROPVARIANT* value) noexcept {
+    if (!value) return;
+#ifdef _WIN32
+    ::VariantClear(reinterpret_cast<VARIANTARG*>(value));
+#else
+    if (value->vt == VT_BSTR && value->bstrVal) {
+        delete[] value->bstrVal;
+        value->bstrVal = nullptr;
+    }
+    value->vt = VT_EMPTY;
+    value->uhVal = 0;
+#endif
 }
 
 } // namespace RpgMakerPlugin
