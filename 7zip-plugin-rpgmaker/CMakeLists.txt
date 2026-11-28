@@ -72,3 +72,23 @@ set_target_properties(rpgmaker7z PROPERTIES
 if(WIN32)
     target_compile_definitions(rpgmaker7z PRIVATE UNICODE _UNICODE NOMINMAX)
 endif()
+
+if(MINGW)
+	list(REMOVE_ITEM CMAKE_CXX_IMPLICIT_LINK_LIBRARIES "winpthread")
+	find_library(WINPTHREAD_STATIC_LIB NAMES libwinpthread.a winpthread)
+    target_link_options(rpgmaker7z PRIVATE
+        -static-libgcc
+        -static-libstdc++
+		-no-pthread
+    )
+	target_link_libraries(rpgmaker7z PRIVATE
+        -Wl,--whole-archive
+        "${WINPTHREAD_STATIC_LIB}"
+        -Wl,--no-whole-archive
+    )
+    #if(WINPTHREAD_STATIC_LIB)
+    #    target_link_libraries(rpgmaker7z PRIVATE "${WINPTHREAD_STATIC_LIB}")
+    #else()
+    #    target_link_libraries(rpgmaker7z PRIVATE -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
+    #endif()
+endif()

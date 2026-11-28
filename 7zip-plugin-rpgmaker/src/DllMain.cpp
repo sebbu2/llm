@@ -52,14 +52,15 @@ HRESULT GetHandlerProperty2(UInt32 formatIndex, PROPID propID, PROPVARIANT* valu
             value->iVal = -1;
             return S_OK;
         case kHandlerPropClassID: {
-            value->vt = VT_BSTR;
-            wchar_t guidBuf[64]{};
             const CLSID& g = *kClsids[formatIndex];
-            std::swprintf(guidBuf, 64, L"{%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}",
-                          g.Data1, g.Data2, g.Data3,
-                          g.Data4[0], g.Data4[1], g.Data4[2], g.Data4[3],
-                          g.Data4[4], g.Data4[5], g.Data4[6], g.Data4[7]);
-            value->bstrVal = AllocBstr(guidBuf);
+            BSTR bstr = SysAllocStringByteLen(
+                reinterpret_cast<const char*>(&g), sizeof(CLSID));
+            if (!bstr) {
+                value->vt = VT_EMPTY;
+                return E_OUTOFMEMORY;
+            }
+            value->vt = VT_BSTR;
+            value->bstrVal = bstr;
             return S_OK;
         }
         default:
@@ -69,6 +70,14 @@ HRESULT GetHandlerProperty2(UInt32 formatIndex, PROPID propID, PROPVARIANT* valu
 
 HRESULT GetHandlerProperty(PROPID propID, PROPVARIANT* value) noexcept {
     return GetHandlerProperty2(0, propID, value);
+}
+
+HRESULT WINAPI GetNumberOfFormats(UINT32 *numFormats) {
+    if (!numFormats) {
+        return E_INVALIDARG;
+    }
+    *numFormats = 1;
+    return S_OK;
 }
 
 #ifdef _WIN32

@@ -45,7 +45,7 @@ bool RgssContainer::DetectVersionFromHeader(const uint8_t* header8, RgssVersion&
         outVersion = RgssVersion::Rgss2;
         return true;
     }
-    if (std::memcmp(header8, "RGSS3A\0\x00", 8) == 0) {
+    if (std::memcmp(header8, "RGSSAD\0\x03", 8) == 0) {
         outVersion = RgssVersion::Rgss3;
         return true;
     }
