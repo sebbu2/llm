@@ -120,6 +120,8 @@ void apply_option(const std::string& raw_opt, const std::string& val, CliConfig&
         cfg.ssl_no_revoke = true;
     } else if (opt == "K" || opt == "config") {
         CurlRcLoader::load_config_file(val, cfg);
+	} else if (opt == "v" || opt == "verbose") {
+		cfg.verbose = true;
     }
 }
 
@@ -254,6 +256,8 @@ void CurlRcLoader::parse_args(int argc, char** argv, CliConfig& cfg) {
             cfg.proxy_insecure = true;
         } else if (arg == "--ssl-no-revoke") {
             cfg.ssl_no_revoke = true;
+		} else if (arg == "--verbose" || arg == "-v") {
+			cfg.verbose = true;
         } else if (!arg.empty() && arg[0] != '-') {
             cfg.url = arg;
         }
@@ -334,6 +338,10 @@ void CurlRcLoader::apply_to_handle(CURL* curl, const CliConfig& cfg) {
         curl_easy_setopt(curl, CURLOPT_PROXY_SSL_VERIFYPEER, 0L);
         curl_easy_setopt(curl, CURLOPT_PROXY_SSL_VERIFYHOST, 0L);
     }
+
+	if (cfg.verbose) {
+		curl_easy_setopt(curl, CURLOPT_VERBOSE, 1L);
+	}
 
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
 }

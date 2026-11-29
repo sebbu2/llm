@@ -66,16 +66,34 @@ int main(int argc, char** argv) {
             idx_ptr = &loaded_idx;
         }
 
-        HttpRangeReader reader(cfg, cfg.url);
-        ArchiveEngine engine(reader, idx_ptr);
+        if (cfg.verbose) {
+			std::cerr << "[step 1/4] config loaded: url=\"" << cfg.url
+					  << "\" index=\"" << index_path << "\"\n";
+		}
 
-        if (list_mode || targets.empty()) {
-            auto entries = engine.list_entries();
-            for (const auto& e : entries) {
-                std::cout << (e.is_dir ? "[DIR]  " : "[FILE] ")
-                          << e.path << " (" << e.size << " bytes)\n";
-            }
-        }
+		HttpRangeReader reader(cfg, cfg.url);
+		if (cfg.verbose) {
+			std::cerr << "[step 2/4] querying remote size...\n";
+		}
+		uint64_t remote_sz = reader.size();
+		if (cfg.verbose) {
+			std::cerr << "[step 2/4] remote size=" << remote_sz << " bytes\n";
+		}
+
+		ArchiveEngine engine(reader, idx_ptr);
+		if (list_mode || targets.empty()) {
+			if (cfg.verbose) {
+				std::cerr << "[step 3/4] listing archive entries...\n";
+			}
+			auto entries = engine.list_entries();
+			if (cfg.verbose) {
+				std::cerr << "[step 3/4] found " << entries.size() << " entries\n";
+			}
+			for (const auto& e : entries) {
+				std::cout << (e.is_dir ? "[DIR]  " : "[FILE] ")
+						  << e.path << " (" << e.size << " bytes)\n";
+			}
+		}
 
         if (!targets.empty()) {
             engine.extract_entries_to_dir(targets, out_dir);

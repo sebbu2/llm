@@ -19,6 +19,7 @@ public:
     std::vector<uint8_t> extract_entry(const std::string& entry_path);
     void extract_entries_to_dir(const std::vector<std::string>& entry_paths,
                                 const std::string& out_dir);
+	std::string last_step_error() const { return last_error_; }
 
 private:
     HttpRangeReader& reader_;

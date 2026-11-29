@@ -11,6 +11,7 @@ struct CliConfig {
     bool ca_native = false;
     bool proxy_ca_native = false;
     bool ssl_no_revoke = false;
+	bool verbose = false;
 
     long http_version = CURL_HTTP_VERSION_NONE;
     std::string url;

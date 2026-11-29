@@ -102,6 +102,11 @@ RangeResult HttpRangeReader::perform_range_request(const std::string& range_spec
         curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, header_cb);
         curl_easy_setopt(curl, CURLOPT_HEADERDATA, &st);
 
+		if (base_cfg_.verbose) {
+			std::cerr << "[http_range] attempt=" << (attempt + 1) << "/" << max_retries_
+					  << " url=" << url_ << " range=" << range_spec << "\n";
+		}
+
         CURLcode res = curl_easy_perform(curl);
         long http_code = 0;
         curl_off_t cl = -1;
@@ -112,6 +117,16 @@ RangeResult HttpRangeReader::perform_range_request(const std::string& range_spec
         curl_slist_free_all(headers);
         curl_easy_cleanup(curl);
 
+		last_http_code = http_code;
+		if (base_cfg_.verbose) {
+			std::cerr << "[http_range] curl_code=" << static_cast<int>(res)
+					  << " (" << curl_easy_strerror(res) << ")"
+					  << " http_status=" << http_code
+					  << " content_range=\"" << st.content_range_raw << "\""
+					  << " retry_after=\"" << st.retry_after_raw << "\""
+					  << " body_bytes=" << st.body.size() << "\n";
+		}
+		
         if (res != CURLE_OK) {
             throw std::runtime_error("libcurl error: " + std::string(curl_easy_strerror(res)));
         }

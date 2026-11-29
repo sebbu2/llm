@@ -121,6 +121,8 @@ struct ArchiveHttpCtx {
     HttpRangeReader* reader = nullptr;
     uint64_t cursor = 0;
     std::vector<uint8_t> buf;
+	std::string error_msg;
+	bool failed = false;
 };
 
 la_ssize_t la_read_cb(struct archive*, void* client_data, const void** buffer) {
@@ -131,7 +133,16 @@ la_ssize_t la_read_cb(struct archive*, void* client_data, const void** buffer) {
         ctx->cursor += ctx->buf.size();
         *buffer = ctx->buf.empty() ? nullptr : ctx->buf.data();
         return static_cast<la_ssize_t>(ctx->buf.size());
-    } catch (...) {
+    }
+	catch (const std::exception& ex) {
+		ctx->failed = true;
+		ctx->error_msg = ex.what();
+		if (ctx->verbose) {
+			std::cerr << "[libarchive_cb] error: " << ex.what() << "\n";
+		}
+		return ARCHIVE_FATAL;
+	}
+	catch (...) {
         return -1;
     }
 }
@@ -149,7 +160,16 @@ la_int64_t la_seek_cb(struct archive*, void* client_data, la_int64_t offset, int
         if (target < 0 || static_cast<uint64_t>(target) > sz) return ARCHIVE_FATAL;
         ctx->cursor = static_cast<uint64_t>(target);
         return static_cast<la_int64_t>(ctx->cursor);
-    } catch (...) {
+    }
+	catch (const std::exception& ex) {
+		ctx->failed = true;
+		ctx->error_msg = ex.what();
+		if (ctx->verbose) {
+			std::cerr << "[libarchive_cb] error: " << ex.what() << "\n";
+		}
+		return ARCHIVE_FATAL;
+	}
+	catch (...) {
         return ARCHIVE_FATAL;
     }
 }
@@ -164,7 +184,16 @@ la_int64_t la_skip_cb(struct archive*, void* client_data, la_int64_t request) {
         uint64_t actual = std::min(req_u, sz - ctx->cursor);
         ctx->cursor += actual;
         return static_cast<la_int64_t>(actual);
-    } catch (...) {
+    }
+	catch (const std::exception& ex) {
+		ctx->failed = true;
+		ctx->error_msg = ex.what();
+		if (ctx->verbose) {
+			std::cerr << "[libarchive_cb] error: " << ex.what() << "\n";
+		}
+		return ARCHIVE_FATAL;
+	}
+	catch (...) {
         return ARCHIVE_FATAL;
     }
 }
@@ -232,6 +261,17 @@ std::vector<ArchiveEntryInfo> ArchiveEngine::list_entries() {
         }
     }
     archive_read_free(a);
+	if (actx.failed) {
+		last_error_ = "libarchive I/O failed at step list_entries: " + actx.error_msg;
+		if (reader_.verbose()) {
+			std::cerr << "[engine] " << last_error_ << "\n";
+		}
+	} else if (la_status != ARCHIVE_OK && la_status != ARCHIVE_EOF) {
+		last_error_ = std::string("libarchive read error: ") + archive_error_string(a);
+		if (reader_.verbose()) {
+			std::cerr << "[engine] " << last_error_ << "\n";
+		}
+	}
 #endif
 
     return out;
