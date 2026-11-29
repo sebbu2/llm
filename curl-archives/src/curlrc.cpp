@@ -122,9 +122,16 @@ void apply_option(const std::string& raw_opt, const std::string& val, CliConfig&
         CurlRcLoader::load_config_file(val, cfg);
 	} else if (opt == "v" || opt == "verbose") {
 		cfg.verbose = true;
+	} else if (opt == "A" || opt == "user-agent") {
+		cfg.user_agent = val;
     }
 }
 
+std::string build_default_user_agent() {
+    curl_version_info_data* ver = curl_version_info(CURLVERSION_NOW);
+    std::string curl_ver = (ver && ver->version) ? ver->version : "unknown";
+    return "curl/" + curl_ver + " curl-archives/" + CURL_ARCHIVES_VERSION;
+}
 } // namespace
 
 std::vector<std::string> CurlRcLoader::default_config_paths(bool) {
@@ -258,6 +265,8 @@ void CurlRcLoader::parse_args(int argc, char** argv, CliConfig& cfg) {
             cfg.ssl_no_revoke = true;
 		} else if (arg == "--verbose" || arg == "-v") {
 			cfg.verbose = true;
+		} else if (arg == "--user-agent" || arg == "-A") {
+			cfg.user_agent = take_next(arg);
         } else if (!arg.empty() && arg[0] != '-') {
             cfg.url = arg;
         }
@@ -342,6 +351,9 @@ void CurlRcLoader::apply_to_handle(CURL* curl, const CliConfig& cfg) {
 	if (cfg.verbose) {
 		curl_easy_setopt(curl, CURLOPT_VERBOSE, 1L);
 	}
+
+	std::string ua = cfg.user_agent.empty() ? build_default_user_agent() : cfg.user_agent;
+	curl_easy_setopt(curl, CURLOPT_USERAGENT, ua.c_str());
 
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
 }

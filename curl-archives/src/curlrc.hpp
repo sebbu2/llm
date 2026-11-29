@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#define CURL_ARCHIVES_VERSION "0.1.0"
+
 struct CliConfig {
     bool disable_default_rc = false;
     bool insecure = false;
@@ -15,6 +17,7 @@ struct CliConfig {
 
     long http_version = CURL_HTTP_VERSION_NONE;
     std::string url;
+	std::string user_agent;
     std::string cookie;
     std::string cookie_jar;
     std::string cacert;

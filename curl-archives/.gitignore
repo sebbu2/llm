@@ -4,4 +4,6 @@ CMakeCache.txt
 CMakeFiles/
 build.ninja
 cmake_install.cmake
+*.exe
+*.log
 
