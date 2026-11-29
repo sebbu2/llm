@@ -153,6 +153,21 @@ la_int64_t la_seek_cb(struct archive*, void* client_data, la_int64_t offset, int
         return ARCHIVE_FATAL;
     }
 }
+
+la_int64_t la_skip_cb(struct archive*, void* client_data, la_int64_t request) {
+    auto* ctx = static_cast<ArchiveHttpCtx*>(client_data);
+    try {
+        if (request <= 0) return 0;
+        uint64_t sz = ctx->reader->size();
+        uint64_t req_u = static_cast<uint64_t>(request);
+        if (ctx->cursor >= sz) return 0;
+        uint64_t actual = std::min(req_u, sz - ctx->cursor);
+        ctx->cursor += actual;
+        return static_cast<la_int64_t>(actual);
+    } catch (...) {
+        return ARCHIVE_FATAL;
+    }
+}
 #endif
 
 } // namespace
@@ -201,7 +216,8 @@ std::vector<ArchiveEntryInfo> ArchiveEngine::list_entries() {
     archive_read_set_seek_callback(a, la_seek_cb);
     archive_read_set_callback_data(a, &actx);
 
-    if (archive_read_open2(a, &actx, nullptr, la_read_cb, la_seek_cb, nullptr) == ARCHIVE_OK) {
+	archive_read_set_skip_callback(a, la_skip_cb);
+	if (archive_read_open1(a) == ARCHIVE_OK) {
         struct archive_entry* entry = nullptr;
         while (archive_read_next_header(a, &entry) == ARCHIVE_OK) {
             const char* p = archive_entry_pathname(entry);
@@ -303,8 +319,9 @@ std::vector<uint8_t> ArchiveEngine::extract_entry(const std::string& entry_path)
     archive_read_set_read_callback(a, la_read_cb);
     archive_read_set_seek_callback(a, la_seek_cb);
     archive_read_set_callback_data(a, &actx);
-
-    if (archive_read_open2(a, &actx, nullptr, la_read_cb, la_seek_cb, nullptr) == ARCHIVE_OK) {
+	
+	archive_read_set_skip_callback(a, la_skip_cb);
+	if (archive_read_open1(a) == ARCHIVE_OK) {
         struct archive_entry* entry = nullptr;
         while (archive_read_next_header(a, &entry) == ARCHIVE_OK) {
             const char* p = archive_entry_pathname(entry);
