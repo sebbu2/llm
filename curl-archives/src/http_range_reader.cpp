@@ -1,5 +1,6 @@
 #include "http_range_reader.hpp"
 
+#include <iostream>
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -117,7 +118,7 @@ RangeResult HttpRangeReader::perform_range_request(const std::string& range_spec
         curl_slist_free_all(headers);
         curl_easy_cleanup(curl);
 
-		last_http_code = http_code;
+		last_http_code_ = http_code;
 		if (base_cfg_.verbose) {
 			std::cerr << "[http_range] curl_code=" << static_cast<int>(res)
 					  << " (" << curl_easy_strerror(res) << ")"

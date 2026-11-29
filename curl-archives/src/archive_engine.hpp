@@ -24,4 +24,5 @@ public:
 private:
     HttpRangeReader& reader_;
     const SeekIndex* index_;
+	std::string last_error_;
 };
