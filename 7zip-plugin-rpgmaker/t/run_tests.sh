@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 LIBS=""
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) LIBS="-loleaut32 -lole32 -luuid";; esac
 CXX="g++ -std=c++17 -O1 -DHAS_SEVENZIP_SDK=0 -Icompat -Isrc"
-SRC="src/RgssContainer.cpp src/RpgCrypto.cpp src/MarshalJson.cpp"
+SRC="src/RgssContainer.cpp src/RpgCrypto.cpp src/MarshalJson.cpp src/LzString.cpp src/SaveCodec.cpp src/SaveHandler.cpp"
 
 python3 t/ref.py
 $CXX t/harness.cpp $SRC src/DllMain.cpp src/ArchiveHandler.cpp -o t/h $LIBS
@@ -35,4 +35,17 @@ python3 t/zlib_test.py | tail -1
 # Container level: JSON siblings, edits, errors, deletions, Scripts
 $CXX t/container_test.cpp $SRC -o t/ctest $LIBS
 python3 t/container_test.py | tail -1
-rm -f t/zlib_test t/zlib_test.exe t/h t/h.exe t/mjtool t/mjtool.exe t/ctest t/ctest.exe t/out_* t/a?.rgss* t/a2v2.rgss2a t/c3*.rgss3a t/mjtool_user*
+# Save files (.rpgsave / .rmmzsave / .rxdata .rvdata .rvdata2).
+# These tests use node to run a literal JavaScript transcription of lz-string as an independent reference.
+if command -v node >/dev/null 2>&1; then
+    $CXX t/lztool.cpp src/LzString.cpp -o t/lztool
+    python3 t/lz_test.py
+    $CXX t/savetool.cpp src/SaveCodec.cpp src/LzString.cpp src/MarshalJson.cpp src/RpgCrypto.cpp -o t/savetool
+    python3 t/save_test.py | tail -1
+    $CXX t/handler_test.cpp $SRC src/ArchiveHandler.cpp src/DllMain.cpp -o t/handler_test $LIBS
+    python3 t/handler_test.py | tail -1
+else
+    echo "node not found: skipping the save-file tests (they need node as a reference implementation)"
+fi
+
+rm -f t/lztool t/lztool.exe t/savetool t/savetool.exe t/handler_test t/handler_test.exe t/zlib_test t/zlib_test.exe t/h t/h.exe t/mjtool t/mjtool.exe t/ctest t/ctest.exe t/out_* t/a?.rgss* t/a2v2.rgss2a t/c3*.rgss3a t/mjtool_user*

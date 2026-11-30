@@ -14,7 +14,8 @@ int main(int argc,char**argv){
       std::wstring w(v.bstrVal); std::string s(w.begin(),w.end());
       PROPVARIANT e{}; GetHandlerProperty2(i,kHandlerPropExtension,&e); std::wstring we(e.bstrVal);
       PROPVARIANT g{}; GetHandlerProperty2(i,kHandlerPropSignature,&g); const unsigned char*sg=(const unsigned char*)g.bstrVal;
-      printf("  %s ext=%s sig=%c%c%c%c%c%c %02x %02x\n",s.c_str(),std::string(we.begin(),we.end()).c_str(),sg[0],sg[1],sg[2],sg[3],sg[4],sg[5],sg[6],sg[7]);}
+      if(sg) printf("  %s ext=%s sig=%c%c%c%c%c%c %02x %02x\n",s.c_str(),std::string(we.begin(),we.end()).c_str(),sg[0],sg[1],sg[2],sg[3],sg[4],sg[5],sg[6],sg[7]);
+      else printf("  %s ext=%s (no signature)\n",s.c_str(),std::string(we.begin(),we.end()).c_str());}
     return 0;}
   auto in=rd(argv[1]); RgssVersion v=(RgssVersion)atoi(argv[2]);
   RgssContainer c; bool ok=c.ParseFromBytes(in.data(),in.size(),v,0);

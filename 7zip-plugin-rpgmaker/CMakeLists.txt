@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(7zip_rpgmaker_plugin VERSION 1.1.0 LANGUAGES CXX)
+project(7zip_rpgmaker_plugin VERSION 1.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,6 +40,12 @@ add_library(rpgmaker7z SHARED
     src/RpgCrypto.cpp
     src/MarshalJson.h
     src/MarshalJson.cpp
+    src/LzString.h
+    src/LzString.cpp
+    src/SaveCodec.h
+    src/SaveCodec.cpp
+    src/SaveHandler.h
+    src/SaveHandler.cpp
     src/RgssContainer.h
     src/RgssContainer.cpp
     src/ArchiveHandler.h

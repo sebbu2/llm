@@ -22,6 +22,8 @@ namespace RpgMakerPlugin {
 //   Table/Color/Tone/Rect      -> {"$user": "Table", "dim": 2, ...}  (decoded)
 //   shared references          -> {"$id": n, ...} on first use, {"$ref": n} afterwards
 // The document is wrapped as {"$marshal": "4.8", "$strings": "utf8|plain", "$root": ...}.
+// Files holding several consecutive Marshal.dump documents (RPG Maker save files) use "$roots": [doc1, doc2, ...]
+// instead of "$root"; ids ($id/$ref) are local to each document.
 class MarshalJson {
 public:
     // Returns false (and fills err) if the data uses something unsupported.
@@ -29,6 +31,8 @@ public:
     // Returns false (and fills err) on malformed JSON or unresolvable references.
     // zlibLevel is used for {"$zlib": "..."} strings (Scripts.*).
     static bool JsonToMarshal(const std::string& json, std::vector<uint8_t>& marshalOut, std::string* err = nullptr, int zlibLevel = 6);
+    // True if the text is syntactically valid JSON (any document).
+    static bool IsValidJson(const std::string& json);
     // True if the text is a JSON document produced by MarshalToJson (has a "$marshal" member).
     static bool IsMarshalJsonDocument(const std::string& json);
 };

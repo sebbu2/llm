@@ -1378,27 +1378,54 @@ struct Importer {
 
 bool MarshalJson::MarshalToJson(const std::vector<uint8_t>& marshal, std::string& jsonOut, std::string* err) {
     try {
-        if (marshal.size() < 3 || marshal[0] != 4 || marshal[1] != 8) fail("not Ruby Marshal 4.8 data");
-        Reader r{marshal.data() + 2, marshal.size() - 2};
-        NP root = r.parse();
-        if (r.pos != r.n) fail("trailing data after root object");
+        // One or more consecutive Marshal.dump documents (RPG Maker XP/VX/Ace save files hold several);
+        // each has its own symbol and object tables.
+        std::vector<NP> roots;
+        size_t pos = 0;
+        while (pos < marshal.size()) {
+            if (marshal.size() - pos < 3 || marshal[pos] != 4 || marshal[pos + 1] != 8) {
+                fail(roots.empty() ? "not Ruby Marshal 4.8 data"
+                                   : "data after Marshal document #" + std::to_string(roots.size()) + " is not another Marshal document");
+            }
+            Reader r{marshal.data() + pos + 2, marshal.size() - pos - 2};
+            roots.push_back(r.parse());
+            pos += 2 + r.pos;
+        }
+        if (roots.empty()) fail("not Ruby Marshal 4.8 data");
 
-        MarkScripts(*root);
+        if (roots.size() == 1) MarkScripts(*roots[0]);
         size_t utf8 = 0, plain = 0;
-        CountStrings(*root, utf8, plain);
+        for (const auto& root : roots) CountStrings(*root, utf8, plain);
         Exporter ex;
         ex.defUtf8 = (utf8 >= plain);
 
         JV doc = JV::obj();
         doc.put("$marshal", JV::str("4.8"));
         doc.put("$strings", JV::str(ex.defUtf8 ? "utf8" : "plain"));
-        doc.put("$root", ex.ToJ(*root));
+        if (roots.size() == 1) {
+            doc.put("$root", ex.ToJ(*roots[0]));
+        } else {
+            JV list = JV::arr();
+            for (const auto& root : roots) list.a.push_back(ex.ToJ(*root));
+            doc.put("$roots", std::move(list));
+        }
         jsonOut.clear();
         Dump(doc, 0, jsonOut);
         jsonOut.push_back('\n');
         return true;
     } catch (const std::exception& e) {
         if (err) *err = e.what();
+        return false;
+    }
+}
+
+bool MarshalJson::IsValidJson(const std::string& json) {
+    try {
+        JParser jp(json);
+        jp.value();
+        jp.ws();
+        return jp.i == json.size();
+    } catch (...) {
         return false;
     }
 }
@@ -1435,6 +1462,21 @@ bool MarshalJson::JsonToMarshal(const std::string& json, std::vector<uint8_t>& m
                 if (m == "utf8") im.defUtf8 = true;
                 else if (m == "plain") im.defUtf8 = false;
                 else fail("$strings must be \"utf8\" or \"plain\"");
+            }
+            if (const JV* many = doc.find("$roots")) {
+                if (doc.find("$root")) fail("use either $root or $roots, not both");
+                if (many->t != JV::Arr || many->a.empty()) fail("$roots must be a non-empty array");
+                std::string all;
+                for (const auto& item : many->a) {
+                    NP node = im.FromJ(item);
+                    Writer w; // fresh symbol/object tables for every document
+                    w.out.push_back('\x04');
+                    w.out.push_back('\x08');
+                    w.write(*node);
+                    all += w.out;
+                }
+                marshalOut.assign(all.begin(), all.end());
+                return true;
             }
             root = doc.find("$root");
             if (!root) fail("missing $root");

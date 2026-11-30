@@ -148,6 +148,24 @@ b.obj("Bar", 1); b.sym("@s"); b.link(idx)
 d = check("object sharing", b.bytes())
 if d: assert d["$root"][1]["@s"] == {"$ref": d["$root"][0]["@s"]["$id"]}
 
+# ---- several consecutive Marshal.dump documents (RPG Maker save files) ----
+def doc_with_sharing(tag):
+    b = B(); b.arr(3)
+    b.obj("Game_System", 1); b.sym("@tag"); idx = b.str(tag)
+    b.link(idx)                                  # object link, local to this document
+    b.sym("note")                                # symbol table restarts per document
+    return b.bytes()
+two = doc_with_sharing("one") + doc_with_sharing("two")
+d = check("two documents (own symbol/object tables)", two)
+if d:
+    assert "$roots" in d and len(d["$roots"]) == 2 and "$root" not in d
+    assert d["$roots"][1][0]["@tag"]["$id"] == 2 and d["$roots"][1][1] == {"$ref": 2}
+three = doc_with_sharing("a") + (H + b"i" + L(7)) + (H + b"0")
+check("three documents (object, integer, nil)", three)
+out, err = run("tojson", doc_with_sharing("x") + b"garbage")
+if out is not None: print("FAIL garbage after a document accepted"); fails += 1
+else: print("ok   garbage after a document ->", err[:60])
+
 # ---- error handling ----
 for name, js in (("bad json", b"{"), ("dangling ref", b'{"$marshal":"4.8","$root":{"$ref":5}}'),
                  ("unknown key", b'{"$marshal":"4.8","$root":{"$wat":1}}')):

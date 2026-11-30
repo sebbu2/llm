@@ -6,4 +6,7 @@ build.ninja
 cmake_install.cmake
 *.exe
 *.log
+*.zip
+*.dll
+*.dll.a
 

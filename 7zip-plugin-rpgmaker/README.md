@@ -43,6 +43,27 @@ If no SDK path is found, CMake automatically falls back to `compat/7zip_compat.h
 
 `t/run_tests.sh` builds a standalone harness (no 7-Zip SDK needed) and checks parsing and serialization of RGSS1/2/3 against an independent Python reference (`t/ref.py`).
 
+## Save files
+
+Besides RGSS archives, the plugin opens RPG Maker **save files** as tiny archives. Each one lists the file itself and a readable JSON view:
+
+```
+Save1.rvdata2   the save, byte for byte
+Save1.json      its JSON conversion
+```
+
+| Format | Extensions | Content |
+|--------|------------|---------|
+| RPG Maker Save (RGSS) | `.rxdata` `.rvdata` `.rvdata2` | one or more consecutive Ruby Marshal documents (XP/VX/VX Ace) |
+| RPG Maker MV Save | `.rpgsave` | JSON compressed with `LZString.compressToBase64` |
+| RPG Maker MZ Save | `.rmmzsave` | JSON compressed with zlib (pako); both raw zlib bytes and base64 text are accepted |
+
+Updating the archive works both ways: replacing `Save1.json` converts it back into a save, replacing `Save1.rvdata2` swaps the file. If the JSON still means the same thing as the original, the original bytes are kept, so extracting `Save1.json` and adding it back gives an identical file. Invalid JSON aborts the update.
+
+* **RGSS saves** use the same JSON as the data files; because a save is several Marshal documents, the JSON has `"$roots": [...]` (one entry per document, `$id`/`$ref` are local to each). A save using Marshal constructs the converter does not know lists only the raw file.
+* **MV/MZ saves** are shown pretty-printed; numbers and strings are copied verbatim, and the JSON is minified again on the way back (the way `JSON.stringify` wrote it). MZ keeps the container form (raw zlib or base64) of the original; new archives created from a `.json` default to base64 + zlib. MZ output is a valid zlib stream but not byte-identical to pako's when the content was edited.
+* Saves have no reliable signature, so they are matched by extension. Standalone `.rxdata/.rvdata/.rvdata2` files are therefore also offered as archives.
+
 ## JSON format for `.rxdata` / `.rvdata` / `.rvdata2`
 
 The document is `{"$marshal": "4.8", "$strings": "utf8"|"plain", "$root": ...}`. `$strings` says which string encoding is written as a bare JSON string (VX/VX Ace data is UTF-8; XP data usually has no encoding flag).

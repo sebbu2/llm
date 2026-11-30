@@ -86,6 +86,7 @@ typedef int16_t Int16;
 
 enum {
     kpidPath = 3,
+    kpidName = 4,
     kpidIsDir = 4,
     kpidSize = 7,
     kpidPackSize = 8,
@@ -134,6 +135,11 @@ struct IOutStream : public ISequentialOutStream {
 struct IArchiveOpenCallback : public IUnknown {
     virtual HRESULT SetTotal(const UInt64* files, const UInt64* bytes) noexcept = 0;
     virtual HRESULT SetCompleted(const UInt64* files, const UInt64* bytes) noexcept = 0;
+};
+
+struct IArchiveOpenVolumeCallback : public IUnknown {
+    virtual HRESULT GetProperty(PROPID propID, PROPVARIANT* value) noexcept = 0;
+    virtual HRESULT GetStream(const wchar_t* name, IInStream** inStream) noexcept = 0;
 };
 
 struct IArchiveExtractCallback : public IUnknown {
