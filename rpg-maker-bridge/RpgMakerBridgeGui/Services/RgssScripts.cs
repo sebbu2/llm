@@ -103,16 +103,16 @@ RpgMakerBridge_Chunk(total, cursor, {{maxBytes}}) do |i|
 end
 """;
 
-    public static string BuildActorDetailPageQuery(int actorId, int ivarCursor, int maxBytes = 20_000) => $$"""
-{{HelpersPrelude}}
-actor_id = {{actorId}}
-ivar_cursor = {{ivarCursor}}
+public static string BuildActorDetailPageQuery(int actorId, int ivarCursor, int maxBytes = 20_000) => $$$"""
+{{{HelpersPrelude}}}
+actor_id = {{{actorId}}}
+ivar_cursor = {{{ivarCursor}}}
 a = ($game_actors && $game_actors[actor_id])
 if !a
   "{\"core\":{\"found\":false}}"
 else
   ivars = a.instance_variables.map(&:to_s)
-  chunk_json = RpgMakerBridge_Chunk(ivars.size, ivar_cursor, {{maxBytes}}) do |idx|
+  chunk_json = RpgMakerBridge_Chunk(ivars.size, ivar_cursor, {{{maxBytes}}}) do |idx|
     iv_name = ivars[idx]
     val = a.instance_variable_get(iv_name)
     { k: iv_name, v: (val.is_a?(Numeric) || val == true || val == false || val.nil?) ? val : val.inspect }

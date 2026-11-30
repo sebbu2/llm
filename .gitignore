@@ -2,6 +2,7 @@
 .ninja_log
 CMakeCache.txt
 CMakeFiles/
+CTestTestfile.cmake
 build.ninja
 cmake_install.cmake
 *.exe
@@ -9,4 +10,8 @@ cmake_install.cmake
 *.zip
 *.dll
 *.dll.a
+*.a
+build-*/
+bin/
+obj/
 
