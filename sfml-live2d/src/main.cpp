@@ -1,62 +1,188 @@
-#include "Live2DView.hpp"
+#include <GL/glew.h>
 #include <SFML/Graphics.hpp>
+#include <CubismFramework.hpp>
+#include "L2DModel.hpp"
 #include <algorithm>
-#include <cmath>
+#include <iostream>
 #include <optional>
+#include <fstream>
+#include <vector>
 
-int main() {
-    sf::ContextSettings settings;
-    settings.antialiasingLevel = 4;
-    settings.majorVersion = 3; settings.minorVersion = 3;
-    sf::RenderWindow window(sf::VideoMode({900u,600u}), "SFML + Live2D Cubism",
-        sf::Style::Default, sf::State::Windowed, settings);
-    window.setVerticalSyncEnabled(true);
-
-    sf::Texture texture;
-    const bool loaded = texture.loadFromFile("assets/player.png");
-    sf::Sprite sprite(texture);
-    if (loaded) {
-        const auto b = sprite.getLocalBounds();
-        const float scale = 64.f / std::max(b.size.x,b.size.y);
-        sprite.setScale({scale,scale}); sprite.setOrigin(b.size/2.f);
+namespace {
+std::ifstream OpenFileWithFallback(const std::string& filePath) {
+    std::ifstream file(filePath, std::ios::binary | std::ios::ate);
+    if (file.is_open()) {
+        return file;
     }
-    sf::RectangleShape fallback({54.f,54.f});
-    fallback.setOrigin({27.f,27.f}); fallback.setFillColor(sf::Color(90,190,130));
-    sf::Vector2f pos{220.f,300.f};
-    constexpr float speed = 260.f;
-    Live2DView live2d;
-    sf::Clock clock;
 
-    while (window.isOpen()) {
-        const float dt = std::min(clock.restart().asSeconds(),0.05f);
-        while (const std::optional event = window.pollEvent()) {
-            if (event->is<sf::Event::Closed>()) window.close();
-            if (const auto* e = event->getIf<sf::Event::Resized>()) {
-                sf::Vector2f s(static_cast<float>(e->size.x),static_cast<float>(e->size.y));
-                window.setView(sf::View(sf::FloatRect({0.f,0.f},s)));
-            }
+    constexpr const char* kPrefix = "FrameworkShaders/";
+    constexpr size_t kPrefixLen = 17; // strlen("FrameworkShaders/")
+    if (filePath.rfind(kPrefix, 0) == 0) {
+        std::string sdkShaderPath =
+            "D:/CubismSdkForNative-5-r.5/Framework/src/Rendering/OpenGL/Shaders/Standard/" +
+            filePath.substr(kPrefixLen);
+        std::ifstream sdkFile(sdkShaderPath, std::ios::binary | std::ios::ate);
+        if (sdkFile.is_open()) {
+            return sdkFile;
         }
-        sf::Vector2f d{};
-        if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Left)) d.x -= 1.f;
-        if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Right)) d.x += 1.f;
-        if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Up)) d.y -= 1.f;
-        if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Down)) d.y += 1.f;
-        if (d.x != 0.f || d.y != 0.f) {
-            const float n = std::sqrt(d.x*d.x+d.y*d.y);
-            d /= n; pos += d*speed*dt;
-        }
-        const auto size = window.getSize();
-        const float left = static_cast<float>(size.x)*0.52f;
-        pos.x = std::clamp(pos.x,28.f,std::max(28.f,left-28.f));
-        pos.y = std::clamp(pos.y,28.f,std::max(28.f,static_cast<float>(size.y)-28.f));
+    }
 
-        live2d.update(dt);
-        window.clear(sf::Color(18,20,29));
-        sf::RectangleShape leftPanel({left,static_cast<float>(size.y)});
-        leftPanel.setFillColor(sf::Color(35,39,52)); window.draw(leftPanel);
-        if (loaded) { sprite.setPosition(pos); window.draw(sprite); }
-        else { fallback.setPosition(pos); window.draw(fallback); }
-        live2d.draw(window);
-        window.display();
+    return std::ifstream{};
+}
+Csm::csmByte* LoadFileCallback(const std::string filePath, Csm::csmSizeInt* outSize) {
+    std::ifstream file = OpenFileWithFallback(filePath);
+    if (!file.is_open()) {
+        std::cerr << "[LoadFileCallback] Failed to open: " << filePath << "\n";
+        if (outSize) *outSize = 0;
+        return nullptr;
+    }
+
+    std::streamsize size = file.tellg();
+    file.seekg(0, std::ios::beg);
+
+    auto* buffer = new Csm::csmByte[static_cast<size_t>(size)];
+    if (!file.read(reinterpret_cast<char*>(buffer), size)) {
+        delete[] buffer;
+        if (outSize) *outSize = 0;
+        return nullptr;
+    }
+
+    if (outSize) {
+        *outSize = static_cast<Csm::csmSizeInt>(size);
+    }
+    return buffer;
+}
+void LogCallback(const Csm::csmChar* message) {
+    if (message) {
+        std::cout << message << std::endl;
     }
 }
+void ReleaseBytesCallback(Csm::csmByte* byteData) {
+    delete[] byteData;
+}
+} // namespace
+
+int main() {
+    const unsigned int WIDTH = 1280;
+    const unsigned int HEIGHT = 720;
+
+    // 1. Create SFML 3.1 Window with OpenGL Context
+    sf::ContextSettings settings;
+		settings.majorVersion = 3;
+		settings.minorVersion = 3;
+		settings.attributeFlags = sf::ContextSettings::Default;
+    settings.depthBits = 24;
+    settings.stencilBits = 8;
+
+    sf::RenderWindow window(
+        sf::VideoMode({WIDTH, HEIGHT}),
+        "SFML 3.1 + Live2D Cubism",
+        sf::Style::Default,
+        sf::State::Windowed,
+        settings
+    );
+    window.setVerticalSyncEnabled(true);
+    if (!window.setActive(true)) {
+        std::cerr << "Failed to activate OpenGL context\n";
+        return -1;
+    }
+
+    // 2. Initialize GLEW
+		glewExperimental = GL_TRUE;
+    if (glewInit() != GLEW_OK) {
+        std::cerr << "Failed to initialize GLEW\n";
+        return -1;
+    }
+		glGetError(); // clear any harmless GL_INVALID_ENUM generated by GLEW init
+
+    // 3. Initialize Live2D Cubism Framework
+L2DAllocator allocator;
+Csm::CubismFramework::Option option;
+option.LogFunction = LogCallback;
+option.LoadFileFunction = LoadFileCallback;
+option.ReleaseBytesFunction = ReleaseBytesCallback;
+Csm::CubismFramework::StartUp(&allocator, &option);
+Csm::CubismFramework::Initialize();
+
+    // 4. Load Live2D Model (Fixed on the right side)
+    L2DModel live2dModel;
+    //if (!live2dModel.LoadAssets("resources/Haru/", "Haru.model3.json")) {
+		if (!live2dModel.LoadAssets("resources/Haru/runtime/", "haru.model3.json")) {
+        std::cerr << "Failed to load Live2D model\n";
+        return -1;
+    }
+
+    // 5. Load SFML Sprite (Movable on the left side)
+    sf::Texture spriteTex;
+    if (!spriteTex.loadFromFile("resources/player.png")) {
+        sf::Image fallback({64u, 64u}, sf::Color::Cyan);
+        if (!spriteTex.loadFromImage(fallback)) {
+            std::cerr << "Failed to create fallback texture\n";
+            return -1;
+        }
+    }
+
+    sf::Sprite playerSprite(spriteTex);
+		playerSprite.setScale({0.25f, 0.25f});
+    playerSprite.setPosition({250.f, static_cast<float>(HEIGHT) / 2.f - 32.f});
+    const float moveSpeed = 300.f;
+
+    sf::Clock clock;
+
+    // 6. Main Loop
+    while (window.isOpen()) {
+        float dt = clock.restart().asSeconds();
+
+        while (const std::optional event = window.pollEvent()) {
+            if (event->is<sf::Event::Closed>()) {
+                window.close();
+            }
+						if (const auto* keyPressed = event->getIf<sf::Event::KeyPressed>()) {
+    						if (keyPressed->code == sf::Keyboard::Key::Escape) {
+        						window.close();
+						    }
+						}
+        }
+
+        // Move SFML sprite with arrow keys
+        sf::Vector2f movement(0.f, 0.f);
+        if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Left))  movement.x -= moveSpeed * dt;
+        if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Right)) movement.x += moveSpeed * dt;
+        if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Up))    movement.y -= moveSpeed * dt;
+        if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Down))  movement.y += moveSpeed * dt;
+
+        playerSprite.move(movement);
+
+        // Clamp sprite to the left half of the window
+				sf::Vector2f pos = playerSprite.getPosition();
+				sf::FloatRect bounds = playerSprite.getGlobalBounds();
+				float maxLeftSideX = std::max(0.f, (static_cast<float>(WIDTH) / 2.f) - bounds.size.x);
+				float maxBottomY   = std::max(0.f, static_cast<float>(HEIGHT) - bounds.size.y);
+
+				pos.x = std::clamp(pos.x, 0.f, maxLeftSideX);
+				pos.y = std::clamp(pos.y, 0.f, maxBottomY);
+				playerSprite.setPosition(pos);
+
+        // Update Live2D animation
+        live2dModel.Update(dt);
+
+        // Clear screen
+        glClearColor(0.15f, 0.17f, 0.22f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        // --- A. Render Live2D Model (Fixed on the right: X = +0.5 in NDC) ---
+        live2dModel.Draw(static_cast<int>(WIDTH), static_cast<int>(HEIGHT), 0.5f, -0.2f, 1.5f);
+
+        // --- B. Render SFML Sprite (Preserve OpenGL state around SFML draw) ---
+        window.pushGLStates();
+        window.draw(playerSprite);
+        window.popGLStates();
+
+        window.display();
+    }
+
+    // Cleanup Live2D
+    Csm::CubismFramework::Dispose();
+    return 0;
+}
+
