@@ -149,6 +149,18 @@ class RPGMakerAnalyzer:
                     # Party has Item: [8, itemId]
                     iid = int(params[1])
                     cond = Condition(f"Party has Item: {self._item_name(iid)}", [], [iid], [])
+                elif btype == 12 and len(params) >= 2:
+                    # Script condition: [12, script_expr]
+                    expr = str(params[1] or "").strip()
+                    req_items: list[int] = []
+                    for m in re.finditer(r"\$dataItems\[(\d+)\]", expr):
+                        req_items.append(int(m.group(1)))
+                    cond = Condition(
+                        f"Script: {expr}",
+                        [],
+                        req_items,
+                        [],
+                    )
 
                 if cond:
                     branch_stack.append((indent, cond))
