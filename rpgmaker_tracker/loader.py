@@ -119,6 +119,30 @@ def _decode_rpgmaker_save(raw_bytes: bytes, path: Path) -> dict[str, Any]:
     except Exception:
         pass
 
+    # 2b. UTF-8 text representing Latin-1 raw binary (e.g., zlib/gzip/deflate bytes)
+    try:
+        latin1_bytes = text_utf8.encode("latin-1")
+        parsed = _try_parse_json_text(latin1_bytes.decode("utf-8", errors="replace"))
+        if parsed is not None:
+            return parsed
+        try:
+            gunzipped = gzip.decompress(latin1_bytes).decode("utf-8", errors="replace")
+            parsed = _try_parse_json_text(gunzipped)
+            if parsed is not None:
+                return parsed
+        except Exception:
+            pass
+        for wbits in (zlib.MAX_WBITS, -zlib.MAX_WBITS, zlib.MAX_WBITS + 32):
+            try:
+                inflated = zlib.decompress(latin1_bytes, wbits).decode("utf-8", errors="replace")
+                parsed = _try_parse_json_text(inflated)
+                if parsed is not None:
+                    return parsed
+            except Exception:
+                pass
+    except UnicodeEncodeError:
+        pass
+
     # 3. Zlib / raw deflate
     for wbits in (zlib.MAX_WBITS, -zlib.MAX_WBITS, zlib.MAX_WBITS + 32):
         try:
