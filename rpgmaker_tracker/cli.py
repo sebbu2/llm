@@ -213,11 +213,28 @@ def main() -> None:
             print(f"=== {q.title} ({q.current_summary}) ===")
             for act in q.next_actions:
                 print(f"  Action: {act}")
+            seen_locs: set[tuple[Any, ...]] = set()
             for loc in q.related_locations:
-                print(
-                    f"  Writer: {loc['operation']} ({loc['trigger']}) @ "
-                    f"Map {loc['map_id']} ({loc['map_name']}) ({loc['x']}, {loc['y']}) — {loc['event_name']}"
+                sig = (
+                    loc.get("operation"),
+                    loc.get("trigger"),
+                    loc.get("map_id"),
+                    loc.get("event_id"),
+                    loc.get("event_name"),
+                    loc.get("x"),
+                    loc.get("y"),
                 )
+                if sig in seen_locs:
+                    continue
+                seen_locs.add(sig)
+                if loc.get("map_id") is None and loc.get("map_name") == "(Common)":
+                    loc_str = f"Common Event '{loc['event_name']}' [ID {loc['event_id']}]"
+                else:
+                    loc_str = (
+                        f"Map {loc['map_id']} ({loc['map_name']}) ({loc['x']}, {loc['y']}) — "
+                        f"{loc['event_name']} [ID {loc['event_id']}]"
+                    )
+                print(f"  Writer: {loc['operation']} ({loc['trigger']}) @ {loc_str}")
 
     elif args.command == "trace":
         if args.kind in ("quest", "plugin"):
