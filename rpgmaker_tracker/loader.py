@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 from datetime import datetime
+import gzip
 import json
 import os
 from pathlib import Path
@@ -9,10 +10,20 @@ import zlib
 from typing import Any
 
 from .models import SaveState
-from .rgss_marshal import decode_rgss_file
+
+try:
+    from .rgss_marshal import decode_rgss_file
+except ImportError:
+    decode_rgss_file = None  # type: ignore
 
 RGSS_DATA_EXTS = (".rvdata2", ".rvdata", ".rxdata")
 RGSS_SAVE_EXTS = {".rvsave"}
+META_SAVE_NAMES = {
+    "global.rpgsave",
+    "config.rpgsave",
+    "global.rmmzsave",
+    "config.rmmzsave",
+}
 
 
 def detect_engine(data_dir: Path) -> str:
@@ -27,7 +38,7 @@ def detect_engine(data_dir: Path) -> str:
 
 def find_data_dir(root: Path) -> Path:
     """Locate RPG Maker data directory across MV/MZ and XP/VX/VX Ace."""
-    candidates = [root / "Data", root / "data", root / "www" / "data"]
+    candidates = [root / "Data", root / "data", root / "www" / "data", root / "www" / "Data"]
     for c in candidates:
         if (c / "System.json").exists():
             return c
@@ -40,54 +51,143 @@ def find_data_dir(root: Path) -> Path:
 
 
 def find_latest_save(root: Path) -> Path | None:
-    """Return the most recently modified save file across MV/MZ and XP/VX/VX Ace."""
-    save_dirs = [root / "save", root / "Save", root / "www" / "save", root]
-    save_files: list[Path] = []
-    valid_exts = {".rmmzsave", ".rpgsave", ".rvsave", ".json"}
+    """Return the most recently modified save slot file."""
+    save_dirs = [root / "save", root / "Save", root / "www" / "save", root / "www" / "Save", root]
+    slot_files: list[Path] = []
+    meta_files: list[Path] = []
+    valid_exts = {".rmmzsave", ".rpgsave", ".rvsave", ".json", ".save"}
+
     for sdir in save_dirs:
-        if sdir.exists():
-            for p in sdir.iterdir():
-                if p.is_file() and p.suffix.lower() in valid_exts:
-                    save_files.append(p)
-    if not save_files:
+        if not sdir.exists():
+            continue
+        for p in sdir.iterdir():
+            if not p.is_file() or p.suffix.lower() not in valid_exts:
+                continue
+            if p.name.lower() in META_SAVE_NAMES:
+                meta_files.append(p)
+            else:
+                slot_files.append(p)
+
+    candidates = slot_files if slot_files else meta_files
+    if not candidates:
         return None
-    return max(save_files, key=lambda p: p.stat().st_mtime)
+    return max(candidates, key=lambda p: p.stat().st_mtime)
+
+
+def _try_parse_json_text(text: str | None) -> dict[str, Any] | None:
+    if not text:
+        return None
+    s = text.strip()
+    if not s:
+        return None
+    # Strip any leading/trailing garbage before/after outer braces if present
+    start = s.find("{")
+    end = s.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        candidate = s[start : end + 1]
+        try:
+            parsed = json.loads(candidate)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
+    return None
 
 
 def _decode_rpgmaker_save(raw_bytes: bytes, path: Path) -> dict[str, Any]:
     """Decode MV (.rpgsave), MZ (.rmmzsave), or RGSS (.rvsave) save payload."""
-    if path.suffix.lower() in RGSS_SAVE_EXTS:
+    if path.suffix.lower() in RGSS_SAVE_EXTS and decode_rgss_file is not None:
         obj = decode_rgss_file(path)
         return obj if isinstance(obj, dict) else {"raw": obj}
 
-    raw_text = raw_bytes.decode("utf-8", errors="replace").strip()
-    if raw_text.startswith("{"):
-        return json.loads(raw_text)
+    # 1. Direct JSON bytes
+    text_utf8 = raw_bytes.decode("utf-8", errors="replace")
+    parsed = _try_parse_json_text(text_utf8)
+    if parsed is not None:
+        return parsed
 
+    # 2. Gzip
     try:
-        decompressed = zlib.decompress(base64.b64decode(raw_text)).decode("utf-8")
-        return json.loads(decompressed)
+        gunzipped = gzip.decompress(raw_bytes).decode("utf-8", errors="replace")
+        parsed = _try_parse_json_text(gunzipped)
+        if parsed is not None:
+            return parsed
     except Exception:
         pass
 
+    # 3. Zlib / raw deflate
+    for wbits in (zlib.MAX_WBITS, -zlib.MAX_WBITS, zlib.MAX_WBITS + 32):
+        try:
+            inflated = zlib.decompress(raw_bytes, wbits).decode("utf-8", errors="replace")
+            parsed = _try_parse_json_text(inflated)
+            if parsed is not None:
+                return parsed
+        except Exception:
+            pass
+
+    # 4. Base64 -> zlib / JSON
+    stripped = text_utf8.strip()
+    try:
+        b64_bytes = base64.b64decode(stripped, validate=False)
+        parsed = _try_parse_json_text(b64_bytes.decode("utf-8", errors="replace"))
+        if parsed is not None:
+            return parsed
+        for wbits in (zlib.MAX_WBITS, -zlib.MAX_WBITS, zlib.MAX_WBITS + 32):
+            try:
+                inflated = zlib.decompress(b64_bytes, wbits).decode("utf-8", errors="replace")
+                parsed = _try_parse_json_text(inflated)
+                if parsed is not None:
+                    return parsed
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+    # 5. LZString (all standard encodings)
     try:
         import lzstring  # type: ignore
 
-        if hasattr(lzstring, "LZString"):
-            lz = lzstring.LZString()
-            for fn in ("decompressFromBase64", "decompress"):
-                if hasattr(lz, fn):
-                    out = getattr(lz, fn)(raw_text)
-                    if out:
-                        return json.loads(out)
+        lz = lzstring.LZString()
+        # Try UTF-16 string interpretation as well as UTF-8
+        variants = [stripped]
+        try:
+            utf16_str = raw_bytes.decode("utf-16-le", errors="ignore")
+            if utf16_str and utf16_str not in variants:
+                variants.append(utf16_str)
+        except Exception:
+            pass
+
+        methods = (
+            "decompressFromBase64",
+            "decompressFromUTF16",
+            "decompressFromEncodedURIComponent",
+            "decompress",
+        )
+        for text_var in variants:
+            for method_name in methods:
+                fn = getattr(lz, method_name, None)
+                if callable(fn):
+                    try:
+                        out = fn(text_var)
+                        parsed = _try_parse_json_text(out)
+                        if parsed is not None:
+                            return parsed
+                    except Exception:
+                        pass
     except Exception:
         pass
 
-    raise ValueError("Unable to decode save file format.")
+    preview_hex = raw_bytes[:24].hex(" ")
+    preview_ascii = "".join(chr(b) if 32 <= b < 127 else "." for b in raw_bytes[:32])
+    raise ValueError(
+        f"Unable to decode save file '{path.name}' ({len(raw_bytes)} bytes; "
+        f"head hex: {preview_hex}; ascii: {preview_ascii!r}). "
+        f"The game may use custom save encryption or compression."
+    )
 
 
 def _extract_rgss_switch_var_list(raw_obj: Any) -> dict[int, Any]:
-    """Normalize RGSS Game_Switches / Game_Variables (which often wrap @data)."""
+    """Normalize RGSS Game_Switches / Game_Variables."""
     if isinstance(raw_obj, dict):
         if "data" in raw_obj:
             return _extract_rgss_switch_var_list(raw_obj["data"])
@@ -109,15 +209,14 @@ def load_save_state(root: Path) -> SaveState | None:
 
     data = _decode_rpgmaker_save(save_path.read_bytes(), save_path)
 
-    # RGSS saves often store Game_System, Game_Switches, Game_Variables, Game_SelfSwitches, Game_Player
     switches_raw = (
         data.get("switches")
-        or data.get("system", {}).get("switches")
+        or (data.get("system", {}).get("switches") if isinstance(data.get("system"), dict) else None)
         or _extract_rgss_switch_var_list(data.get("switches") or data.get("game_switches"))
     )
     variables_raw = (
         data.get("variables")
-        or data.get("system", {}).get("variables")
+        or (data.get("system", {}).get("variables") if isinstance(data.get("system"), dict) else None)
         or _extract_rgss_switch_var_list(data.get("variables") or data.get("game_variables"))
     )
 
@@ -139,7 +238,6 @@ def load_save_state(root: Path) -> SaveState | None:
             if str(k).isdigit():
                 variables[int(k)] = v
 
-    # Self-switches: MV/MZ uses "mapId:eventId:A"; RGSS uses [map_id, event_id, "A"] or "mapId,eventId,A"
     self_switches: dict[str, bool] = {}
     ss_container = data.get("selfSwitches") or data.get("self_switches") or {}
     if isinstance(ss_container, dict):
@@ -200,13 +298,12 @@ def _read_asset(data_dir: Path, stem: str, default: Any) -> Any:
         return json.loads(json_p.read_text(encoding="utf-8"))
     for ext in RGSS_DATA_EXTS:
         rgss_p = data_dir / f"{stem}{ext}"
-        if rgss_p.exists():
+        if rgss_p.exists() and decode_rgss_file is not None:
             return decode_rgss_file(rgss_p)
     return default
 
 
 def _normalize_rgss_names(raw_names: Any) -> list[str]:
-    """RGSS System switches/variables can be a list or a Hash {id: name}."""
     if isinstance(raw_names, list):
         return [str(x or "") for x in raw_names]
     if isinstance(raw_names, dict):
@@ -253,9 +350,11 @@ def load_game_data(data_dir: Path) -> dict[str, Any]:
         num_part = p.stem.replace("Map", "")
         if num_part.isdigit():
             mid = int(num_part)
-            mobj = decode_rgss_file(p) if p.suffix.lower() in RGSS_DATA_EXTS else json.loads(p.read_text(encoding="utf-8"))
+            if p.suffix.lower() in RGSS_DATA_EXTS and decode_rgss_file is not None:
+                mobj = decode_rgss_file(p)
+            else:
+                mobj = json.loads(p.read_text(encoding="utf-8"))
             if isinstance(mobj, dict):
-                # Normalize RGSS events hash {event_id: RPG::Event} into a list
                 if isinstance(mobj.get("events"), dict):
                     ev_list: list[Any] = []
                     for eid_str, ev in mobj["events"].items():
