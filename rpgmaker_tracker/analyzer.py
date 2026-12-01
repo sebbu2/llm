@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import json
 from typing import Any
 
 from .models import Condition, QuestInfo, SaveState, StateKey, StateWriter
@@ -261,6 +262,49 @@ class RPGMakerAnalyzer:
                     trigger_hint,
                     current_conds,
                 )
+            
+            # Script / Continued Script (code 355 / 655)
+            elif code in (355, 655) and params:
+                script_line = str(params[0] or "").strip()
+                if script_line:
+                    req_items = [int(m.group(1)) for m in re.finditer(r"\$dataItems\[(\d+)\]", script_line)]
+                    if "objective" in script_line.lower() or "quest" in script_line.lower() or req_items:
+                        self._record_event_ref(
+                            f"script:{script_line}",
+                            source_type,
+                            map_id,
+                            map_name,
+                            event_id,
+                            event_name,
+                            x,
+                            y,
+                            page_index,
+                            idx,
+                            f"{trigger_hint} -> Script: {script_line}",
+                            list(current_conds),
+                        )
+
+            # RPG Maker MZ Plugin Command (code 357): [plugin_name, command_name, alias, args_dict]
+            elif code == 357 and len(params) >= 2:
+                plugin_name = str(params[0] or "")
+                cmd_name = str(params[1] or "")
+                cmd_args = params[3] if len(params) >= 4 and isinstance(params[3], dict) else {}
+                label = f"{plugin_name}:{cmd_name}"
+                if any(k in label.lower() for k in ("quest", "objective", "phone", "pkd", "visu")):
+                    self._record_event_ref(
+                        f"plugin:{label}",
+                        source_type,
+                        map_id,
+                        map_name,
+                        event_id,
+                        event_name,
+                        x,
+                        y,
+                        page_index,
+                        idx,
+                        f"{trigger_hint} -> Plugin {label} {json.dumps(cmd_args, ensure_ascii=False)}",
+                        list(current_conds),
+                    )
 
     def _record_event_ref(
         self,
