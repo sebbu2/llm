@@ -62,7 +62,7 @@ class QuestInfo:
 
 @dataclass
 class SaveState:
-    """Snapshot of relevant state from the most recent save file."""
+    """Snapshot of relevant state from the most recent save file + global/config files."""
 
     save_path: str
     timestamp: str
@@ -74,3 +74,5 @@ class SaveState:
     self_switches: dict[str, bool]  # "mapId:eventId:A" -> bool
     party_items: dict[int, int]       # itemId -> count
     actor_skills: dict[int, set[int]] # actorId -> set of skillIds
+    global_data: dict[str, Any] = field(default_factory=dict)
+    config_data: dict[str, Any] = field(default_factory=dict)

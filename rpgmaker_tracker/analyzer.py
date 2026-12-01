@@ -669,3 +669,19 @@ class RPGMakerAnalyzer:
             }
 
         return {"error": "Invalid target format. Use `common:<id>` or `map:<mapId>:<x>:<y>:<pageIndex>`."}
+
+    def _lookup_global_flag(self, key: str) -> Any:
+        """Search global_data and config_data for a matching flag/key if not in slot state."""
+        if not self.save:
+            return None
+        for blob in (self.save.global_data, self.save.config_data):
+            if not isinstance(blob, dict):
+                continue
+            if key in blob:
+                return blob[key]
+            # Common containers for seen events / persistent flags
+            for container_name in ("seenEvents", "seen_events", "persistent", "flags", "data"):
+                sub = blob.get(container_name)
+                if isinstance(sub, dict) and key in sub:
+                    return sub[key]
+        return None

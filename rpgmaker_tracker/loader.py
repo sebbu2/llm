@@ -50,11 +50,12 @@ def find_data_dir(root: Path) -> Path:
     )
 
 
-def find_latest_save(root: Path) -> Path | None:
-    """Return the most recently modified save slot file."""
+def find_save_files(root: Path) -> tuple[Path | None, Path | None, Path | None]:
+    """Return (latest_slot_save, global_save, config_save)."""
     save_dirs = [root / "save", root / "Save", root / "www" / "save", root / "www" / "Save", root]
     slot_files: list[Path] = []
-    meta_files: list[Path] = []
+    global_files: list[Path] = []
+    config_files: list[Path] = []
     valid_exts = {".rmmzsave", ".rpgsave", ".rvsave", ".json", ".save"}
 
     for sdir in save_dirs:
@@ -63,15 +64,18 @@ def find_latest_save(root: Path) -> Path | None:
         for p in sdir.iterdir():
             if not p.is_file() or p.suffix.lower() not in valid_exts:
                 continue
-            if p.name.lower() in META_SAVE_NAMES:
-                meta_files.append(p)
+            low = p.name.lower()
+            if low.startswith("global."):
+                global_files.append(p)
+            elif low.startswith("config."):
+                config_files.append(p)
             else:
                 slot_files.append(p)
 
-    candidates = slot_files if slot_files else meta_files
-    if not candidates:
-        return None
-    return max(candidates, key=lambda p: p.stat().st_mtime)
+    latest_slot = max(slot_files, key=lambda p: p.stat().st_mtime) if slot_files else None
+    latest_global = max(global_files, key=lambda p: p.stat().st_mtime) if global_files else None
+    latest_config = max(config_files, key=lambda p: p.stat().st_mtime) if config_files else None
+    return latest_slot, latest_global, latest_config
 
 
 def _try_parse_json_text(text: str | None) -> dict[str, Any] | None:
@@ -202,12 +206,48 @@ def _extract_rgss_switch_var_list(raw_obj: Any) -> dict[int, Any]:
 
 
 def load_save_state(root: Path) -> SaveState | None:
-    """Load the latest save file into a normalized SaveState."""
-    save_path = find_latest_save(root)
-    if save_path is None:
+    """Load the latest slot save plus global/config metadata into a normalized SaveState."""
+    save_path, global_path, config_path = find_save_files(root)
+    if save_path is None and global_path is None and config_path is None:
         return None
 
+    global_data: dict[str, Any] = {}
+    if global_path is not None:
+        try:
+            global_data = _decode_rpgmaker_save(global_path.read_bytes(), global_path)
+        except Exception:
+            global_data = {}
+
+    config_data: dict[str, Any] = {}
+    if config_path is not None:
+        try:
+            config_data = _decode_rpgmaker_save(config_path.read_bytes(), config_path)
+        except Exception:
+            config_data = {}
+
+    if save_path is None:
+        # No slot save yet, but global/config exist
+        ref_path = global_path or config_path
+        assert ref_path is not None
+        ts = datetime.fromtimestamp(os.path.getmtime(ref_path)).strftime("%Y-%m-%d %H:%M:%S")
+        return SaveState(
+            save_path=f"(none; metadata from {ref_path.name})",
+            timestamp=ts,
+            map_id=1,
+            player_x=0,
+            player_y=0,
+            switches={},
+            variables={},
+            self_switches={},
+            party_items={},
+            actor_skills={},
+            global_data=global_data,
+            config_data=config_data,
+        )
+
     data = _decode_rpgmaker_save(save_path.read_bytes(), save_path)
+    # ... existing slot extraction logic ...
+    # Pass global_data=global_data, config_data=config_data into SaveState(...)
 
     switches_raw = (
         data.get("switches")
