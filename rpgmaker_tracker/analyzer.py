@@ -709,31 +709,49 @@ class RPGMakerAnalyzer:
         self,
         target: StateKey,
         depth: int = 0,
-        max_depth: int = 8,
-        visited: set[StateKey] | None = None,
+        max_depth: int = 5,
+        max_writers_per_state: int = 12,
+        max_conds_per_writer: int = 8,
+        path: frozenset[StateKey] = frozenset(),
+        expanded: set[StateKey] | None = None,
     ) -> dict[str, Any]:
         """Recursively trace where `target` is modified and what conditions gate it."""
-        if visited is None:
-            visited = set()
+        if expanded is None:
+            expanded = set()
 
         cur_val = self._read_state_value(target)
+        in_cycle = target in path
+        already_seen = target in expanded
+
         node: dict[str, Any] = {
             "state": target.label(),
             "current_value": cur_val,
             "depth": depth,
             "writers": [],
-            "cycle": target in visited,
+            "cycle": in_cycle,
+            "deduplicated": already_seen and not in_cycle,
         }
-        if target in visited or depth >= max_depth:
+        if in_cycle or already_seen or depth >= max_depth:
             return node
 
-        next_visited = visited | {target}
-        for w in self.writers_by_state.get(target, []):
+        expanded.add(target)
+        next_path = path | {target}
+
+        writers = self.writers_by_state.get(target, [])
+        for w in writers[:max_writers_per_state]:
             cond_nodes: list[dict[str, Any]] = []
-            for c in w.conditions:
+            for c in w.conditions[:max_conds_per_writer]:
                 met = self._is_condition_met(c)
                 sub_traces = [
-                    self.trace_state_recursive(req_sk, depth + 1, max_depth, next_visited)
+                    self.trace_state_recursive(
+                        req_sk,
+                        depth=depth + 1,
+                        max_depth=max_depth,
+                        max_writers_per_state=max_writers_per_state,
+                        max_conds_per_writer=max_conds_per_writer,
+                        path=next_path,
+                        expanded=expanded,
+                    )
                     for req_sk, _ in c.required_states
                 ]
                 cond_nodes.append(
@@ -760,6 +778,9 @@ class RPGMakerAnalyzer:
                     "conditions": cond_nodes,
                 }
             )
+
+        if len(writers) > max_writers_per_state:
+            node["truncated_writers"] = len(writers) - max_writers_per_state
         return node
 
     def inspect_target(self, target_spec: str) -> dict[str, Any]:
@@ -783,6 +804,35 @@ class RPGMakerAnalyzer:
                 if w.source_type == "common_event" and w.event_id == ce_id
             ]
             callers = self.event_index.get(f"common:{ce_id}", [])
+
+            steps: list[str] = [
+                f"Common Event #{ce_id} ({ce.get('name') or 'Unnamed'}) — {len(cmds)} commands."
+            ]
+            if callers:
+                for cl in callers[:10]:
+                    if cl["source_type"] == "map_event":
+                        steps.append(
+                            f"Triggered via {cl['trigger_hint']} at Map {cl['map_id']} ({cl['map_name']}) "
+                            f"@ ({cl['x']}, {cl['y']}) — '{cl['event_name']}' [ID {cl['event_id']}]"
+                        )
+                    else:
+                        steps.append(
+                            f"Triggered via {cl['trigger_hint']} — '{cl['event_name']}' [ID {cl['event_id']}]"
+                        )
+            else:
+                steps.append("Not directly called by a indexed event/item/skill (may run as Parallel/Autorun or via Script).")
+
+            for w in writers_in_ce:
+                cond_desc = ", ".join(c.description for c in w.conditions) if w.conditions else "no branch conditions"
+                steps.append(f"Modifies {w.target.label()} -> {w.operation} (under: {cond_desc})")
+                for c in w.conditions:
+                    met_str = "" if self.save is None else (" [MET]" if self._is_condition_met(c) else " [NOT MET]")
+                    steps.append(f"  Condition: {c.description}{met_str}")
+                    for iid in c.required_items:
+                        steps.append(f"    -> Obtain/carry item: {self._item_name(iid)}")
+                    for _, skid in c.required_skills:
+                        steps.append(f"    -> Ensure party/actor has skill: {self._skill_name(skid)}")
+
             return {
                 "target": f"Common Event #{ce_id} ({ce.get('name') or 'Unnamed'})",
                 "command_count": len(cmds),
@@ -795,6 +845,7 @@ class RPGMakerAnalyzer:
                     }
                     for w in writers_in_ce
                 ],
+                "how_to_fulfill": steps,
             }
 
         if parts[0] == "map" and len(parts) == 5:
