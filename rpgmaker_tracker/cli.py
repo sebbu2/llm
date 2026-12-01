@@ -40,7 +40,9 @@ def main() -> None:
 
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("status", help="Show latest save location and detected quests")
+    status_p = sub.add_parser("status", help="Show latest save location and detected quests")
+    status_p.add_argument("--all", action="store_true", help="Include unstarted/zero-state quest clusters")
+    
     sub.add_parser("quests", help="List detected quests and where to continue")
     sub.add_parser("discover", help="List named switches/variables, current map events, and save keys")
 
@@ -73,6 +75,12 @@ def main() -> None:
             "quest_count": len(quests),
             "quests": [q.__dict__ for q in quests],
         }
+        # Filtering active vs. all in status:
+        shown_quests = (
+            quests
+            if args.all
+            else [q for q in quests if not q.current_summary.startswith("Tracked states:")]
+        )
         if args.json:
             print(json.dumps(payload, indent=2, default=str))
             return
@@ -83,8 +91,8 @@ def main() -> None:
             print(f"Current Location: Map {save.map_id} ({mname}) at ({save.player_x}, {save.player_y})")
         else:
             print("Latest Save: None found (analyzing static game data only)")
-        print(f"Detected Quest Trackers: {len(quests)}")
-        for q in quests:
+        print(f"Detected Quest Trackers: {len(shown_quests)}")
+        for q in shown_quests:
             print(f"  * {q.title} — {q.current_summary}")
             for act in q.next_actions:
                 print(f"      -> {act}")

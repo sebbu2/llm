@@ -391,100 +391,228 @@ class RPGMakerAnalyzer:
                         [],
                     )
 
+    _QUEST_NAME_RE = re.compile(
+        r"\b(quest|mission|task|contract|bounty|objective|story|main|chapter|act|"
+        r"route|arc|ending|prologue|epilogue|stage|step|phase|fase|progress|plot|"
+        r"challenge|job|done|completed|finished|start|end|count|track)\b"
+        r"|(quest|mission|stage|phase|fase|progress|challenge|done|start|end|track)",
+        re.IGNORECASE,
+    )
+    _DONE_TOKEN_RE = re.compile(
+        r"(^|[^a-z])(done|completed|finished|end|ended|cleared|removed)([^a-z]|$)",
+        re.IGNORECASE,
+    )
+    _STRIP_SUFFIX_RE = re.compile(
+        r"(quest|mission|task|challenge|stage|step|phase|fase|progress|track|"
+        r"done|completed|finished|start|end|ended|count|trigger|event|job|loop|temp)"
+        r"[_-]?\d*$",
+        re.IGNORECASE,
+    )
+
+    def _state_raw_name(self, sk: StateKey) -> str:
+        if sk.kind == "switch":
+            idx = int(sk.key)
+            return self.switch_names[idx] if 0 <= idx < len(self.switch_names) else ""
+        if sk.kind == "variable":
+            idx = int(sk.key)
+            return self.variable_names[idx] if 0 <= idx < len(self.variable_names) else ""
+        return sk.label()
+
+    def _cluster_key_for_name(self, name: str) -> str:
+        """Derive a generic group stem from a switch/variable name."""
+        cleaned = re.sub(r"[^a-zA-Z0-9]+", " ", name).strip().lower()
+        if not cleaned:
+            return ""
+        # Strip trailing numbers
+        tokens = [t for t in cleaned.split() if not t.isdigit()]
+        if not tokens:
+            return cleaned
+        stem = "".join(tokens)
+        # Iteratively trim common progression suffixes to merge related flags/stages
+        prev = None
+        while prev != stem and len(stem) > 3:
+            prev = stem
+            stem = self._STRIP_SUFFIX_RE.sub("", stem)
+        return stem or "".join(tokens)
+
+    def _collect_conditioned_states(self) -> dict[StateKey, int]:
+        """Count how many times each StateKey is referenced in conditions."""
+        counts: dict[StateKey, int] = {}
+        for wlist in self.writers_by_state.values():
+            for w in wlist:
+                for c in w.conditions:
+                    for req_sk, _ in c.required_states:
+                        counts[req_sk] = counts.get(req_sk, 0) + 1
+        return counts
+
+    def _score_state_as_quest(self, sk: StateKey, cond_counts: dict[StateKey, int]) -> int:
+        if sk.kind == "self_switch":
+            return 0
+        name = self._state_raw_name(sk).strip()
+        if not name:
+            return 0
+
+        score = 0
+        if self._QUEST_NAME_RE.search(name):
+            score += 3
+
+        writer_count = len(self.writers_by_state.get(sk, []))
+        cond_count = cond_counts.get(sk, 0)
+        if writer_count > 0 and cond_count > 0:
+            score += 2
+        elif writer_count >= 2:
+            score += 1
+
+        # Penalize pure transient/UI/loop/camera-angle flags unless explicitly quest/stage named
+        if re.search(r"\b(loop|temp|tmp|angle|opacity|scale|peek|cam|menu|status|autosave)\b", name, re.IGNORECASE):
+            if not re.search(r"\b(quest|mission|stage|progress|challenge)\b", name, re.IGNORECASE):
+                score -= 3
+
+        return score
+
+    def _rank_writer_for_state(self, sk: StateKey, cur_val: Any, w: StateWriter) -> tuple[int, str]:
+        """Score how relevant a writer is right now given the current save state."""
+        score = 0
+        conds_met = all(self._is_condition_met(c) for c in w.conditions) if w.conditions else True
+        if conds_met:
+            score += 4
+
+        op_upper = w.operation.upper()
+        if sk.kind == "variable" and isinstance(cur_val, (int, float)):
+            if "ADD" in op_upper:
+                score += 3
+            elif op_upper.startswith("SET "):
+                try:
+                    target_num = float(w.operation.split(" ", 1)[1])
+                    if target_num > cur_val:
+                        score += 3
+                    elif target_num == cur_val:
+                        score -= 1
+                except ValueError:
+                    pass
+        elif sk.kind == "switch":
+            if not bool(cur_val) and w.value is True:
+                score += 2
+
+        loc = (
+            f"Map {w.map_id} ({w.map_name}) at ({w.x}, {w.y}) — Event '{w.event_name}' [ID {w.event_id}]"
+            if w.source_type == "map_event"
+            else f"Common Event '{w.event_name}' [ID {w.event_id}]"
+        )
+        status_tag = " [conditions met]" if conds_met else ""
+        return score, f"[{sk.label()}] {w.trigger_hint} at {loc} -> {w.operation}{status_tag}"
+
     def detect_quests(self) -> list[QuestInfo]:
         """
-        Detect quest, story, route, and progression trackers from:
-        1. Switch/variable names matching story/quest/character/progression patterns
-        2. Variables/switches modified across multiple maps or gating multiple events
+        Generically detect quests/progression tracks by clustering related switches/variables
+        and ranking active/in-progress tracks while filtering out completed ones.
         """
-        # Broaden naming heuristic beyond just "quest"
-        tracker_pattern = re.compile(
-            r"(quest|stage|progress|eventprogress|phase|chapter|route|arc|ending|day|week)",
-            re.IGNORECASE,
-        )
-        tracker_pattern = re.compile(
-            r"\b(quest|mission|task|contract|bounty|objective|story|main|chapter|act|day|week|"
-            r"eventprogress|"
-            r"route|arc|ending|prologue|epilogue|stage|step|phase|progress|plot|event|scene)\b"
-            r"|^(q|ch|st|ev|sq|mq)[_\-\s#\d]",
-            re.IGNORECASE,
-        )
+        cond_counts = self._collect_conditioned_states()
+        clusters: dict[str, list[tuple[int, StateKey]]] = {}
 
-        candidate_states: list[StateKey] = []
-        seen: set[StateKey] = set()
+        all_candidate_keys: list[StateKey] = [
+            StateKey("switch", str(i)) for i in range(len(self.switch_names))
+        ] + [
+            StateKey("variable", str(i)) for i in range(len(self.variable_names))
+        ]
 
-        for idx, name in enumerate(self.switch_names):
-            if name and tracker_pattern.search(name):
-                sk = StateKey("switch", str(idx))
-                candidate_states.append(sk)
-                seen.add(sk)
-
-        for idx, name in enumerate(self.variable_names):
-            if name and tracker_pattern.search(name):
-                sk = StateKey("variable", str(idx))
-                candidate_states.append(sk)
-                seen.add(sk)
-
-        # Fallback: if few/no keyword matches, surface named switches/variables
-        # that are both written by events AND checked as conditions elsewhere
-        if len(candidate_states) < 3:
-            conditioned_states: set[StateKey] = set()
-            for wlist in self.writers_by_state.values():
-                for w in wlist:
-                    for c in w.conditions:
-                        for req_sk, _ in c.required_states:
-                            conditioned_states.add(req_sk)
-
-            for sk, wlist in self.writers_by_state.items():
-                if sk in seen or sk.kind == "self_switch":
-                    continue
-                if sk in conditioned_states and len(wlist) >= 1:
-                    # Only include if it has a non-empty name in System.json
-                    idx = int(sk.key)
-                    raw_name = (
-                        self.switch_names[idx]
-                        if sk.kind == "switch" and idx < len(self.switch_names)
-                        else self.variable_names[idx]
-                        if sk.kind == "variable" and idx < len(self.variable_names)
-                        else ""
-                    )
-                    if raw_name.strip():
-                        candidate_states.append(sk)
-                        seen.add(sk)
+        for sk in all_candidate_keys:
+            sc = self._score_state_as_quest(sk, cond_counts)
+            if sc < 3:
+                continue
+            raw_name = self._state_raw_name(sk)
+            ckey = self._cluster_key_for_name(raw_name) or f"{sk.kind}:{sk.key}"
+            clusters.setdefault(ckey, []).append((sc, sk))
 
         quests: list[QuestInfo] = []
-        for sk in candidate_states:
-            writers = self.writers_by_state.get(sk, [])
-            locs = [
-                {
-                    "map_id": w.map_id,
-                    "map_name": w.map_name,
-                    "event_id": w.event_id,
-                    "event_name": w.event_name,
-                    "x": w.x,
-                    "y": w.y,
-                    "operation": w.operation,
-                    "trigger": w.trigger_hint,
-                }
-                for w in writers
-            ]
-            current_val = self._read_state_value(sk)
-            actions = self._suggest_actions_for_state(sk, current_val)
-            label = (
-                f"Switch {self._switch_label(int(sk.key))}"
-                if sk.kind == "switch"
-                else f"Variable {self._var_label(int(sk.key))}"
+        for ckey, items in clusters.items():
+            items.sort(key=lambda pair: (-pair[0], pair[1].kind, int(pair[1].key)))
+            states = [sk for _, sk in items]
+            max_score = items[0][0]
+
+            active_parts: list[str] = []
+            has_non_default_value = False
+            has_done_flag_set = False
+            has_active_stage_or_progress = False
+
+            for sk in states:
+                val = self._read_state_value(sk)
+                rname = self._state_raw_name(sk)
+                is_done_name = bool(self._DONE_TOKEN_RE.search(rname))
+
+                if val not in (None, False, 0, ""):
+                    has_non_default_value = True
+                    active_parts.append(f"{sk.label()}={val!r}")
+                    if is_done_name:
+                        has_done_flag_set = True
+                    else:
+                        has_active_stage_or_progress = True
+
+            # Skip clusters that only have completion flags set and no active/ongoing stage
+            if has_done_flag_set and not has_active_stage_or_progress:
+                continue
+
+            # Keep clusters that either have active progress, strong quest naming (score >= 5),
+            # or multiple related progression states
+            if not has_non_default_value and max_score < 4 and len(states) < 2:
+                continue
+
+            ranked_actions: list[tuple[int, str]] = []
+            locs: list[dict[str, Any]] = []
+            for sk in states:
+                cur_val = self._read_state_value(sk)
+                for w in self.writers_by_state.get(sk, []):
+                    locs.append(
+                        {
+                            "map_id": w.map_id,
+                            "map_name": w.map_name,
+                            "event_id": w.event_id,
+                            "event_name": w.event_name,
+                            "x": w.x,
+                            "y": w.y,
+                            "operation": w.operation,
+                            "trigger": w.trigger_hint,
+                            "state": sk.label(),
+                        }
+                    )
+                    rscore, rtext = self._rank_writer_for_state(sk, cur_val, w)
+                    ranked_actions.append((rscore, rtext))
+
+            ranked_actions.sort(key=lambda t: -t[0])
+            dedup_actions: list[str] = []
+            for _, text in ranked_actions:
+                if text not in dedup_actions:
+                    dedup_actions.append(text)
+                if len(dedup_actions) >= 5:
+                    break
+
+            lead_name = self._state_raw_name(states[0]).strip() or ckey
+            title = f"{lead_name} ({ckey})" if lead_name.lower() != ckey else lead_name
+            summary = (
+                ", ".join(active_parts[:6])
+                if active_parts
+                else f"Tracked states: {', '.join(s.label() for s in states[:4])}"
             )
+
             quests.append(
                 QuestInfo(
-                    quest_id=f"{sk.kind}:{sk.key}",
-                    title=label,
-                    tracked_states=[sk],
-                    current_summary=f"Current value: {current_val!r}",
-                    next_actions=actions,
+                    quest_id=f"cluster:{ckey}",
+                    title=title,
+                    tracked_states=states,
+                    current_summary=summary,
+                    next_actions=dedup_actions,
                     related_locations=locs,
                 )
             )
+
+        # Sort active/progressed tracks ahead of unstarted ones
+        quests.sort(
+            key=lambda q: (
+                0 if "Current value:" not in q.current_summary and not q.current_summary.startswith("Tracked states:") else 1,
+                -len(q.tracked_states),
+                q.title.lower(),
+            )
+        )
         return quests
 
     def _read_state_value(self, sk: StateKey) -> Any:
@@ -510,18 +638,31 @@ class RPGMakerAnalyzer:
                     if isinstance(rhs, str) and rhs.startswith("Var[") and rhs.endswith("]")
                     else rhs
                 )
-                if op == "==" and not (cur == rhs_val):
-                    return False
-                if op == ">=" and not (cur >= rhs_val):
-                    return False
-                if op == "<=" and not (cur <= rhs_val):
-                    return False
-                if op == ">" and not (cur > rhs_val):
-                    return False
-                if op == "<" and not (cur < rhs_val):
-                    return False
-                if op == "!=" and not (cur != rhs_val):
-                    return False
+                if sk.kind == "variable" and cur is None and isinstance(rhs_val, (int, float)):
+                    cur = 0
+                if rhs_val is None and isinstance(cur, (int, float)):
+                    rhs_val = 0
+
+                if op == "==":
+                    if not (cur == rhs_val):
+                        return False
+                elif op == "!=":
+                    if not (cur != rhs_val):
+                        return False
+                else:
+                    # Ordered comparisons: coerce numeric strings if possible
+                    c_num = self._try_number(cur)
+                    r_num = self._try_number(rhs_val)
+                    if c_num is None or r_num is None:
+                        return False
+                    if op == ">=" and not (c_num >= r_num):
+                        return False
+                    if op == "<=" and not (c_num <= r_num):
+                        return False
+                    if op == ">" and not (c_num > r_num):
+                        return False
+                    if op == "<" and not (c_num < r_num):
+                        return False
             else:
                 if cur != req:
                     return False
@@ -536,6 +677,19 @@ class RPGMakerAnalyzer:
                 if not any(skid in sset for sset in self.save.actor_skills.values()):
                     return False
         return True
+
+    @staticmethod
+    def _try_number(val: Any) -> float | None:
+        if isinstance(val, bool) or val is None:
+            return None
+        if isinstance(val, (int, float)):
+            return float(val)
+        if isinstance(val, str):
+            try:
+                return float(val.strip())
+            except ValueError:
+                return None
+        return None
 
     def _suggest_actions_for_state(self, sk: StateKey, current_val: Any) -> list[str]:
         writers = self.writers_by_state.get(sk, [])
