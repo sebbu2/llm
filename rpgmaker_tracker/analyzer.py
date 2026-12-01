@@ -14,6 +14,22 @@ TRIGGER_NAMES = {
     4: "Parallel",
 }
 
+_SCRIPT_OBJ_RE = re.compile(
+    r"\b(reveal|complete|fail|hide|remove)_objective\s*\(\s*['\"]([^'\"]+)['\"]\s*(?:,\s*([^\)]*))?\)",
+    re.IGNORECASE,
+)
+
+_TEMPLATE_QUEST_KEYS = {
+    "Challenge_Plugin_Switches",
+    "Challenge_Plugin_Variables",
+    "Plugin_Tutorial_Description",
+    "Plugin_Tutorial_Difficulty",
+    "Plugin_Tutorial_Objectives",
+    "Plugin_Tutorial_Quote",
+    "Plugin_Tutorial_Rewards",
+    "Plugin_Tutorial_Subtext",
+    "Plugin_Tutorial_Title",
+}
 
 class RPGMakerAnalyzer:
     """Indexes RPG Maker commands, detects quests, and resolves state dependencies."""
@@ -33,6 +49,7 @@ class RPGMakerAnalyzer:
 
         self.writers_by_state: dict[StateKey, list[StateWriter]] = {}
         self.event_index: dict[str, list[dict[str, Any]]] = {}
+        self.event_refs = self.event_index
         self._index_all()
 
     def _switch_label(self, sid: int) -> str:
@@ -265,27 +282,24 @@ class RPGMakerAnalyzer:
             
             # Script / Continued Script (code 355 / 655)
             elif code in (355, 655) and params:
-                script_line = str(params[0] or "").strip()
-                if script_line:
-                    req_items = [int(m.group(1)) for m in re.finditer(r"\$dataItems\[(\d+)\]", script_line)]
-                    if "objective" in script_line.lower() or "quest" in script_line.lower() or req_items:
-                        self._record_event_ref(
-                            f"script:{script_line}",
-                            source_type,
-                            map_id,
-                            map_name,
-                            event_id,
-                            event_name,
-                            x,
-                            y,
-                            page_index,
-                            idx,
-                            f"{trigger_hint} -> Script: {script_line}",
-                            list(current_conds),
-                        )
+                self._record_script_quest_hooks(
+                    code,
+                    params,
+                    source_type,
+                    map_id,
+                    map_name,
+                    event_id,
+                    event_name,
+                    x,
+                    y,
+                    page_index,
+                    idx,
+                    trigger_hint,
+                    current_conds,
+                )
 
             # RPG Maker MZ Plugin Command (code 357)
-            if code == 357 and len(params) >= 2:
+            elif code == 357 and len(params) >= 2:
                 plugin_name = str(params[0] or "").strip()
                 cmd_name = str(params[1] or "").strip()
                 cmd_args = params[3] if len(params) >= 4 and isinstance(params[3], dict) else {}
@@ -1030,3 +1044,127 @@ class RPGMakerAnalyzer:
                 if isinstance(sub, dict) and key in sub:
                     return sub[key]
         return None
+
+    @staticmethod
+    def normalize_lookup_key(raw_key: str) -> list[str]:
+        """Return candidate lookup keys in priority order for a query string."""
+        k = (raw_key or "").strip()
+        if not k:
+            return []
+        if k.startswith(("quest:", "plugin:")):
+            return [k]
+        # Bare key: check exact match, then quest:<key>, then plugin:<key>
+        return [k, f"quest:{k}", f"plugin:{k}"]
+
+    def find_refs_for_query(self, query: str) -> tuple[str | None, list]:
+        """Resolve a query against indexed event_refs (exact or plugin prefix)."""
+        event_refs = getattr(self, "event_refs", {}) or {}
+        for candidate in self.normalize_lookup_key(query):
+            if candidate in event_refs:
+                return candidate, list(event_refs[candidate])
+
+        # Allow `plugin:VisuMZ_2_QuestSystem` to match all `plugin:VisuMZ_2_QuestSystem:<cmd>`
+        q = (query or "").strip()
+        if q.startswith("plugin:"):
+            prefix = q if q.endswith(":") else f"{q}:"
+            matched = []
+            for ref_key, refs in event_refs.items():
+                if ref_key == q or ref_key.startswith(prefix):
+                    matched.extend(refs)
+            if matched:
+                return q, matched
+
+        return None, []
+
+    def list_quest_keys(self, include_templates: bool = False) -> list[str]:
+        """Collect all VisuMZ_2_QuestSystem quest keys across common events and maps."""
+        keys: set[str] = set()
+        gd = getattr(self, "game_data", {}) or {}
+
+        all_lists = []
+        for ce in gd.get("common_events") or []:
+            if isinstance(ce, dict) and isinstance(ce.get("list"), list):
+                all_lists.append(ce["list"])
+        for m in (gd.get("maps") or {}).values():
+            if isinstance(m, dict):
+                for ev in m.get("events") or []:
+                    if isinstance(ev, dict):
+                        for p in ev.get("pages") or []:
+                            if isinstance(p, dict) and isinstance(p.get("list"), list):
+                                all_lists.append(p["list"])
+
+        for clist in all_lists:
+            for cmd in clist:
+                if not isinstance(cmd, dict) or cmd.get("code") != 357:
+                    continue
+                params = cmd.get("parameters") or []
+                if len(params) < 4 or params[0] != "VisuMZ_2_QuestSystem":
+                    continue
+                args = params[3]
+                if not isinstance(args, dict):
+                    continue
+                raw_keys = args.get("Keys:arraystr")
+                if isinstance(raw_keys, str) and raw_keys.strip():
+                    try:
+                        parsed = json.loads(raw_keys)
+                        if isinstance(parsed, list):
+                            for item in parsed:
+                                s = str(item).strip()
+                                if s:
+                                    keys.add(s)
+                    except Exception:
+                        keys.add(raw_keys.strip())
+
+        if not include_templates:
+            keys = {k for k in keys if k not in _TEMPLATE_QUEST_KEYS}
+        return sorted(keys, key=str.lower)
+
+    def _record_script_quest_hooks(
+        self,
+        code: int,
+        params: list,
+        source_type: str,
+        map_id,
+        map_name: str,
+        event_id,
+        event_name: str,
+        x,
+        y,
+        page_index,
+        idx: int,
+        trigger_hint: str,
+        current_conds: list,
+    ) -> None:
+        """Capture script calls (code 355/655) that manipulate quest objectives."""
+        if code not in (355, 655) or not params:
+            return
+        script_line = str(params[0] or "")
+        for match in _SCRIPT_OBJ_RE.finditer(script_line):
+            action = match.group(1).lower()
+            qk = match.group(2).strip()
+            extra_args = (match.group(3) or "").strip()
+            if not qk:
+                continue
+            status_map = {
+                "reveal": "show",
+                "complete": "complete",
+                "fail": "fail",
+                "hide": "remove",
+                "remove": "remove",
+            }
+            mapped_status = status_map.get(action, action)
+            detail = f"Script {action}_objective(args={extra_args or 'default'}) -> status={mapped_status}"
+            self._record_event_ref(
+                f"quest:{qk}",
+                source_type,
+                map_id,
+                map_name,
+                event_id,
+                event_name,
+                x,
+                y,
+                page_index,
+                idx,
+                f"{trigger_hint} -> {detail}",
+                list(current_conds),
+            )

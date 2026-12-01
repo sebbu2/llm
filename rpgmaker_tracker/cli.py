@@ -9,6 +9,39 @@ from .analyzer import RPGMakerAnalyzer
 from .loader import find_data_dir, load_game_data, load_save_state
 from .models import StateKey
 
+def format_ref_hit(hit) -> str:
+    """Format a recorded EventRef (dict, tuple, or object) cleanly for CLI output."""
+    if isinstance(hit, dict):
+        loc = hit.get("location") or f"M{hit.get('map_id')} EV{hit.get('event_id')} p{hit.get('page_index')} @{hit.get('idx')}"
+        summary = hit.get("summary") or hit.get("detail") or ""
+        conds = hit.get("cond_stack") or hit.get("conditions") or []
+    elif isinstance(hit, (tuple, list)):
+        loc = str(hit[0]) if len(hit) > 0 else "?"
+        summary = str(hit[1]) if len(hit) > 1 else ""
+        conds = hit[2] if len(hit) > 2 and isinstance(hit[2], (list, tuple)) else []
+    else:
+        loc = getattr(hit, "location", None) or (
+            f"{getattr(hit, 'source_type', '')} "
+            f"M{getattr(hit, 'map_id', '')} EV{getattr(hit, 'event_id', '')} "
+            f"p{getattr(hit, 'page_index', '')} @{getattr(hit, 'cmd_index', getattr(hit, 'idx', ''))}"
+        ).strip()
+        summary = getattr(hit, "summary", None) or getattr(hit, "detail", None) or str(hit)
+        conds = getattr(hit, "cond_stack", None) or getattr(hit, "conditions", None) or []
+
+    cond_str = " && ".join(str(c) for c in conds) if conds else "<unconditional>"
+    return f"  [{loc}] {summary}\n      conds: {cond_str}"
+
+
+def handle_trace_or_inspect(analyzer: RPGMakerAnalyzer, target: str) -> int:
+    matched_key, hits = analyzer.find_refs_for_query(target)
+    if not matched_key:
+        print(f"No references found for '{target}'.")
+        return 1
+
+    print(f"=== {matched_key} ({len(hits)} hit(s)) ===")
+    for h in hits:
+        print(format_ref_hit(h))
+    return 0
 
 def _print_trace(node: dict[str, Any], indent: int = 0) -> None:
     pad = "  " * indent
@@ -45,6 +78,7 @@ def main() -> None:
     
     sub.add_parser("quests", help="List detected quests and where to continue")
     sub.add_parser("discover", help="List named switches/variables, current map events, and save keys")
+    sub.add_parser("list-quests", help="List all VisuMZ_2_QuestSystem quest keys found in project events")
 
     trace_p = sub.add_parser("trace", help="Recursively trace a switch, variable, or self-switch")
     trace_p.add_argument("kind", choices=["switch", "variable", "self_switch"])
@@ -60,7 +94,15 @@ def main() -> None:
     save = load_save_state(root)
     analyzer = RPGMakerAnalyzer(game_data, save)
 
-    if args.command == "status":
+    if args.command == "list-quests":
+        qkeys = analyzer.list_quest_keys(include_templates=False)
+        if args.json:
+            print(json.dumps(qkeys, indent=2))
+        else:
+            for qk in qkeys:
+                print(qk)
+        return
+    elif args.command == "status":
         quests = analyzer.detect_quests()
         payload = {
             "save": None
@@ -156,7 +198,6 @@ def main() -> None:
                         f"  Event[{ev.get('id')}] {ev.get('name')!r} @ ({ev.get('x')}, {ev.get('y')}) "
                         f"({len(ev.get('pages') or [])} pages)"
                     )
-
 
 if __name__ == "__main__":
     main()
