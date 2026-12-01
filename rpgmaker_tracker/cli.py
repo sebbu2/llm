@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+from .analyzer import RPGMakerAnalyzer
+from .loader import find_data_dir, load_game_data, load_save_state
+from .models import StateKey
+
+
+def _print_trace(node: dict[str, Any], indent: int = 0) -> None:
+    pad = "  " * indent
+    val_str = f" (save={node['current_value']!r})" if node.get("current_value") is not None else ""
+    cycle_str = " [CYCLE]" if node.get("cycle") else ""
+    print(f"{pad}- {node['state']}{val_str}{cycle_str}")
+    for w in node.get("writers", []):
+        loc = (
+            f"Map {w['map_id']} ({w['map_name']}) @ ({w['x']}, {w['y']}) — {w['event_name']} [ID {w['event_id']}]"
+            if w["source_type"] == "map_event"
+            else f"Common Event '{w['event_name']}' [ID {w['event_id']}]"
+        )
+        print(f"{pad}  Writer: {w['operation']} via {w['trigger']} at {loc}")
+        for c in w.get("conditions", []):
+            met = "" if c.get("met_in_save") is None else (" [MET]" if c["met_in_save"] else " [UNMET]")
+            print(f"{pad}    Cond: {c['description']}{met}")
+            for item_name in c.get("required_items", []):
+                print(f"{pad}      Item required: {item_name}")
+            for skill_name in c.get("required_skills", []):
+                print(f"{pad}      Skill required: {skill_name}")
+            for sub in c.get("state_dependencies", []):
+                _print_trace(sub, indent + 4)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="RPG Maker quest & event dependency tracker")
+    parser.add_argument("--root", default=".", help="RPG Maker project root directory (default: .)")
+    parser.add_argument("--json", action="store_true", help="Output raw JSON")
+
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("status", help="Show latest save location and detected quests")
+    sub.add_parser("quests", help="List detected quests and where to continue")
+
+    trace_p = sub.add_parser("trace", help="Recursively trace a switch, variable, or self-switch")
+    trace_p.add_argument("kind", choices=["switch", "variable", "self_switch"])
+    trace_p.add_argument("key", help="Switch/Variable ID (e.g., 15) or Self-Switch (e.g., 3:7:A)")
+
+    insp_p = sub.add_parser("inspect", help="Inspect common:<id> or map:<mapId>:<x>:<y>:<pageIndex>")
+    insp_p.add_argument("target", help="e.g. common:12 or map:3:14:8:0")
+
+    args = parser.parse_args()
+    root = Path(args.root).resolve()
+    data_dir = find_data_dir(root)
+    game_data = load_game_data(data_dir)
+    save = load_save_state(root)
+    analyzer = RPGMakerAnalyzer(game_data, save)
+
+    if args.command == "status":
+        quests = analyzer.detect_quests()
+        payload = {
+            "save": None
+            if save is None
+            else {
+                "path": save.save_path,
+                "updated": save.timestamp,
+                "map_id": save.map_id,
+                "map_name": analyzer.map_names.get(save.map_id, f"Map {save.map_id}"),
+                "position": [save.player_x, save.player_y],
+            },
+            "quest_count": len(quests),
+            "quests": [q.__dict__ for q in quests],
+        }
+        if args.json:
+            print(json.dumps(payload, indent=2, default=str))
+            return
+
+        if save:
+            mname = analyzer.map_names.get(save.map_id, f"Map {save.map_id}")
+            print(f"Latest Save: {save.save_path} ({save.timestamp})")
+            print(f"Current Location: Map {save.map_id} ({mname}) at ({save.player_x}, {save.player_y})")
+        else:
+            print("Latest Save: None found (analyzing static game data only)")
+        print(f"Detected Quest Trackers: {len(quests)}")
+        for q in quests:
+            print(f"  * {q.title} — {q.current_summary}")
+            for act in q.next_actions:
+                print(f"      -> {act}")
+
+    elif args.command == "quests":
+        quests = analyzer.detect_quests()
+        if args.json:
+            print(json.dumps([q.__dict__ for q in quests], indent=2, default=str))
+            return
+        for q in quests:
+            print(f"=== {q.title} ({q.current_summary}) ===")
+            for act in q.next_actions:
+                print(f"  Action: {act}")
+            for loc in q.related_locations:
+                print(
+                    f"  Writer: {loc['operation']} ({loc['trigger']}) @ "
+                    f"Map {loc['map_id']} ({loc['map_name']}) ({loc['x']}, {loc['y']}) — {loc['event_name']}"
+                )
+
+    elif args.command == "trace":
+        sk = StateKey(args.kind, args.key)
+        tree = analyzer.trace_state_recursive(sk)
+        if args.json:
+            print(json.dumps(tree, indent=2, default=str))
+            return
+        _print_trace(tree)
+
+    elif args.command == "inspect":
+        info = analyzer.inspect_target(args.target)
+        if args.json:
+            print(json.dumps(info, indent=2, default=str))
+            return
+        if "error" in info:
+            print(f"Error: {info['error']}")
+            return
+        print(f"Target: {info['target']}")
+        if "trigger" in info:
+            print(f"Trigger: {info['trigger']} | Commands: {info['command_count']}")
+        for step in info.get("how_to_fulfill", []):
+            print(f"  {step}")
+
+
+if __name__ == "__main__":
+    main()
