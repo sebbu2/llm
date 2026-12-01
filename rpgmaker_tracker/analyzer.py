@@ -284,15 +284,18 @@ class RPGMakerAnalyzer:
                             list(current_conds),
                         )
 
-            # RPG Maker MZ Plugin Command (code 357): [plugin_name, command_name, alias, args_dict]
+            # RPG Maker MZ Plugin Command (code 357)
             elif code == 357 and len(params) >= 2:
                 plugin_name = str(params[0] or "")
                 cmd_name = str(params[1] or "")
                 cmd_args = params[3] if len(params) >= 4 and isinstance(params[3], dict) else {}
-                label = f"{plugin_name}:{cmd_name}"
-                if any(k in label.lower() for k in ("quest", "objective", "phone", "pkd", "visu")):
+                if plugin_name == "VisuMZ_2_QuestSystem":
+                    q_keys = cmd_args.get("Keys:arraystr", "")
+                    targets = cmd_args.get("TargetIDs:arrayeval", "")
+                    status = cmd_args.get("Status:str", "")
+                    summary = f"Quest {cmd_name}: keys={q_keys} targets={targets} status={status}"
                     self._record_event_ref(
-                        f"plugin:{label}",
+                        f"quest:{q_keys}",
                         source_type,
                         map_id,
                         map_name,
@@ -302,7 +305,7 @@ class RPGMakerAnalyzer:
                         y,
                         page_index,
                         idx,
-                        f"{trigger_hint} -> Plugin {label} {json.dumps(cmd_args, ensure_ascii=False)}",
+                        f"{trigger_hint} -> {summary}",
                         list(current_conds),
                     )
 
