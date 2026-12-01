@@ -399,7 +399,12 @@ class RPGMakerAnalyzer:
         """
         # Broaden naming heuristic beyond just "quest"
         tracker_pattern = re.compile(
+            r"(quest|stage|progress|eventprogress|phase|chapter|route|arc|ending|day|week)",
+            re.IGNORECASE,
+        )
+        tracker_pattern = re.compile(
             r"\b(quest|mission|task|contract|bounty|objective|story|main|chapter|act|day|week|"
+            r"eventprogress|"
             r"route|arc|ending|prologue|epilogue|stage|step|phase|progress|plot|event|scene)\b"
             r"|^(q|ch|st|ev|sq|mq)[_\-\s#\d]",
             re.IGNORECASE,

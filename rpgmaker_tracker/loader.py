@@ -228,6 +228,17 @@ def _extract_rgss_switch_var_list(raw_obj: Any) -> dict[int, Any]:
         return {idx: val for idx, val in enumerate(raw_obj)}
     return {}
 
+def _unwrap_data_array(container: Any) -> list[Any] | dict[Any, Any] | None:
+    """Unwrap RPG Maker MV/MZ/RGSS wrapper objects like {'@': 'Game_Switches', '_data': [...]}."""
+    if isinstance(container, list):
+        return container
+    if isinstance(container, dict):
+        if "_data" in container:
+            return _unwrap_data_array(container["_data"])
+        if "data" in container:
+            return _unwrap_data_array(container["data"])
+        return container
+    return None
 
 def load_save_state(root: Path) -> SaveState | None:
     """Load the latest slot save plus global/config metadata into a normalized SaveState."""
@@ -273,15 +284,19 @@ def load_save_state(root: Path) -> SaveState | None:
     # ... existing slot extraction logic ...
     # Pass global_data=global_data, config_data=config_data into SaveState(...)
 
+    sys_obj = data.get("system") if isinstance(data.get("system"), dict) else {}
+
     switches_raw = (
-        data.get("switches")
-        or (data.get("system", {}).get("switches") if isinstance(data.get("system"), dict) else None)
-        or _extract_rgss_switch_var_list(data.get("switches") or data.get("game_switches"))
+        _unwrap_data_array(data.get("switches"))
+        or _unwrap_data_array(sys_obj.get("_switches"))
+        or _unwrap_data_array(sys_obj.get("switches"))
+        or _extract_rgss_switch_var_list(data.get("game_switches"))
     )
     variables_raw = (
-        data.get("variables")
-        or (data.get("system", {}).get("variables") if isinstance(data.get("system"), dict) else None)
-        or _extract_rgss_switch_var_list(data.get("variables") or data.get("game_variables"))
+        _unwrap_data_array(data.get("variables"))
+        or _unwrap_data_array(sys_obj.get("_variables"))
+        or _unwrap_data_array(sys_obj.get("variables"))
+        or _extract_rgss_switch_var_list(data.get("game_variables"))
     )
 
     switches: dict[int, bool] = {}
@@ -305,7 +320,13 @@ def load_save_state(root: Path) -> SaveState | None:
     self_switches: dict[str, bool] = {}
     ss_container = data.get("selfSwitches") or data.get("self_switches") or {}
     if isinstance(ss_container, dict):
-        inner = ss_container.get("data") if isinstance(ss_container.get("data"), dict) else ss_container
+        inner = (
+            ss_container.get("_data")
+            if isinstance(ss_container.get("_data"), dict)
+            else ss_container.get("data")
+            if isinstance(ss_container.get("data"), dict)
+            else ss_container
+        )
         for k, v in inner.items():
             norm_k = str(k).replace(",", ":").replace("[", "").replace("]", "").replace(" ", "")
             self_switches[norm_k] = bool(v)
