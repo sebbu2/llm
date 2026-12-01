@@ -9,12 +9,33 @@ from .analyzer import RPGMakerAnalyzer
 from .loader import find_data_dir, load_game_data, load_save_state
 from .models import StateKey
 
-def format_ref_hit(hit) -> str:
-    """Format a recorded EventRef (dict, tuple, or object) cleanly for CLI output."""
+def _format_ref_location(hit: dict[str, Any]) -> str:
+    src = hit.get("source_type")
+    eid = hit.get("event_id")
+    ename = hit.get("event_name") or f"Event #{eid}"
+    pidx = hit.get("page_index")
+    cidx = hit.get("command_index", hit.get("idx", 0))
+
+    if src == "map_event":
+        mid = hit.get("map_id")
+        mname = hit.get("map_name") or f"Map {mid}"
+        x = hit.get("x")
+        y = hit.get("y")
+        page_part = f" p{pidx}" if pidx is not None else ""
+        return f"Map {mid} ({mname}) @ ({x}, {y}) — '{ename}' [ID {eid}]{page_part} @{cidx}"
+    if src == "common_event":
+        return f"Common Event '{ename}' [ID {eid}] @{cidx}"
+    if src in ("item", "skill"):
+        return f"{src.capitalize()} '{ename}' [ID {eid}] @{cidx}"
+    return hit.get("location") or f"{src or 'ref'}:{eid} @{cidx}"
+
+
+def format_ref_hit(hit: Any) -> str:
+    """Format a recorded event_index entry (dict, tuple, or object) cleanly for CLI output."""
     if isinstance(hit, dict):
-        loc = hit.get("location") or f"M{hit.get('map_id')} EV{hit.get('event_id')} p{hit.get('page_index')} @{hit.get('idx')}"
-        summary = hit.get("summary") or hit.get("detail") or ""
-        conds = hit.get("cond_stack") or hit.get("conditions") or []
+        loc = _format_ref_location(hit)
+        summary = hit.get("trigger_hint") or hit.get("summary") or hit.get("detail") or ""
+        conds = hit.get("conditions") or hit.get("cond_stack") or []
     elif isinstance(hit, (tuple, list)):
         loc = str(hit[0]) if len(hit) > 0 else "?"
         summary = str(hit[1]) if len(hit) > 1 else ""
@@ -25,18 +46,55 @@ def format_ref_hit(hit) -> str:
             f"M{getattr(hit, 'map_id', '')} EV{getattr(hit, 'event_id', '')} "
             f"p{getattr(hit, 'page_index', '')} @{getattr(hit, 'cmd_index', getattr(hit, 'idx', ''))}"
         ).strip()
-        summary = getattr(hit, "summary", None) or getattr(hit, "detail", None) or str(hit)
-        conds = getattr(hit, "cond_stack", None) or getattr(hit, "conditions", None) or []
+        summary = getattr(hit, "trigger_hint", None) or getattr(hit, "summary", None) or str(hit)
+        conds = getattr(hit, "conditions", None) or getattr(hit, "cond_stack", None) or []
 
-    cond_str = " && ".join(str(c) for c in conds) if conds else "<unconditional>"
+    cond_labels = [
+        getattr(c, "description", str(c)) for c in conds
+    ] if isinstance(conds, (list, tuple)) else []
+    cond_str = " && ".join(cond_labels) if cond_labels else "<unconditional>"
     return f"  [{loc}] {summary}\n      conds: {cond_str}"
 
 
-def handle_trace_or_inspect(analyzer: RPGMakerAnalyzer, target: str) -> int:
+def _serialize_ref_hit(hit: Any) -> Any:
+    if not isinstance(hit, dict):
+        return hit
+    out = dict(hit)
+    conds = out.get("conditions")
+    if isinstance(conds, list):
+        out["conditions"] = [
+            getattr(c, "description", str(c)) for c in conds
+        ]
+    return out
+
+
+def handle_trace_or_inspect(
+    analyzer: RPGMakerAnalyzer,
+    target: str,
+    as_json: bool = False,
+) -> int:
     matched_key, hits = analyzer.find_refs_for_query(target)
     if not matched_key:
-        print(f"No references found for '{target}'.")
+        if as_json:
+            print(json.dumps({"error": f"No references found for '{target}'."}, indent=2))
+        else:
+            print(f"No references found for '{target}'.")
         return 1
+
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "query": target,
+                    "matched_key": matched_key,
+                    "hit_count": len(hits),
+                    "hits": [_serialize_ref_hit(h) for h in hits],
+                },
+                indent=2,
+                default=str,
+            )
+        )
+        return 0
 
     print(f"=== {matched_key} ({len(hits)} hit(s)) ===")
     for h in hits:
@@ -80,12 +138,19 @@ def main() -> None:
     sub.add_parser("discover", help="List named switches/variables, current map events, and save keys")
     sub.add_parser("list-quests", help="List all VisuMZ_2_QuestSystem quest keys found in project events")
 
-    trace_p = sub.add_parser("trace", help="Recursively trace a switch, variable, or self-switch")
-    trace_p.add_argument("kind", choices=["switch", "variable", "self_switch"])
-    trace_p.add_argument("key", help="Switch/Variable ID (e.g., 15) or Self-Switch (e.g., 3:7:A)")
+    trace_p = sub.add_parser("trace", help="Recursively trace a state key, quest key, or plugin command")
+    trace_p.add_argument(
+        "kind",
+        choices=["switch", "variable", "self_switch", "quest", "plugin"],
+        help="Target kind: switch, variable, self_switch, quest (<key>), or plugin (<PluginName>[:<CmdName>])",
+    )
+    trace_p.add_argument(
+        "key",
+        help="ID (e.g., 15), Self-Switch (3:7:A), Quest key (exposure), or Plugin (<Name>[:<Cmd>])",
+    )
 
-    insp_p = sub.add_parser("inspect", help="Inspect common:<id> or map:<mapId>:<x>:<y>:<pageIndex>")
-    insp_p.add_argument("target", help="e.g. common:12 or map:3:14:8:0")
+    insp_p = sub.add_parser("inspect", help="Inspect common:<id>, map:<mapId>:<x>:<y>:<pageIndex>, quest:<key>, or plugin:<name>[:<cmd>]")
+    insp_p.add_argument("target", help="e.g. common:12, map:3:14:8:0, quest:exposure, or plugin:VisuMZ_2_QuestSystem:QuestObjectives")
 
     args = parser.parse_args()
     root = Path(args.root).resolve()
@@ -155,6 +220,10 @@ def main() -> None:
                 )
 
     elif args.command == "trace":
+        if args.kind in ("quest", "plugin"):
+            query = f"{args.kind}:{args.key}" if not args.key.startswith(f"{args.kind}:") else args.key
+            handle_trace_or_inspect(analyzer, query, as_json=args.json)
+            return
         sk = StateKey(args.kind, args.key)
         tree = analyzer.trace_state_recursive(sk)
         if args.json:
@@ -163,6 +232,9 @@ def main() -> None:
         _print_trace(tree)
 
     elif args.command == "inspect":
+        if args.target.startswith(("quest:", "plugin:")):
+            handle_trace_or_inspect(analyzer, args.target, as_json=args.json)
+            return
         info = analyzer.inspect_target(args.target)
         if args.json:
             print(json.dumps(info, indent=2, default=str))
@@ -175,6 +247,7 @@ def main() -> None:
             print(f"Trigger: {info['trigger']} | Commands: {info['command_count']}")
         for step in info.get("how_to_fulfill", []):
             print(f"  {step}")
+
     elif args.command == "discover":
         print("=== Named Switches ===")
         for i, name in enumerate(analyzer.switch_names):
