@@ -285,29 +285,58 @@ class RPGMakerAnalyzer:
                         )
 
             # RPG Maker MZ Plugin Command (code 357)
-            elif code == 357 and len(params) >= 2:
-                plugin_name = str(params[0] or "")
-                cmd_name = str(params[1] or "")
+            if code == 357 and len(params) >= 2:
+                plugin_name = str(params[0] or "").strip()
+                cmd_name = str(params[1] or "").strip()
                 cmd_args = params[3] if len(params) >= 4 and isinstance(params[3], dict) else {}
+
+                # 1) Generic plugin command index: plugin:<name>:<cmd>
+                plugin_key = f"plugin:{plugin_name}:{cmd_name}"
+                arg_preview = ", ".join(f"{k}={v}" for k, v in cmd_args.items())
+                self._record_event_ref(
+                    plugin_key,
+                    source_type,
+                    map_id,
+                    map_name,
+                    event_id,
+                    event_name,
+                    x,
+                    y,
+                    page_index,
+                    idx,
+                    f"{trigger_hint} -> {plugin_name}.{cmd_name}({arg_preview})",
+                    list(current_conds),
+                )
+
+                # 2) QuestSystem key index: quest:<key>
                 if plugin_name == "VisuMZ_2_QuestSystem":
-                    q_keys = cmd_args.get("Keys:arraystr", "")
+                    raw_keys = cmd_args.get("Keys:arraystr", "[]")
+                    try:
+                        keys = json.loads(raw_keys) if isinstance(raw_keys, str) else list(raw_keys or [])
+                    except Exception:
+                        keys = [str(raw_keys)] if raw_keys else []
+
                     targets = cmd_args.get("TargetIDs:arrayeval", "")
                     status = cmd_args.get("Status:str", "")
-                    summary = f"Quest {cmd_name}: keys={q_keys} targets={targets} status={status}"
-                    self._record_event_ref(
-                        f"quest:{q_keys}",
-                        source_type,
-                        map_id,
-                        map_name,
-                        event_id,
-                        event_name,
-                        x,
-                        y,
-                        page_index,
-                        idx,
-                        f"{trigger_hint} -> {summary}",
-                        list(current_conds),
-                    )
+                    detail = f"{cmd_name} (targets={targets}, status={status})"
+
+                    for qk in keys:
+                        qk_clean = str(qk).strip()
+                        if qk_clean:
+                            self._record_event_ref(
+                                f"quest:{qk_clean}",
+                                source_type,
+                                map_id,
+                                map_name,
+                                event_id,
+                                event_name,
+                                x,
+                                y,
+                                page_index,
+                                idx,
+                                f"{trigger_hint} -> {detail}",
+                                list(current_conds),
+                            )
 
     def _record_event_ref(
         self,
