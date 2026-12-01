@@ -392,21 +392,63 @@ class RPGMakerAnalyzer:
                     )
 
     def detect_quests(self) -> list[QuestInfo]:
-        """Detect quest-related switches/variables by naming heuristics and summarize status."""
-        quest_pattern = re.compile(r"\b(quest|mission|task|contract|bounty|objective)\b", re.IGNORECASE)
-        quest_states: list[StateKey] = []
+        """
+        Detect quest, story, route, and progression trackers from:
+        1. Switch/variable names matching story/quest/character/progression patterns
+        2. Variables/switches modified across multiple maps or gating multiple events
+        """
+        # Broaden naming heuristic beyond just "quest"
+        tracker_pattern = re.compile(
+            r"\b(quest|mission|task|contract|bounty|objective|story|main|chapter|act|day|week|"
+            r"route|arc|ending|prologue|epilogue|stage|step|phase|progress|plot|event|scene)\b"
+            r"|^(q|ch|st|ev|sq|mq)[_\-\s#\d]",
+            re.IGNORECASE,
+        )
+
+        candidate_states: list[StateKey] = []
+        seen: set[StateKey] = set()
 
         for idx, name in enumerate(self.switch_names):
-            if name and quest_pattern.search(name):
-                quest_states.append(StateKey("switch", str(idx)))
+            if name and tracker_pattern.search(name):
+                sk = StateKey("switch", str(idx))
+                candidate_states.append(sk)
+                seen.add(sk)
 
         for idx, name in enumerate(self.variable_names):
-            if name and quest_pattern.search(name):
-                quest_states.append(StateKey("variable", str(idx)))
+            if name and tracker_pattern.search(name):
+                sk = StateKey("variable", str(idx))
+                candidate_states.append(sk)
+                seen.add(sk)
 
-        # Group or emit individual detected quest trackers
+        # Fallback: if few/no keyword matches, surface named switches/variables
+        # that are both written by events AND checked as conditions elsewhere
+        if len(candidate_states) < 3:
+            conditioned_states: set[StateKey] = set()
+            for wlist in self.writers_by_state.values():
+                for w in wlist:
+                    for c in w.conditions:
+                        for req_sk, _ in c.required_states:
+                            conditioned_states.add(req_sk)
+
+            for sk, wlist in self.writers_by_state.items():
+                if sk in seen or sk.kind == "self_switch":
+                    continue
+                if sk in conditioned_states and len(wlist) >= 1:
+                    # Only include if it has a non-empty name in System.json
+                    idx = int(sk.key)
+                    raw_name = (
+                        self.switch_names[idx]
+                        if sk.kind == "switch" and idx < len(self.switch_names)
+                        else self.variable_names[idx]
+                        if sk.kind == "variable" and idx < len(self.variable_names)
+                        else ""
+                    )
+                    if raw_name.strip():
+                        candidate_states.append(sk)
+                        seen.add(sk)
+
         quests: list[QuestInfo] = []
-        for sk in quest_states:
+        for sk in candidate_states:
             writers = self.writers_by_state.get(sk, [])
             locs = [
                 {
@@ -423,10 +465,15 @@ class RPGMakerAnalyzer:
             ]
             current_val = self._read_state_value(sk)
             actions = self._suggest_actions_for_state(sk, current_val)
+            label = (
+                f"Switch {self._switch_label(int(sk.key))}"
+                if sk.kind == "switch"
+                else f"Variable {self._var_label(int(sk.key))}"
+            )
             quests.append(
                 QuestInfo(
                     quest_id=f"{sk.kind}:{sk.key}",
-                    title=sk.label(),
+                    title=label,
                     tracked_states=[sk],
                     current_summary=f"Current value: {current_val!r}",
                     next_actions=actions,

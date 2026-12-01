@@ -42,6 +42,7 @@ def main() -> None:
 
     sub.add_parser("status", help="Show latest save location and detected quests")
     sub.add_parser("quests", help="List detected quests and where to continue")
+    sub.add_parser("discover", help="List named switches/variables, current map events, and save keys")
 
     trace_p = sub.add_parser("trace", help="Recursively trace a switch, variable, or self-switch")
     trace_p.add_argument("kind", choices=["switch", "variable", "self_switch"])
@@ -124,6 +125,29 @@ def main() -> None:
             print(f"Trigger: {info['trigger']} | Commands: {info['command_count']}")
         for step in info.get("how_to_fulfill", []):
             print(f"  {step}")
+    elif args.command == "discover":
+        print("=== Named Switches ===")
+        for i, name in enumerate(analyzer.switch_names):
+            if name and name.strip():
+                val = save.switches.get(i) if save else None
+                print(f"  Switch[{i}] {name!r} = {val!r}")
+
+        print("\n=== Named Variables ===")
+        for i, name in enumerate(analyzer.variable_names):
+            if name and name.strip():
+                val = save.variables.get(i) if save else None
+                print(f"  Variable[{i}] {name!r} = {val!r}")
+
+        if save and save.map_id in analyzer.maps:
+            mdata = analyzer.maps[save.map_id]
+            mname = analyzer.map_names.get(save.map_id, f"Map {save.map_id}")
+            print(f"\n=== Events on Current Map: {save.map_id} ({mname}) ===")
+            for ev in mdata.get("events") or []:
+                if isinstance(ev, dict):
+                    print(
+                        f"  Event[{ev.get('id')}] {ev.get('name')!r} @ ({ev.get('x')}, {ev.get('y')}) "
+                        f"({len(ev.get('pages') or [])} pages)"
+                    )
 
 
 if __name__ == "__main__":
