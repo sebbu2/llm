@@ -227,14 +227,31 @@ def main() -> None:
                 if sig in seen_locs:
                     continue
                 seen_locs.add(sig)
+
                 if loc.get("map_id") is None and loc.get("map_name") == "(Common)":
-                    loc_str = f"Common Event '{loc['event_name']}' [ID {loc['event_id']}]"
+                    ce_id = loc.get("event_id")
+                    print(
+                        f"  Writer: {loc['operation']} ({loc['trigger']}) @ "
+                        f"Common Event '{loc['event_name']}' [ID {ce_id}]"
+                    )
+                    # Resolve real Map ID & (x, y) callers for this Common Event
+                    for caller in analyzer.event_index.get(f"common:{ce_id}", []):
+                        if caller.get("source_type") == "map_event":
+                            print(
+                                f"    -> Called from Map {caller['map_id']} ({caller['map_name']}) "
+                                f"at ({caller['x']}, {caller['y']}) — '{caller['event_name']}' [ID {caller['event_id']}]"
+                            )
+                        else:
+                            print(
+                                f"    -> Called via {caller['trigger_hint']} — "
+                                f"'{caller['event_name']}' [ID {caller['event_id']}]"
+                            )
                 else:
-                    loc_str = (
+                    print(
+                        f"  Writer: {loc['operation']} ({loc['trigger']}) @ "
                         f"Map {loc['map_id']} ({loc['map_name']}) ({loc['x']}, {loc['y']}) — "
                         f"{loc['event_name']} [ID {loc['event_id']}]"
                     )
-                print(f"  Writer: {loc['operation']} ({loc['trigger']}) @ {loc_str}")
 
     elif args.command == "trace":
         if args.kind in ("quest", "plugin"):
