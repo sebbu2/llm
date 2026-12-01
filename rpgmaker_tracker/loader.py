@@ -331,14 +331,23 @@ def load_save_state(root: Path) -> SaveState | None:
             norm_k = str(k).replace(",", ":").replace("[", "").replace("]", "").replace(" ", "")
             self_switches[norm_k] = bool(v)
 
+    map_data = data.get("map") or data.get("game_map") or {}
     player_data = data.get("player") or data.get("game_player") or {}
-    map_id = int(
-        player_data.get("_mapId")
+
+    raw_map_id = (
+        map_data.get("_mapId")
+        if isinstance(map_data, dict) and map_data.get("_mapId") is not None
+        else map_data.get("mapId")
+        if isinstance(map_data, dict) and map_data.get("mapId") is not None
+        else player_data.get("_newMapId")
+        if isinstance(player_data, dict) and player_data.get("_newMapId") not in (None, 0)
+        else player_data.get("_mapId")
         or player_data.get("mapId")
         or player_data.get("map_id")
         or data.get("mapId")
         or 1
     )
+    map_id = int(raw_map_id)
     player_x = int(player_data.get("_x") or player_data.get("x") or 0)
     player_y = int(player_data.get("_y") or player_data.get("y") or 0)
 
