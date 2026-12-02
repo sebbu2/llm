@@ -21,12 +21,20 @@ enum class Encoding {
   Base64Zlib,  // base64(zlib(JSON))                     (RPG-Maker style)
   Gzip,        // gzip(JSON)
   ZipJson,     // zip archive holding exactly one .json
+  PotatoWrapper, // Potato VN Engine export: JSON wrapper whose fields hold python literals
 };
 
 // raw .save bytes -> JSON bytes.  Fills enc (and innerName for ZipJson).
 bool decodeSave(const Bytes &raw, Bytes &json, Encoding &enc, std::string &innerName);
 // JSON bytes -> raw .save bytes.
-bool encodeSave(const Bytes &json, Encoding enc, const std::string &innerName, Bytes &raw);
+// hint = the original .save when re-encoding an edited .json: layout details (CRLF/LF,
+// gzip/zlib header & level, ...) are copied from it so an unedited round trip is byte-exact.
+bool encodeSave(const Bytes &json, Encoding enc, const std::string &innerName, Bytes &raw,
+                const Bytes *hint = nullptr);
+
+// Potato VN Engine wrapper (src/potato.cpp)
+bool potatoDecode(const Bytes &raw, Bytes &json);
+bool potatoEncode(const Bytes &json, const Bytes *hint, Bytes &raw);
 
 // ---- Containers for .savesbundle --------------------------------------------
 enum class Container {

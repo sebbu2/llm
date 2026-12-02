@@ -297,6 +297,7 @@ bool decodeSave(const Bytes &raw, Bytes &json, Encoding &enc, std::string &inner
     if (inflateAny(raw.data(), raw.size(), 31, json) && looksJson(json)) { enc = Encoding::Gzip; return true; }
     return false;
   }
+  if (potatoDecode(raw, json)) { enc = Encoding::PotatoWrapper; return true; }
   if (looksJson(raw)) { json = raw; enc = Encoding::PlainJson; return true; }
   if (!looksBase64(raw)) return false;
   Bytes tmp;
@@ -309,26 +310,45 @@ bool decodeSave(const Bytes &raw, Bytes &json, Encoding &enc, std::string &inner
   return false;
 }
 
-bool encodeSave(const Bytes &json, Encoding enc, const std::string &innerName, Bytes &raw) {
+namespace {
+// Map a zlib header / gzip XFL back to a compression level (best effort: the level is
+// not stored exactly, only a 2-bit class).
+int levelFromZlibHeader(uint8_t flg) { return flg == 0x01 ? 1 : flg == 0x5E ? 4 : flg == 0xDA ? 9 : 6; }
+int levelFromGzipXfl(uint8_t xfl) { return xfl == 2 ? 9 : xfl == 4 ? 1 : 6; }
+}  // namespace
+
+bool encodeSave(const Bytes &json, Encoding enc, const std::string &innerName, Bytes &raw, const Bytes *hint) {
   switch (enc) {
     case Encoding::PlainJson: raw = json; return true;
+    case Encoding::PotatoWrapper: return potatoEncode(json, hint, raw);
     case Encoding::LzBase64: return lzCompressBase64(json, raw);
     case Encoding::Base64: b64encode(json, raw); return true;
     case Encoding::Base64Zlib: {
+      int level = Z_DEFAULT_COMPRESSION;
+      Bytes old;
+      if (hint && b64decode(*hint, old) && old.size() > 2 && (old[0] & 0x0F) == 8) level = levelFromZlibHeader(old[1]);
       uLongf n = compressBound(uLong(json.size()));
       Bytes z(n);
-      if (compress2(z.data(), &n, json.data(), uLong(json.size()), 9) != Z_OK) return false;
+      if (compress2(z.data(), &n, json.data(), uLong(json.size()), level) != Z_OK) return false;
       z.resize(n); b64encode(z, raw); return true;
     }
     case Encoding::Gzip: {
+      uint8_t header[10] = {0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 0xFF};  // mtime 0, OS unknown
+      int level = Z_DEFAULT_COMPRESSION;
+      if (hint && hint->size() >= 18 && (*hint)[0] == 0x1F && (*hint)[1] == 0x8B && (*hint)[2] == 8 && (*hint)[3] == 0) {
+        memcpy(header, hint->data(), 10);
+        level = levelFromGzipXfl(header[8]);
+      } else if (level == Z_DEFAULT_COMPRESSION) header[8] = 0;
       z_stream s{};
-      if (deflateInit2(&s, 9, Z_DEFLATED, 31, 8, Z_DEFAULT_STRATEGY) != Z_OK) return false;
-      raw.resize(deflateBound(&s, uLong(json.size())) + 32);
+      if (deflateInit2(&s, level, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK) return false;
+      Bytes body(deflateBound(&s, uLong(json.size())) + 16);
       s.next_in = const_cast<Bytef *>(json.data()); s.avail_in = uInt(json.size());
-      s.next_out = raw.data(); s.avail_out = uInt(raw.size());
-      int r = deflate(&s, Z_FINISH); raw.resize(s.total_out); deflateEnd(&s);
+      s.next_out = body.data(); s.avail_out = uInt(body.size());
+      int r = deflate(&s, Z_FINISH); body.resize(s.total_out); deflateEnd(&s);
       if (r != Z_STREAM_END) return false;
-      raw[9] = 0xFF;  // OS = unknown: platform-independent output
+      raw.assign(header, header + 10);
+      raw.insert(raw.end(), body.begin(), body.end());
+      wr32(raw, crc32(json)); wr32(raw, uint32_t(json.size()));
       return true;
     }
     case Encoding::ZipJson:
@@ -409,7 +429,8 @@ bool applyUpdate(const Archive &old, const std::vector<UpdateOp> &ops, Archive &
     if (ops.size() != 1) return false;
     Entry e = old.entries.empty() ? Entry() : old.entries[0];
     if (ops[0].oldItem < 0) {
-      if (!encodeSave(ops[0].data, old.defaultEnc, e.innerName, e.raw)) return false;
+      const Bytes hint = e.raw;
+      if (!encodeSave(ops[0].data, e.decodable ? e.enc : old.defaultEnc, e.innerName, e.raw, &hint)) return false;
       classify(e);
     }
     out.entries.push_back(std::move(e));
@@ -439,7 +460,12 @@ bool applyUpdate(const Archive &old, const std::vector<UpdateOp> &ops, Archive &
       if (s.modified) e.raw = s.data; else e.raw = old.entries[s.oldEntry].raw;
     } else if (useJson) {
       if (!j.modified) e.raw = old.entries[j.oldEntry].raw;  // untouched: lossless
-      else if (!encodeSave(j.data, old.defaultEnc, "", e.raw)) return false;
+      else {
+        const Entry *prev = nullptr;
+        for (auto &oe : old.entries) if (oe.base == kv.first) prev = &oe;
+        Encoding use = (prev && prev->decodable) ? prev->enc : old.defaultEnc;
+        if (!encodeSave(j.data, use, prev ? prev->innerName : "", e.raw, prev ? &prev->raw : nullptr)) return false;
+      }
     }
     classify(e);
     out.entries.push_back(std::move(e));

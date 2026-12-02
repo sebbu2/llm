@@ -1,50 +1,89 @@
 # 7z-saves-plugin
 
-7-Zip format handler that opens and writes `.save` and `.savesbundle` files
-(Twine/SugarCube, Harlowe-style exports, Potato VN Engine, other HTML game engines).
+7-Zip format plugin for `.save` and `.savesbundle` (Twine/SugarCube, Potato VN Engine, other HTML game engines).
 
 ## What you see in 7-Zip
 
-| Archive          | Items listed                                   |
-|------------------|------------------------------------------------|
-| `x.save`         | one `.json` (the decoded payload)              |
-| `x.savesbundle`  | for each save `N`: `N.save` (raw) **and** `N.json` (decoded) |
+| Archive         | Items listed                                                  |
+|-----------------|---------------------------------------------------------------|
+| `x.save`        | one `.json` (the decoded payload)                             |
+| `x.savesbundle` | for each save `N`: `N.save` (raw bytes) **and** `N.json` (decoded) |
 
-`N.save` is the stored bytes, untouched. `N.json` is the same save converted to JSON.
+## Update rules (what makes round trips byte-exact)
 
-## Update rules (what makes the round trip byte-exact)
+* An entry stays while `N.save` or `N.json` is present; delete both to remove it.
+* If both are present the new/modified one wins; ties go to `.save`.
+* Untouched rows keep the original bytes. Only a new/edited `.json` is re-encoded, with the
+  archive's detected encoding, copying layout details from the original `.save` (see below).
+* Bundles are written canonically (entries sorted by name, fixed timestamps, deterministic deflate):
+  extract one `.save`, delete it, add it back -> identical bundle. A bundle made by another tool is
+  normalised the first time it is modified, then stays stable.
 
-* An entry stays while either `N.save` or `N.json` is present; delete both to remove it.
-* If both are present, the **new/modified** one wins; ties go to `.save`.
-* Untouched rows keep the original bytes (never re-encoded). Only a new/edited `.json` is re-encoded,
-  using the archive's detected encoding (LZString-base64 if unknown).
-* Bundles are written canonically: entries sorted by name, fixed timestamps, deterministic deflate.
-  Extract one `.save`, delete it, add it back, and the bundle is identical to the original.
-  A bundle made by another tool is normalised the first time it is modified; after that it is stable.
+## Payload encodings (auto-detected)
 
-## Formats, and what is verified vs. assumed
+plain JSON, LZString-base64 (SugarCube), base64, base64+zlib, gzip, zip-with-one-.json, and
+**Potato VN Engine**.
 
-Implemented and unit-tested: payload encodings **plain JSON, LZString-base64 (SugarCube's `Save.*.export`),
-base64, base64+zlib, gzip, zip-with-one-.json**, auto-detected. Bundle containers: **zip** and
-**JSON map** (`{"slot0":"<serialized save>",...}`, the shape of SugarCube's serialize-all).
+### Potato VN Engine saves (from real exports)
 
-**Assumed, not verified against real files:** I couldn't find a public spec for `.savesbundle` or for
-Potato VN Engine's `.save`. If your real files differ (different container, extra metadata, different
-naming), send me one sample of each; adding a codec/container is a small change in `src/savefmt.cpp`.
+A Potato export is a JSON-style wrapper (`info`, `protocol`, `date`, `user_agent`, `game_version`,
+...) whose `save`, `inventory`, `quests`, `cfg`, `rollback_*` fields are **strings holding Python
+literals** (single quotes, sets). Variants seen: CRLF + `{`, and LF with the opening `{` missing.
+The `.json` view expands those fields into real JSON; Python types that JSON lacks are tagged:
+`{"__set__":[..]}`, `{"__tuple__":[..]}`, `{"__dict__":[[key,value],..]}`.
+Re-encoding regenerates the Python text (and reuses the original file's line endings / brace /
+indent). Losslessness is enforced: a field is only expanded if re-printing it reproduces the original
+text exactly (otherwise it stays a plain string), and a file only counts as a Potato save if
+`encode(decode(file)) == file`. Known approximation: Python's "printable character" rule for
+unusual Unicode is approximated; an affected field simply stays unexpanded.
 
-## Tests
+### json -> .save identity
 
-    make test                 # core unit tests (222 checks, incl. the identity test), no 7-Zip needed
-    make tools                # builds build/savetool (fixture generator)
-    tests/roundtrip_7z.sh     # end-to-end through a real 7z binary with the plugin installed
+Decoding a `.save` to `.json` and encoding it back (with the original as layout hint) gives the same
+`.save`. Tested on the real Potato exports, on gzip / base64 / zlib saves made by **Python's** gzip and
+zlib (levels 6 and 9, with mtime), and on every encoder here. Not guaranteed for a save compressed by a
+different deflate implementation. LZString is a port verified by round trip only, not against reference
+vectors.
 
-## Building the plugin  (untested: needs the 7-Zip source tree)
+## Build (CMake)
 
-`sevenzip/SaveHandler.cpp` is the 7-Zip glue. It was written against 7-Zip 23.01+ and has **not** been
-compiled; expect to adjust `REGISTER_ARC_R` arguments or include paths for your version.
+Needs CMake >= 3.24 (>= 4.2 for the "Visual Studio 18 2026" generator) and a C++17 compiler.
+zlib: an installed static zlib is used, otherwise 1.3.1 is downloaded (needs network).
 
-1. Copy `sevenzip/SaveHandler.cpp`, `src/savefmt.cpp`, `src/lzstring.cpp`, `include/savefmt.h`
-   into `CPP/7zip/Archive/Saves/` of the 7-Zip source.
-2. Use `CPP/7zip/Bundles/Format7zF` as the template for a small format DLL: replace its object list with
-   the three .cpp files above, add `-lz` (or zlib sources), keep `ArchiveExports.cpp`/`DllExports2.cpp`.
-3. Put the DLL in `7-Zip\Formats\` next to `7z.dll` (the `Formats` folder is how 7-Zip loads external format DLLs).
+The core and the tests build without the 7-Zip SDK. The plugin DLL additionally needs the SDK:
+`-DSEVENZIP_SDK_DIR=<root containing CPP/7zip/Archive/IArchive.h>` (or the `SEVENZIP_SDK_DIR` /
+`LZMA_SDK_DIR` environment variable; same discovery as the other plugin).
+
+MSYS2 g++ (MINGW64 shell):
+
+    export SEVENZIP_SDK_DIR=C:/path/to/lzma-sdk       # optional, for the DLL
+    cmake -B build -DCMAKE_BUILD_TYPE=Release -DSEVENZIP_SDK_DIR="$SEVENZIP_SDK_DIR"
+    cmake --build build
+    ctest --test-dir build --output-on-failure
+    ./copy.sh                                         # -> <7-Zip>/Formats/saves.dll
+
+(`./build.sh`, `./build-debug.sh`, `./copy-debug.sh` wrap the same calls.)
+
+MSVC (Developer PowerShell / cmd):
+
+    cmake -S . -B build-msvc -G "Visual Studio 18 2026" -A x64 -DSEVENZIP_SDK_DIR=C:\path\to\lzma-sdk
+    cmake --build build-msvc --config Release
+    ctest --test-dir build-msvc -C Release --output-on-failure
+    rem DLL: build-msvc\Release\saves.dll  -> copy to "C:\Program Files\7-Zip\Formats\"
+
+(`build-msvc.bat`, or `cmake --preset msvc` / `cmake --build --preset msvc-release`, do the same.)
+The MinGW build links libgcc/libstdc++/winpthread statically; MSVC uses the static runtime (/MT).
+
+Useful options: `-DPOTATO_SAMPLES_DIR=<dir>` also round-trips every Potato save found there;
+`-DSAVES_E2E_7Z=ON` registers `tests/roundtrip_7z.sh`, which drives a real `7z` with the installed
+plugin (extract one `.save` -> delete -> add -> `cmp`).
+
+## Status
+
+* Verified here: core library + unit tests (352 checks, g++ 13, `-Wall -Wextra -pedantic`), zip output
+  read back by Python's `zipfile`.
+* **Not verified**: the CMake files were written from the reference plugin's CMakeLists but never run
+  (no CMake in the authoring environment); `src/SaveHandler.cpp`, `src/DllMain.cpp` and `plugin.def`
+  were never compiled against the 7-Zip SDK; `tests/roundtrip_7z.sh` was never run. Expect small fixes,
+  most likely in SDK include paths or `Z7_*` macro names for your SDK version. The CLSID bytes
+  (0xB4/0xB5 in `DllMain.cpp`) must not collide with another installed 7-Zip format DLL.

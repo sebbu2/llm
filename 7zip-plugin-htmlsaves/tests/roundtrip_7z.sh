@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end test through the real 7-Zip binary with the plugin installed.
-# Requires: 7z (or 7zz) on PATH with the plugin loaded, and `make build/savetool`.
+# Requires: 7z (or SEVENZIP=path) with the plugin installed, and the savetool binary (SAVETOOL=path; built by CMake).
 # Core-level equivalent (runs without 7-Zip): `make test`.
 set -euo pipefail
 Z=${SEVENZIP:-7z}
@@ -11,7 +11,7 @@ cd "$T"
 for container in zip jsonmap; do
  for enc in lz plain gzip; do
   echo "== $container / $enc"
-  "$ROOT/build/savetool" make-bundle b.savesbundle $container $enc \
+  "${SAVETOOL:-$ROOT/build/savetool}" make-bundle b.savesbundle $container $enc \
       slot0='{"hp":10}' slot1='{"hp":20,"name":"Zoë"}' autosave='{"hp":30}'
   cp b.savesbundle orig.savesbundle
 
