@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-    Detects the game engine, engine version, QSP client target, and core libraries
-    for a game installed in a specified directory.
+    Detects the game engine, engine version, app wrapper/runtime (NW.js, Electron, Tauri/WebView2, JRubyFX),
+    QSP client target, and core graphics/audio libraries for an installed game directory.
 
 .EXAMPLE
     .\Detect-GameEngine.ps1 -Path "D:\Games\MyGame"
@@ -15,11 +15,12 @@ param (
 )
 
 $ErrorActionPreference = "SilentlyContinue"
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-# Normalize path and gather file index
 $RootPath = (Resolve-Path $Path).Path
 Write-Host "Scanning directory: $RootPath ..." -ForegroundColor Cyan
 
+# Build fast lookup indices
 $AllFiles = Get-ChildItem -Path $RootPath -Recurse -File
 $FileNames = @{}
 $Extensions = @{}
@@ -75,11 +76,24 @@ function Read-FileHeadAscii($FilePath, $MaxBytes = 262144) {
     }
 }
 
-$DetectedEngines = [System.Collections.Generic.List[PSCustomObject]]::new()
+function Read-FileHeadUtf16Le($FilePath, $MaxBytes = 262144) {
+    try {
+        $fs = [System.IO.File]::OpenRead($FilePath)
+        $len = [Math]::Min($fs.Length, $MaxBytes)
+        $buf = New-Object byte[] $len
+        $read = $fs.Read($buf, 0, $len)
+        $fs.Close()
+        return [System.Text.Encoding]::Unicode.GetString($buf, 0, $read)
+    } catch {
+        return ""
+    }
+}
+
+$DetectedEngines   = [System.Collections.Generic.List[PSCustomObject]]::new()
+$DetectedWrappers  = [System.Collections.Generic.List[PSCustomObject]]::new()
 $DetectedLibraries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
 function Add-Engine($Name, $Version = "Unknown", $Details = "") {
-    # Avoid duplicate exact entries
     if (-not ($DetectedEngines | Where-Object { $_.Engine -eq $Name -and $_.Version -eq $Version })) {
         $DetectedEngines.Add([PSCustomObject]@{
             Engine  = $Name
@@ -89,15 +103,109 @@ function Add-Engine($Name, $Version = "Unknown", $Details = "") {
     }
 }
 
+function Add-Wrapper($Name, $Version = "Unknown", $Details = "") {
+    if (-not ($DetectedWrappers | Where-Object { $_.Runtime -eq $Name })) {
+        $DetectedWrappers.Add([PSCustomObject]@{
+            Runtime = $Name
+            Version = $Version
+            Details = $Details
+        })
+    }
+}
+
 # ==============================================================================
-# 1. ENGINE DETECTION
+# 1. APP WRAPPER / CONTAINER RUNTIME DETECTION (NW.js, Electron, Tauri, WebView2, JRubyFX)
+# ==============================================================================
+
+# --- NW.js ---
+if ((Has-File "nw.dll") -or (Has-File "nw.exe") -or (Has-File "nw_elf.dll")) {
+    $nwVer = "Unknown"
+    $nwDll = Get-MatchedFiles "nw.dll" | Select-Object -First 1
+    if (-not $nwDll) { $nwDll = Get-MatchedFiles "nw.exe" | Select-Object -First 1 }
+    if ($nwDll -and $nwDll.VersionInfo.FileVersion) {
+        $nwVer = "Chromium $($nwDll.VersionInfo.FileVersion.Split(' ')[0])"
+    }
+    $pkg = Get-MatchedFiles "package.json" | Select-Object -First 1
+    $pkgNote = if ($pkg) { "package.json found" } else { "Packaged/SFX archive" }
+    Add-Wrapper "NW.js (node-webkit)" $nwVer $pkgNote
+}
+
+# --- ELECTRON ---
+if ((Has-File "electron.exe") -or (Has-Extension ".asar") -or ((Has-File "libcef.dll") -and (Has-File "ffmpeg.dll") -and (Has-File "resources.pak") -and -not (Has-File "nw.dll"))) {
+    $elVer = "Unknown"
+    $asar = Get-FilesByExt ".asar" | Select-Object -First 1
+    $targetBin = $AllFiles | Where-Object { $_.Extension -eq ".exe" -and $_.Length -gt 50MB } | Select-Object -First 1
+    if ($targetBin) {
+        $head = Read-FileHeadAscii $targetBin.FullName 4194304
+        if ($head -match 'Electron/(\d+\.\d+\.\d+)') { $elVer = $Matches[1] }
+        elseif ($targetBin.VersionInfo.FileVersion) { $elVer = "Chromium $($targetBin.VersionInfo.FileVersion.Split(' ')[0])" }
+    }
+    Add-Wrapper "Electron" $elVer $(if ($asar) { "Archive: $($asar.Name)" } else { "Unpacked resources" })
+}
+
+# --- TAURI & MICROSOFT WEBVIEW2 ---
+$HasWebView2 = (Has-File "WebView2Loader.dll") -or ($AllFiles | Where-Object { $_.Name -match 'msedgewebview2\.exe' })
+$IsTauri = $false
+if ($HasWebView2 -or ($AllFiles | Where-Object { $_.Extension -eq ".exe" })) {
+    $exes = $AllFiles | Where-Object { $_.Extension -eq ".exe" -and $_.Length -lt 150MB } | Select-Object -First 4
+    foreach ($exe in $exes) {
+        $binAscii = Read-FileHeadAscii $exe.FullName 4194304
+        if ($binAscii -match 'tauri::|__TAURI__|tauri-runtime-wry|wry::webview') {
+            $IsTauri = $true
+            $tauriVer = if ($binAscii -match 'tauri v(\d+\.\d+\.\d+)') { $Matches[1] } else { "Unknown" }
+            Add-Wrapper "Tauri (Rust + WebView2)" $tauriVer "Executable: $($exe.Name)"
+            break
+        }
+        if (-not $HasWebView2 -and ($binAscii -match 'WebView2Loader|CreateCoreWebView2Environment')) {
+            $HasWebView2 = $true
+        }
+    }
+}
+if ($HasWebView2 -and -not $IsTauri) {
+    $wvDll = Get-MatchedFiles "WebView2Loader.dll" | Select-Object -First 1
+    $wvVer = if ($wvDll -and $wvDll.VersionInfo.FileVersion) { $wvDll.VersionInfo.FileVersion.Split(' ')[0] } else { "Static / System Runtime" }
+    Add-Wrapper "Microsoft Edge WebView2" $wvVer "Embedded Chromium host"
+}
+
+# --- JRUBYFX / JAVA / JAVAFX ---
+$JarFiles = Get-FilesByExt ".jar"
+$IsJRubyFX = $false
+if ($JarFiles.Count -gt 0 -or ($AllFiles | Where-Object { $_.Name -match 'jruby.*\.dll|jvm\.dll' })) {
+    foreach ($jar in $JarFiles) {
+        try {
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($jar.FullName)
+            $entries = $zip.Entries | Select-Object -ExpandProperty FullName
+            if ($entries -match 'jrubyfx' -or ($jar.Name -match 'jrubyfx')) {
+                $IsJRubyFX = $true
+                $jrfxVer = if ($jar.Name -match 'jrubyfx-(\d+\.\d+\.\d+)') { $Matches[1] } else { "Bundled in $($jar.Name)" }
+                Add-Wrapper "JRubyFX (JRuby + JavaFX)" $jrfxVer "JAR: $($jar.Name)"
+                $zip.Dispose()
+                break
+            }
+            $zip.Dispose()
+        } catch {}
+    }
+    if (-not $IsJRubyFX) {
+        $rbFiles = Get-FilesByExt ".rb"
+        foreach ($rb in $rbFiles) {
+            $head = Read-FileHeadAscii $rb.FullName 8192
+            if ($head -match "require\s+['""]jrubyfx['""]") {
+                $IsJRubyFX = $true
+                Add-Wrapper "JRubyFX (JRuby + JavaFX)" "Script-based" "Entry: $($rb.Name)"
+                break
+            }
+        }
+    }
+}
+
+
+# ==============================================================================
+# 2. GAME ENGINE DETECTION
 # ==============================================================================
 
 # --- UNITY & RPG MAKER UNITE ---
 $UnityDataDirs = Get-ChildItem -Path $RootPath -Directory -Recurse | Where-Object { $_.Name -like "*_Data" }
-$IsUnity = $false
 if ((Has-File "UnityPlayer.dll") -or ($UnityDataDirs.Count -gt 0 -and ((Has-File "globalgamemanagers") -or (Has-File "data.unity3d")))) {
-    $IsUnity = $true
     $UnityVer = "Unknown"
     $ggm = Get-MatchedFiles "globalgamemanagers" | Select-Object -First 1
     if (-not $ggm) { $ggm = Get-MatchedFiles "mainData" | Select-Object -First 1 }
@@ -105,23 +213,17 @@ if ((Has-File "UnityPlayer.dll") -or ($UnityDataDirs.Count -gt 0 -and ((Has-File
 
     if ($ggm) {
         $head = Read-FileHeadAscii $ggm.FullName 65536
-        if ($head -match '(\d+\.\d+\.\d+[abfp]\d+)') {
-            $UnityVer = $Matches[1]
-        }
+        if ($head -match '(\d+\.\d+\.\d+[abfp]\d+)') { $UnityVer = $Matches[1] }
     }
     if ($UnityVer -eq "Unknown" -and (Has-File "UnityPlayer.dll")) {
         $upDll = Get-MatchedFiles "UnityPlayer.dll" | Select-Object -First 1
-        if ($upDll.VersionInfo.FileVersion) {
-            $UnityVer = $upDll.VersionInfo.FileVersion.Split(' ')[0]
-        }
+        if ($upDll.VersionInfo.FileVersion) { $UnityVer = $upDll.VersionInfo.FileVersion.Split(' ')[0] }
     }
 
-    # Check if built on top of Unity: RPG Maker Unite
     $IsUnite = $false
     foreach ($f in $AllFiles) {
         if ($f.Name -match 'RPGMaker\.Codebase' -or $f.FullName -match 'RPGMaker[/\\]Storage') {
-            $IsUnite = $true
-            break
+            $IsUnite = $true; break
         }
     }
     if ($IsUnite) {
@@ -138,55 +240,37 @@ $PakFiles = Get-FilesByExt ".pak"
 if ($UeExes.Count -gt 0 -or ($PakFiles.Count -gt 0 -and ($AllFiles | Where-Object { $_.FullName -match '[/\\]Content[/\\]Paks' }))) {
     $UeVer = "Unknown"
     $TargetExe = $UeExes | Select-Object -First 1
-    if (-not $TargetExe) {
-        $TargetExe = $AllFiles | Where-Object { $_.Extension -eq ".exe" -and $_.Length -gt 10MB } | Select-Object -First 1
-    }
-    if ($TargetExe) {
-        $fv = $TargetExe.VersionInfo.ProductVersion
-        if ($fv -match '^(\d+\.\d+\.\d+)') {
-            $UeVer = "UE " + $Matches[1]
-        }
+    if (-not $TargetExe) { $TargetExe = $AllFiles | Where-Object { $_.Extension -eq ".exe" -and $_.Length -gt 10MB } | Select-Object -First 1 }
+    if ($TargetExe -and $TargetExe.VersionInfo.ProductVersion -match '^(\d+\.\d+\.\d+)') {
+        $UeVer = "UE " + $Matches[1]
     }
     Add-Engine "Unreal Engine" $UeVer "Pak files: $($PakFiles.Count)"
 }
 
 # --- GODOT & ACTION GAME MAKER ---
 $PckFiles = Get-FilesByExt ".pck"
-$GodotDetected = $false
 if ($PckFiles.Count -gt 0 -or (Has-File "godot.pck") -or ($AllFiles | Where-Object { $_.Name -match 'godot.*\.(exe|dll)$' })) {
-    $GodotDetected = $true
     $GodotVer = "Unknown"
     $IsActionGameMaker = $false
-
     $pck = $PckFiles | Select-Object -First 1
     if ($pck) {
         $head = Read-FileHeadAscii $pck.FullName 65536
-        # GDPC header stores major, minor, patch as 32-bit ints at offset 8, 12, 16
         try {
             $bytes = [System.IO.File]::ReadAllBytes($pck.FullName)[0..31]
             if ([System.Text.Encoding]::ASCII.GetString($bytes[0..3]) -eq "GDPC") {
-                $maj = [BitConverter]::ToInt32($bytes, 8)
-                $min = [BitConverter]::ToInt32($bytes, 12)
-                $pat = [BitConverter]::ToInt32($bytes, 16)
-                $GodotVer = "$maj.$min.$pat"
+                $GodotVer = "$([BitConverter]::ToInt32($bytes, 8)).$([BitConverter]::ToInt32($bytes, 12)).$([BitConverter]::ToInt32($bytes, 16))"
             }
         } catch {}
-        if ($head -match 'ActionGameMaker' -or $head -match 'agm_core') {
-            $IsActionGameMaker = $true
-        }
+        if ($head -match 'ActionGameMaker|agm_core') { $IsActionGameMaker = $true }
     }
-
     if ($GodotVer -eq "Unknown") {
         $exe = $AllFiles | Where-Object { $_.Extension -eq ".exe" } | Select-Object -First 1
         if ($exe) {
             $head = Read-FileHeadAscii $exe.FullName 2097152
-            if ($head -match 'Godot Engine v(\d+\.\d+(?:\.\d+)?)') {
-                $GodotVer = $Matches[1]
-            }
+            if ($head -match 'Godot Engine v(\d+\.\d+(?:\.\d+)?)') { $GodotVer = $Matches[1] }
             if ($head -match 'ActionGameMaker') { $IsActionGameMaker = $true }
         }
     }
-
     if ($IsActionGameMaker) {
         Add-Engine "Action Game Maker" $GodotVer "Powered by Godot Engine $GodotVer"
     } else {
@@ -194,8 +278,122 @@ if ($PckFiles.Count -gt 0 -or (Has-File "godot.pck") -or ($AllFiles | Where-Obje
     }
 }
 
+# --- KIRIKIRI (KiriKiri 2 / KiriKiri Z / KiriKiri SDL2) ---
+$Xp3Files = Get-FilesByExt ".xp3"
+$KrkrPlugins = $AllFiles | Where-Object { $_.Extension -in ".tpm", ".dll" -and $_.Name -match '^(kr|krmovie|krflash|wuvorbis|extrans|fstat|csvParser|layerEx)' }
+$KrkrExes = $AllFiles | Where-Object { $_.Extension -eq ".exe" -and ($_.Name -match '^krkr' -or $_.VersionInfo.ProductName -match 'KIRIKIRI|吉里吉里' -or $_.VersionInfo.FileDescription -match 'KIRIKIRI|吉里吉里') }
+
+if ($Xp3Files.Count -gt 0 -or $KrkrExes.Count -gt 0 -or (Has-File "krdevui.dll") -or (Has-File "krmovie.dll")) {
+    $krVer = "Unknown"
+    $krBranch = "KiriKiri"
+    $targetKrExe = $KrkrExes | Select-Object -First 1
+    if (-not $targetKrExe) {
+        $targetKrExe = $AllFiles | Where-Object { $_.Extension -eq ".exe" -and $_.Name -notmatch 'unins|config|setup' } | Select-Object -First 1
+    }
+
+    if ($targetKrExe) {
+        $fv = $targetKrExe.VersionInfo.FileVersion
+        $prod = "$($targetKrExe.VersionInfo.ProductName) $($targetKrExe.VersionInfo.FileDescription)"
+        $binAscii = Read-FileHeadAscii $targetKrExe.FullName 2097152
+        $binUtf16 = Read-FileHeadUtf16Le $targetKrExe.FullName 2097152
+
+        if ($prod -match 'KiriKiri\s*Z|吉里吉里Z' -or $binAscii -match 'krkrz' -or $binUtf16 -match '吉里吉里Z|KiriKiri Z' -or ($fv -match '^1\.' -and $binAscii -match 'tvpwin32')) {
+            $krBranch = "KiriKiri Z (krkrz)"
+        } elseif ($prod -match 'KiriKiri\s*2|吉里吉里2' -or $binAscii -match 'krkr2' -or $binUtf16 -match '吉里吉里2|KiriKiri 2' -or $fv -match '^2\.') {
+            $krBranch = "KiriKiri 2 (krkr2)"
+        } elseif ($binAscii -match 'krkrsdl2') {
+            $krBranch = "KiriKiri SDL2 (krkrsdl2)"
+        }
+        if ($fv) { $krVer = $fv.Split(' ')[0] }
+    }
+    Add-Engine $krBranch $krVer "XP3 archives: $($Xp3Files.Count) | Plugins: $($KrkrPlugins.Count)"
+}
+
+# --- TYRANOBUILDER / TYRANOSCRIPT ---
+# Tyrano uses tyrano.js, kAG/tag scripts (*.ks), and Config.tjs inside data/system/
+$KsFiles = Get-FilesByExt ".ks"
+if ((Has-File "tyrano.js") -or ($AllFiles | Where-Object { $_.FullName -match '[/\\]tyrano[/\\]' }) -or ($KsFiles.Count -gt 0 -and (Has-File "Config.tjs"))) {
+    $tyVer = "Unknown"
+    $tyFile = Get-MatchedFiles "tyrano.js" | Select-Object -First 1
+    if (-not $tyFile) { $tyFile = Get-MatchedFiles "Config.tjs" | Select-Object -First 1 }
+    if ($tyFile) {
+        $head = Read-FileHeadAscii $tyFile.FullName 16384
+        if ($head -match 'version\s*[:=]\s*["'']?(\d+\.\d+(?:\.\d+)?)') { $tyVer = "v$($Matches[1])" }
+    }
+    $isBuilder = if ($AllFiles | Where-Object { $_.FullName -match 'data[/\\]scenario[/\\]system[/\\]_preview\.ks|tyranobuilder' }) { "TyranoBuilder (Studio GUI)" } else { "TyranoScript / TyranoBuilder" }
+    Add-Engine $isBuilder $tyVer "Scenario scripts (.ks): $($KsFiles.Count)"
+}
+
+# --- WOLF RPG EDITOR ---
+$WolfFiles = Get-FilesByExt ".wolf"
+if ($WolfFiles.Count -gt 0 -or (Has-File "Data.wolf") -or ($AllFiles | Where-Object { $_.Name -match '^GuruGuruSMF\d+\.dll$' -and (Has-File "Game.exe") })) {
+    $wolfVer = "Unknown"
+    $gExe = Get-MatchedFiles "Game.exe" | Select-Object -First 1
+    if ($gExe) {
+        $fv = $gExe.VersionInfo.FileVersion
+        $binUtf16 = Read-FileHeadUtf16Le $gExe.FullName 2097152
+        if ($binUtf16 -match 'WOLF RPGエディター|WolfRPG') {
+            if ($fv -match '^3\.') { $wolfVer = "v3.x ($fv)" }
+            elseif ($fv -match '^2\.') { $wolfVer = "v2.x ($fv)" }
+            elseif ($fv) { $wolfVer = $fv }
+        }
+    }
+    Add-Engine "WOLF RPG Editor" $wolfVer "Archives: $($WolfFiles.Count)"
+}
+
+# --- SRPG STUDIO ---
+if ((Has-File "data.dts") -or (Has-File "runtime.rts") -or (Has-Extension ".dts") -or (Has-Extension ".srpgs")) {
+    $srpgVer = "Unknown"
+    $dts = Get-MatchedFiles "data.dts" | Select-Object -First 1
+    if ($dts) {
+        $head = Read-FileHeadAscii $dts.FullName 256
+        if ($head -match 'SDTS') { $srpgVer = "SDTS Archive Format" }
+    }
+    $gExe = Get-MatchedFiles "game.exe" | Select-Object -First 1
+    if ($gExe -and $gExe.VersionInfo.FileVersion) {
+        $srpgVer = "Runtime v$($gExe.VersionInfo.FileVersion.Split(' ')[0])"
+    }
+    Add-Engine "SRPG Studio" $srpgVer
+}
+
+# --- SMILE GAME BUILDER (SGB) ---
+# SGB exports sgb_rpgplayer.exe or Game.exe alongside data/res folders with .sgb / .sgbmdl / SmileBoom signatures
+if ((Has-File "sgb_rpgplayer.exe") -or (Has-Extension ".sgb") -or ($AllFiles | Where-Object { $_.Name -match 'sgb_.*\.dll|SmileGameBuilder' })) {
+    $sgbVer = "Unknown"
+    $sgbExe = Get-MatchedFiles "sgb_rpgplayer.exe" | Select-Object -First 1
+    if (-not $sgbExe) { $sgbExe = $AllFiles | Where-Object { $_.Extension -eq ".exe" } | Select-Object -First 1 }
+    if ($sgbExe -and $sgbExe.VersionInfo.FileVersion) {
+        $sgbVer = $sgbExe.VersionInfo.FileVersion.Split(' ')[0]
+    }
+    Add-Engine "Smile Game Builder" $sgbVer "SmileBoom 3D RPG Engine"
+}
+
+# --- RPG DEVELOPER BAKIN ---
+# Bakin exports .bakin / .lyrbr / .defbr / BakinPlayer / SmileBoom Bakin signatures
+if ((Has-Extension ".bakin") -or (Has-Extension ".lyrbr") -or (Has-Extension ".defbr") -or ($AllFiles | Where-Object { $_.Name -match 'BakinPlayer|rpgbakin' })) {
+    $bakinVer = "Unknown"
+    $bExe = $AllFiles | Where-Object { $_.Extension -eq ".exe" -and $_.Name -notmatch 'unins|crash' } | Select-Object -First 1
+    if ($bExe) {
+        $fv = $bExe.VersionInfo.FileVersion
+        $head = Read-FileHeadAscii $bExe.FullName 2097152
+        if ($head -match 'RPG Developer Bakin.*?(\d+\.\d+\.\d+)') { $bakinVer = $Matches[1] }
+        elseif ($fv) { $bakinVer = $fv.Split(' ')[0] }
+    }
+    Add-Engine "RPG Developer Bakin" $bakinVer
+}
+
+# --- CHOICESCRIPT ---
+if (((Has-File "choicescript_stats.txt") -and (Has-File "startup.txt")) -or ((Has-File "scene.js") -and (Has-File "navigator.js") -and (Has-File "mygame.js"))) {
+    $csVer = "Web / Compiled JS"
+    $sceneJs = Get-MatchedFiles "scene.js" | Select-Object -First 1
+    if ($sceneJs) {
+        $head = Read-FileHeadAscii $sceneJs.FullName 8192
+        if ($head -match 'ChoiceScript') { $csVer = "ChoiceScript Runtime" }
+    }
+    Add-Engine "ChoiceScript" $csVer
+}
+
 # --- RPG MAKER SERIES (2000, 2003, XP, VX, VX Ace, MV, MZ, U2U, RPG) ---
-# RPG Maker 2000 / 2003
 if ((Has-File "RPG_RT.exe") -or (Has-File "RPG_RT.ldb") -or (Has-File "RPG_RT.lmt")) {
     $Rpg2kVer = "2000 / 2003"
     $exe = Get-MatchedFiles "RPG_RT.exe" | Select-Object -First 1
@@ -205,13 +403,9 @@ if ((Has-File "RPG_RT.exe") -or (Has-File "RPG_RT.ldb") -or (Has-File "RPG_RT.lm
         elseif ($fv -match '^1\.2|^2\.') { $Rpg2kVer = "2003 ($fv)" }
         else { $Rpg2kVer = "2000/2003 (FileVer: $fv)" }
     }
-    if ((Has-File "ultimate_rt_eb.dll") -or (Has-File "dynloader.dll")) {
-        $Rpg2kVer += " [DynRPG / Maniacs Patch]"
-    }
+    if ((Has-File "ultimate_rt_eb.dll") -or (Has-File "dynloader.dll")) { $Rpg2kVer += " [DynRPG / Maniacs Patch]" }
     Add-Engine "RPG Maker 2000/2003" $Rpg2kVer
 }
-
-# RPG Maker XP / VX / VX Ace
 if ((Has-Extension ".rgssad") -or (Has-Extension ".rxdata") -or ($AllFiles | Where-Object { $_.Name -match '^RGSS1\d+\.dll$' })) {
     $dll = $AllFiles | Where-Object { $_.Name -match '^RGSS1\d+\.dll$' } | Select-Object -First 1
     Add-Engine "RPG Maker XP" $(if ($dll) { $dll.VersionInfo.FileVersion } else { "RGSS1" })
@@ -224,10 +418,7 @@ if ((Has-Extension ".rgss3a") -or (Has-Extension ".rvdata2") -or ($AllFiles | Wh
     $dll = $AllFiles | Where-Object { $_.Name -match '^RGSS3\d+\.dll$' } | Select-Object -First 1
     Add-Engine "RPG Maker VX Ace" $(if ($dll) { $dll.VersionInfo.FileVersion } else { "RGSS3" })
 }
-
-# RPG Maker MV / MZ / U2U & Visual Novel Maker
-if ((Has-File "rpg_core.js") -or (Has-File "rmmz_core.js") -or (Has-File "System.json") -or (Has-File "ScreenEffectPresets.json")) {
-    # Check U2U first (2.5D voxel/JS architecture)
+if ((Has-File "rpg_core.js") -or (Has-File "rmmz_core.js") -or (Has-File "ScreenEffectPresets.json")) {
     if ((Has-File "ScreenEffectPresets.json") -or ($AllFiles | Where-Object { $_.Name -match 'rmu2u|u2u_core' })) {
         Add-Engine "RPG Maker U2U" "2.5D JS Runtime"
     }
@@ -244,19 +435,11 @@ if ((Has-File "rpg_core.js") -or (Has-File "rmmz_core.js") -or (Has-File "System
         Add-Engine "RPG Maker MV" $ver
     }
 }
-
-# Visual Novel Maker (Kadokawa / Degica)
 if ((Has-File "vnm_core.js") -or ($AllFiles | Where-Object { $_.Name -match 'VisualNovelMaker|GS_Engine\.js' })) {
     Add-Engine "Visual Novel Maker" "NW.js / WebGL"
 }
-
-# Generic RPG / RPG Maker 95 / OHRRPGCE
-if ((Has-File "RPG95.exe") -or (Has-Extension ".rpg95")) {
-    Add-Engine "RPG Maker 95" "1.0"
-}
-if (Has-Extension ".rpg") {
-    Add-Engine "OHRRPGCE / Generic RPG Engine" "Detected .rpg data archive"
-}
+if ((Has-File "RPG95.exe") -or (Has-Extension ".rpg95")) { Add-Engine "RPG Maker 95" "1.0" }
+if (Has-Extension ".rpg") { Add-Engine "OHRRPGCE / Generic RPG Engine" "Detected .rpg data archive" }
 
 # --- RPG PAPER MAKER ---
 if (($AllFiles | Where-Object { $_.Name -match 'DatasSystem\.js|DatasGame\.js|RPGPaperMaker' }) -or (Test-Path (Join-Path $RootPath "Content\Datas\System.json"))) {
@@ -270,12 +453,9 @@ if (($AllFiles | Where-Object { $_.Name -match 'DatasSystem\.js|DatasGame\.js|RP
 }
 
 # --- GAMEMAKER & PIXEL GAME MAKER MV ---
-# Pixel Game Maker MV (Agate / Gotcha Gotcha Games)
 if ((Has-File "pgmmv.exe") -or ($AllFiles | Where-Object { $_.Name -match 'agate\.dll|libpgmmv' }) -or (Test-Path (Join-Path $RootPath "resources\data\project.json"))) {
     Add-Engine "Pixel Game Maker MV" "Cocos2d-x / Agate Runtime"
 }
-
-# GameMaker (Legacy, Studio 1.4, Studio 2 / LTS)
 if ((Has-File "data.win") -or (Has-File "game.unx") -or (Has-File "game.ios") -or (Has-File "options.ini")) {
     $gmVer = "Unknown"
     $dw = Get-MatchedFiles "data.win" | Select-Object -First 1
@@ -284,7 +464,6 @@ if ((Has-File "data.win") -or (Has-File "game.unx") -or (Has-File "game.ios") -o
             $bytes = [System.IO.File]::ReadAllBytes($dw.FullName)[0..255]
             $ascii = [System.Text.Encoding]::ASCII.GetString($bytes)
             if ($ascii -match 'FORM') {
-                # Bytecode version is typically stored around GEN8 chunk
                 $gen8Idx = $ascii.IndexOf("GEN8")
                 if ($gen8Idx -ge 0 -and ($gen8Idx + 12) -lt $bytes.Length) {
                     $bytecodeVer = $bytes[$gen8Idx + 9]
@@ -295,9 +474,7 @@ if ((Has-File "data.win") -or (Has-File "game.unx") -or (Has-File "game.ios") -o
     }
     if ($gmVer -eq "Unknown") {
         $exe = $AllFiles | Where-Object { $_.Extension -eq ".exe" } | Select-Object -First 1
-        if ($exe -and $exe.VersionInfo.FileVersion) {
-            $gmVer = "Runner v$($exe.VersionInfo.FileVersion)"
-        }
+        if ($exe -and $exe.VersionInfo.FileVersion) { $gmVer = "Runner v$($exe.VersionInfo.FileVersion)" }
     }
     Add-Engine "GameMaker" $gmVer
 }
@@ -322,7 +499,6 @@ if ((Has-Extension ".rpa") -or (Has-Extension ".rpyc") -or (Test-Path (Join-Path
 # --- TWINE / SUGARCUBE / HARLOWE ---
 $HtmlFiles = Get-FilesByExt ".html"
 foreach ($html in $HtmlFiles) {
-    # Read first 512KB to find <tw-storydata>
     $head = Read-FileHeadAscii $html.FullName 524288
     if ($head -match '<tw-storydata[^>]*>') {
         $tag = $Matches[0]
@@ -339,29 +515,24 @@ foreach ($html in $HtmlFiles) {
     }
 }
 
-# --- GLULX / INFORM 7 (.gblorb, .ulx) ---
+# --- GLULX / INFORM 7 ---
 $GlulxFiles = @(Get-FilesByExt ".gblorb") + @(Get-FilesByExt ".ulx")
 if ($GlulxFiles.Count -gt 0) {
     $gFile = $GlulxFiles[0]
     $gHead = Read-FileHeadAscii $gFile.FullName 65536
     $informVer = "Glulx VM"
-    if ($gHead -match 'Inform 7 build ([0-9A-Z]+)') {
-        $informVer = "Inform 7 (Build $($Matches[1]))"
-    } elseif ($gHead -match 'Inform (\d+\.\d+)') {
-        $informVer = "Inform $($Matches[1])"
-    }
+    if ($gHead -match 'Inform 7 build ([0-9A-Z]+)') { $informVer = "Inform 7 (Build $($Matches[1]))" }
+    elseif ($gHead -match 'Inform (\d+\.\d+)') { $informVer = "Inform $($Matches[1])" }
     Add-Engine "Glulx / Inform 7" $informVer "Story file: $($gFile.Name)"
 }
 
-# --- QSP (QUEST SOFT PLAYER) & CLIENT COMPATIBILITY ---
+# --- QSP (QUEST SOFT PLAYER) ---
 $QspFiles = Get-FilesByExt ".qsp"
 if ($QspFiles.Count -gt 0) {
     $QspVer = "Standard QSP"
     $ClientTargets = [System.Collections.Generic.List[string]]::new()
 
-    # 1. Check bundled executables/runtimes in folder
     if (Has-File "qspgui.exe") {
-        # Differentiate classic QSPFoundation qspgui vs qsp-video fork
         $qgui = Get-MatchedFiles "qspgui.exe" | Select-Object -First 1
         $qguiHead = Read-FileHeadAscii $qgui.FullName 524288
         if ($qguiHead -match 'libvlc|avcodec|qsp-video|mpv' -or (Has-File "libvlc.dll")) {
@@ -377,47 +548,32 @@ if ($QspFiles.Count -gt 0) {
         $ClientTargets.Add("qSpider (Web/WASM HTML5 player)")
     }
 
-    # 2. Inspect .qsp file content & folder assets for engine dialect / compatibility hints
     $HasWebAssets = (Has-Extension ".html") -or (Has-Extension ".css") -or (Has-Extension ".js")
     $HasVideoAssets = (Has-Extension ".mp4") -or (Has-Extension ".webm") -or (Has-Extension ".avi")
 
     foreach ($qf in $QspFiles) {
         $qRaw = Read-FileHeadAscii $qf.FullName 1048576
-        if ($qRaw -match 'QSPGAME') {
-            # Extract QSP header version string if present
-            if ($qRaw -match 'QSPGAME.{0,16}?(\d+\.\d+\.\d+)') {
-                $QspVer = "QSP v$($Matches[1])"
-            }
-        }
-        # QSP files are often XOR-obfuscated (byte XOR 0xFB / -5), check both plain and de-obfuscated patterns
+        if ($qRaw -match 'QSPGAME.{0,16}?(\d+\.\d+\.\d+)') { $QspVer = "QSP v$($Matches[1])" }
         if ($qRaw -match '<video|VIEW\s+[''"].*\.(mp4|webm|avi)' -or $HasVideoAssets) {
-            if (-not ($ClientTargets -match 'qsp-video|qSpider')) {
-                $ClientTargets.Add("qsp-video or qSpider (Uses embedded video/HTML5 media)")
-            }
+            if (-not ($ClientTargets -match 'qsp-video|qSpider')) { $ClientTargets.Add("qsp-video or qSpider (Uses embedded video/HTML5 media)") }
         }
         if ($qRaw -match 'EXEC\s*\(\s*[''"]JS:|qspider' -or $HasWebAssets) {
-            if (-not ($ClientTargets -match 'qSpider')) {
-                $ClientTargets.Add("qSpider / Quest Navigator (Uses HTML/CSS/JS DOM features)")
-            }
+            if (-not ($ClientTargets -match 'qSpider')) { $ClientTargets.Add("qSpider / Quest Navigator (Uses HTML/CSS/JS DOM features)") }
         }
     }
-
-    if ($ClientTargets.Count -eq 0) {
-        $ClientTargets.Add("QSPFoundation / qspgui or Qqsp (Standard text/image QSP)")
-    }
-
-    $DetailsStr = "Recommended Client(s): " + ($ClientTargets -join " | ")
-    Add-Engine "QSP (Quest Soft Player)" $QspVer $DetailsStr
+    if ($ClientTargets.Count -eq 0) { $ClientTargets.Add("QSPFoundation / qspgui or Qqsp (Standard text/image QSP)") }
+    Add-Engine "QSP (Quest Soft Player)" $QspVer ("Recommended Client(s): " + ($ClientTargets -join " | "))
 }
 
 
 # ==============================================================================
-# 2. LIBRARIES & GRAPHICS FRAMEWORKS DETECTION
+# 3. LIBRARIES & GRAPHICS FRAMEWORKS DETECTION
 # ==============================================================================
 
 $LibSignatures = @(
     @{ Name = "NW.js (node-webkit)";     Patterns = @('^nw\.dll$', '^nw\.exe$', '^nw_elf\.dll$', '^node\.dll$') },
     @{ Name = "Electron / Chromium CEF"; Patterns = @('^libcef\.dll$', '^chrome_elf\.dll$', '^electron\.exe$') },
+    @{ Name = "Microsoft WebView2";      Patterns = @('^WebView2Loader\.dll$') },
     @{ Name = "SDL (Simple DirectMedia Layer)"; Patterns = @('^SDL\.dll$', '^SDL2\.dll$', '^SDL3\.dll$', '^SDL2_image\.dll$', '^SDL2_mixer\.dll$') },
     @{ Name = "SFML (Simple and Fast Multimedia Library)"; Patterns = @('^sfml-graphics.*\.dll$', '^sfml-window.*\.dll$', '^sfml-system.*\.dll$', '^sfml-audio.*\.dll$') },
     @{ Name = "OpenGL";                  Patterns = @('^opengl32\.dll$', '^libGLESv2\.dll$', '^libEGL\.dll$') },
@@ -433,16 +589,17 @@ $LibSignatures = @(
     @{ Name = "OpenAL Audio";            Patterns = @('^OpenAL32\.dll$', '^soft_oal\.dll$') },
     @{ Name = "Bink Video";              Patterns = @('^binkw32\.dll$', '^bink2w64\.dll$') },
     @{ Name = "Qt Framework";            Patterns = @('^Qt5Core\.dll$', '^Qt6Core\.dll$', '^QtCore4\.dll$') },
-    @{ Name = "Mono Runtime";            Patterns = @('^mono\.dll$', '^mono-2\.0-bdwgc\.dll$') },
+    @{ Name = "Mono / .NET Runtime";     Patterns = @('^mono\.dll$', '^mono-2\.0-bdwgc\.dll$', '^coreclr\.dll$') },
+    @{ Name = "JRuby / JVM Runtime";     Patterns = @('^jruby.*\.dll$', '^jvm\.dll$') },
     @{ Name = "Lua / LuaJIT";            Patterns = @('^lua\d*\.dll$', '^lua51\.dll$', '^luajit\.dll$') },
-    @{ Name = "PhysX";                   Patterns = @('^PhysX3.*\.dll$', '^PhysX_64\.dll$') }
+    @{ Name = "PhysX";                   Patterns = @('^PhysX3.*\.dll$', '^PhysX_64\.dll$') },
+    @{ Name = "GuruGuruSMF (MIDI Audio)"; Patterns = @('^GuruGuruSMF\d+\.dll$') }
 )
 
 foreach ($f in $AllFiles) {
     foreach ($sig in $LibSignatures) {
         foreach ($pat in $sig.Patterns) {
             if ($f.Name -imatch $pat) {
-                # Append specific DLL name/version for clarity
                 $verInfo = if ($f.VersionInfo.FileVersion) { " [$($f.Name) v$($f.VersionInfo.FileVersion.Split(' ')[0])]" } else { " [$($f.Name)]" }
                 [void]$DetectedLibraries.Add($sig.Name + $verInfo)
             }
@@ -450,10 +607,9 @@ foreach ($f in $AllFiles) {
     }
 }
 
-# Header-only / Statically Linked Library Detection (GLM, ImGui, stb, etc.) via PE Strings
 $MainExes = $AllFiles | Where-Object { $_.Extension -eq ".exe" -and $_.Length -lt 150MB } | Select-Object -First 3
 foreach ($exe in $MainExes) {
-    $binText = Read-FileHeadAscii $exe.FullName 4194304 # Read up to 4MB
+    $binText = Read-FileHeadAscii $exe.FullName 4194304
     if ($binText -match 'glm::detail|glm::vec[234]|glm::mat[234]') {
         [void]$DetectedLibraries.Add("GLM (OpenGL Mathematics - statically linked in $($exe.Name))")
     }
@@ -469,17 +625,26 @@ foreach ($exe in $MainExes) {
 }
 
 # ==============================================================================
-# 3. OUTPUT RESULTS
+# 4. OUTPUT RESULTS
 # ==============================================================================
 
 Write-Host "`n==========================================" -ForegroundColor Green
-Write-Host " GAME ENGINE & ARCHITECTURE REPORT" -ForegroundColor Green
+Write-Host " GAME ENGINE REPORT" -ForegroundColor Green
 Write-Host "==========================================" -ForegroundColor Green
 
 if ($DetectedEngines.Count -gt 0) {
     $DetectedEngines | Format-Table -AutoSize
+} elseif ($DetectedWrappers.Count -gt 0) {
+    Write-Host "Standalone Web/Desktop App Game (No separate third-party game engine layer; see App Container below)." -ForegroundColor Cyan
 } else {
-    Write-Host "No high-level commercial/scripting game engine detected (likely custom C++/C# engine)." -ForegroundColor Yellow
+    Write-Host "No known commercial/scripting game engine detected (likely custom C++/C#/Rust engine)." -ForegroundColor Yellow
+}
+
+if ($DetectedWrappers.Count -gt 0) {
+    Write-Host "==========================================" -ForegroundColor Green
+    Write-Host " APP CONTAINER / RUNTIME WRAPPER" -ForegroundColor Green
+    Write-Host "==========================================" -ForegroundColor Green
+    $DetectedWrappers | Format-Table -AutoSize
 }
 
 Write-Host "==========================================" -ForegroundColor Green
