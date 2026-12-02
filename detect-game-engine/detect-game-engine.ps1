@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
-    Detects the game engine, engine version, app wrapper/runtime (NW.js including package.json +
-    .lnk shortcut target/arguments, Electron, Tauri/WebView2, JRubyFX), QSP client target,
-    and core graphics/audio libraries for an installed game directory.
+    Detects game engines, engine versions, app wrappers/runtimes (NW.js including package.json +
+    .lnk shortcuts, Electron, Tauri/WebView2, JRubyFX), QSP client targets, and graphics/audio/
+    physics/media libraries—including inside single-EXE / SFX / ZIP / archive containers.
 
 .EXAMPLE
     .\Detect-GameEngine.ps1 -Path "D:\Games\MyGame"
@@ -12,7 +12,9 @@
 param (
     [Parameter(Mandatory = $true, Position = 0)]
     [ValidateScript({ Test-Path $_ -PathType Container })]
-    [string]$Path
+    [string]$Path,
+
+    [int]$MaxArchiveExtractBytes = 67108864 # 64 MB cap per extracted container
 )
 
 $ErrorActionPreference = "SilentlyContinue"
@@ -21,26 +23,45 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $RootPath = (Resolve-Path $Path).Path
 Write-Host "Scanning directory: $RootPath ..." -ForegroundColor Cyan
 
+# Temporary workspace for inspected embedded/SFX/ZIP containers
+$TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("GameEngineScan_" + [guid]::NewGuid().ToString("N"))
+New-Item -Path $TempRoot -ItemType Directory -Force | Out-Null
+
+$7ZipExe = @("7z.exe", "7za.exe") | ForEach-Object { Get-Command $_ -ErrorAction SilentlyContinue } | Select-Object -First 1 -ExpandProperty Source
+if (-not $7ZipExe) {
+    foreach ($cand in @("$env:ProgramFiles\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe")) {
+        if (Test-Path $cand) { $7ZipExe = $cand; break }
+    }
+}
+
 # Build fast lookup indices
 $AllFiles = Get-ChildItem -Path $RootPath -Recurse -File
 $FileNames = @{}
 $Extensions = @{}
 
-foreach ($f in $AllFiles) {
-    $lowerName = $f.Name.ToLowerInvariant()
-    if (-not $FileNames.ContainsKey($lowerName)) {
-        $FileNames[$lowerName] = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
-    }
-    $FileNames[$lowerName].Add($f)
-
-    $ext = $f.Extension.ToLowerInvariant()
-    if ($ext) {
-        if (-not $Extensions.ContainsKey($ext)) {
-            $Extensions[$ext] = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
+function Index-FileList($Files) {
+    foreach ($f in $Files) {
+        $lowerName = $f.Name.ToLowerInvariant()
+        if (-not $FileNames.ContainsKey($lowerName)) {
+            $FileNames[$lowerName] = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
         }
-        $Extensions[$ext].Add($f)
+        if (-not ($FileNames[$lowerName] | Where-Object { $_.FullName -eq $f.FullName })) {
+            $FileNames[$lowerName].Add($f)
+        }
+
+        $ext = $f.Extension.ToLowerInvariant()
+        if ($ext) {
+            if (-not $Extensions.ContainsKey($ext)) {
+                $Extensions[$ext] = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
+            }
+            if (-not ($Extensions[$ext] | Where-Object { $_.FullName -eq $f.FullName })) {
+                $Extensions[$ext].Add($f)
+            }
+        }
     }
 }
+
+Index-FileList $AllFiles
 
 # Helper functions
 function Has-File($Name) {
@@ -109,6 +130,94 @@ function Get-ShortcutInfo($LnkPath) {
     }
 }
 
+function Test-HasZipSignature($FilePath) {
+    try {
+        $fs = [System.IO.File]::OpenRead($FilePath)
+        if ($fs.Length -lt 4) { $fs.Close(); return $false }
+        $buf = New-Object byte[] 4
+        [void]$fs.Read($buf, 0, 4)
+        $fs.Close()
+        # Local file header PK\x03\x04 or empty archive PK\x05\x06
+        return ($buf[0] -eq 0x50 -and $buf[1] -eq 0x4B -and ($buf[2] -eq 0x03 -or $buf[2] -eq 0x05))
+    } catch {
+        return $false
+    }
+}
+
+function Extract-EmbeddedZipFromExe($ExePath, $DestDir) {
+    # Scans EXE for PK\x03\x04 / PK\x05\x06 (e.g., fused LOVE / Enigma / SFX / zip-appended EXEs)
+    try {
+        $bytes = [System.IO.File]::ReadAllBytes($ExePath)
+        for ($i = 0; $i -lt ($bytes.Length - 4); $i++) {
+            if ($bytes[$i] -eq 0x50 -and $bytes[$i + 1] -eq 0x4B -and $bytes[$i + 2] -eq 0x03 -and $bytes[$i + 3] -eq 0x04) {
+                $sliceLen = $bytes.Length - $i
+                if ($sliceLen -le $MaxArchiveExtractBytes) {
+                    $tmpZip = Join-Path $TempRoot ("fused_" + [guid]::NewGuid().ToString("N") + ".zip")
+                    [System.IO.File]::WriteAllBytes($tmpZip, $bytes[$i..($bytes.Length - 1)])
+                    [System.IO.Compression.ZipFile]::ExtractToDirectory($tmpZip, $DestDir)
+                    Remove-Item $tmpZip -Force -ErrorAction SilentlyContinue
+                    return $true
+                }
+                break
+            }
+        }
+    } catch {}
+    return $false
+}
+
+function Expand-GameContainers($SourceFiles) {
+    $extractedAny = $false
+    $candidates = $SourceFiles | Where-Object {
+        $_.Length -le $MaxArchiveExtractBytes -and (
+            $_.Extension.ToLowerInvariant() -in ".zip", ".7z", ".rar", ".nw", ".love" -or
+            ($_.Extension.ToLowerInvariant() -eq ".exe" -and $_.Name -notmatch 'unins|vcredist|dxsetup|ndp|webview2')
+        )
+    } | Select-Object -First 8
+
+    foreach ($c in $candidates) {
+        $subDir = Join-Path $TempRoot ("c_" + [guid]::NewGuid().ToString("N"))
+        New-Item -Path $subDir -ItemType Directory -Force | Out-Null
+        $ok = $false
+
+        if ($c.Extension.ToLowerInvariant() -in ".zip", ".nw", ".love" -or (Test-HasZipSignature $c.FullName)) {
+            try {
+                [System.IO.Compression.ZipFile]::ExtractToDirectory($c.FullName, $subDir)
+                $ok = $true
+            } catch {}
+        }
+
+        if (-not $ok -and $7ZipExe) {
+            try {
+                $null = & $7ZipExe x -y "-o$subDir" $c.FullName 2>$null
+                if ($LASTEXITCODE -eq 0 -and (Get-ChildItem -Path $subDir -Recurse -File | Measure-Object).Count -gt 0) {
+                    $ok = $true
+                }
+            } catch {}
+        }
+
+        if (-not $ok -and $c.Extension.ToLowerInvariant() -eq ".exe") {
+            $ok = Extract-EmbeddedZipFromExe $c.FullName $subDir
+        }
+
+        if ($ok) {
+            $newFiles = Get-ChildItem -Path $subDir -Recurse -File
+            if ($newFiles.Count -gt 0) {
+                Index-FileList $newFiles
+                $script:AllFiles = @($script:AllFiles) + @($newFiles)
+                $extractedAny = $true
+            }
+        } else {
+            Remove-Item $subDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    return $extractedAny
+}
+
+# Unpack ZIP / 7Z / RAR / NW / LOVE / SFX / fused-EXE containers if present
+if (Expand-GameContainers $AllFiles) {
+    Write-Host "Inspecting unpacked archive / SFX / fused container contents..." -ForegroundColor DarkCyan
+}
+
 $DetectedEngines   = [System.Collections.Generic.List[PSCustomObject]]::new()
 $DetectedWrappers  = [System.Collections.Generic.List[PSCustomObject]]::new()
 $DetectedLibraries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -134,10 +243,10 @@ function Add-Wrapper($Name, $Version = "Unknown", $Details = "") {
 }
 
 # ==============================================================================
-# 1. APP WRAPPER / CONTAINER RUNTIME DETECTION (NW.js, Electron, Tauri, WebView2, JRubyFX)
+# 1. APP WRAPPER / CONTAINER RUNTIME DETECTION
 # ==============================================================================
 
-# --- NW.js (including local binaries, package.json, and .lnk shortcuts to nw.exe) ---
+# --- NW.js (local binaries, package.json, or .lnk shortcuts) ---
 $NwShortcutMatches = [System.Collections.Generic.List[PSCustomObject]]::new()
 foreach ($lnk in (Get-FilesByExt ".lnk")) {
     $scInfo = Get-ShortcutInfo $lnk.FullName
@@ -153,7 +262,7 @@ $HasLocalNwBinary = (Has-File "nw.dll") -or (Has-File "nw.exe") -or (Has-File "n
 $HasPackageJson   = Has-File "package.json"
 $HasNwShortcut    = $NwShortcutMatches.Count -gt 0
 
-if ($HasLocalNwBinary -or $HasNwShortcut -or ($HasPackageJson -and ($AllFiles | Where-Object { $_.Extension -in ".html", ".htm", ".js" }))) {
+if ($HasLocalNwBinary -or $HasNwShortcut -or ($HasPackageJson -and ($AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -in ".html", ".htm", ".xhtml", ".js" }))) {
     $nwVer = "Unknown"
     $nwBinCandidate = $null
 
@@ -201,7 +310,7 @@ if ($HasLocalNwBinary -or $HasNwShortcut -or ($HasPackageJson -and ($AllFiles | 
 if ((Has-File "electron.exe") -or (Has-Extension ".asar") -or ((Has-File "libcef.dll") -and (Has-File "ffmpeg.dll") -and (Has-File "resources.pak") -and -not $HasLocalNwBinary)) {
     $elVer = "Unknown"
     $asar = Get-FilesByExt ".asar" | Select-Object -First 1
-    $targetBin = $AllFiles | Where-Object { $_.Extension -eq ".exe" -and $_.Length -gt 50MB } | Select-Object -First 1
+    $targetBin = $AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" -and $_.Length -gt 50MB } | Select-Object -First 1
     if ($targetBin) {
         $head = Read-FileHeadAscii $targetBin.FullName 4194304
         if ($head -match 'Electron/(\d+\.\d+\.\d+)') { $elVer = $Matches[1] }
@@ -213,8 +322,8 @@ if ((Has-File "electron.exe") -or (Has-Extension ".asar") -or ((Has-File "libcef
 # --- TAURI & MICROSOFT WEBVIEW2 ---
 $HasWebView2 = (Has-File "WebView2Loader.dll") -or ($AllFiles | Where-Object { $_.Name -match 'msedgewebview2\.exe' })
 $IsTauri = $false
-if ($HasWebView2 -or ($AllFiles | Where-Object { $_.Extension -eq ".exe" })) {
-    $exes = $AllFiles | Where-Object { $_.Extension -eq ".exe" -and $_.Length -lt 150MB } | Select-Object -First 4
+if ($HasWebView2 -or ($AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" })) {
+    $exes = $AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" -and $_.Length -lt 150MB } | Select-Object -First 4
     foreach ($exe in $exes) {
         $binAscii = Read-FileHeadAscii $exe.FullName 4194304
         if ($binAscii -match 'tauri::|__TAURI__|tauri-runtime-wry|wry::webview') {
@@ -307,7 +416,7 @@ $PakFiles = Get-FilesByExt ".pak"
 if ($UeExes.Count -gt 0 -or ($PakFiles.Count -gt 0 -and ($AllFiles | Where-Object { $_.FullName -match '[/\\]Content[/\\]Paks' }))) {
     $UeVer = "Unknown"
     $TargetExe = $UeExes | Select-Object -First 1
-    if (-not $TargetExe) { $TargetExe = $AllFiles | Where-Object { $_.Extension -eq ".exe" -and $_.Length -gt 10MB } | Select-Object -First 1 }
+    if (-not $TargetExe) { $TargetExe = $AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" -and $_.Length -gt 10MB } | Select-Object -First 1 }
     if ($TargetExe -and $TargetExe.VersionInfo.ProductVersion -match '^(\d+\.\d+\.\d+)') {
         $UeVer = "UE " + $Matches[1]
     }
@@ -331,7 +440,7 @@ if ($PckFiles.Count -gt 0 -or (Has-File "godot.pck") -or ($AllFiles | Where-Obje
         if ($head -match 'ActionGameMaker|agm_core') { $IsActionGameMaker = $true }
     }
     if ($GodotVer -eq "Unknown") {
-        $exe = $AllFiles | Where-Object { $_.Extension -eq ".exe" } | Select-Object -First 1
+        $exe = $AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" } | Select-Object -First 1
         if ($exe) {
             $head = Read-FileHeadAscii $exe.FullName 2097152
             if ($head -match 'Godot Engine v(\d+\.\d+(?:\.\d+)?)') { $GodotVer = $Matches[1] }
@@ -345,17 +454,92 @@ if ($PckFiles.Count -gt 0 -or (Has-File "godot.pck") -or ($AllFiles | Where-Obje
     }
 }
 
+# --- CLICKTEAM FUSION (2.5) ---
+$CtMfx = $AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".mfx" -or $_.Name -match '^mmfs2\.dll$' }
+$CtExe = $AllFiles | Where-Object {
+    $_.Extension.ToLowerInvariant() -eq ".exe" -and (
+        $_.VersionInfo.CompanyName -match 'Clickteam' -or
+        $_.VersionInfo.ProductName -match 'Clickteam|Multimedia Fusion' -or
+        (Read-FileHeadAscii $_.FullName 1048576) -match 'Clickteam Fusion|mmfs2|CNC_Version'
+    )
+}
+if ($CtMfx.Count -gt 0 -or $CtExe.Count -gt 0) {
+    $ctVer = "Fusion 2.5"
+    $firstCt = $CtExe | Select-Object -First 1
+    if ($firstCt -and $firstCt.VersionInfo.ProductVersion) { $ctVer = $firstCt.VersionInfo.ProductVersion.Split(' ')[0] }
+    Add-Engine "Clickteam Fusion" $ctVer "Extensions (.mfx): $($CtMfx.Count)"
+}
+
+# --- ADVENTURE GAME STUDIO (AGS) ---
+if ((Has-File "acsprset.spr") -or ($AllFiles | Where-Object { $_.Name -match '^agsfnt.*\.wfn$' }) -or ($AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" -and (Read-FileHeadAscii $_.FullName 2097152) -match 'Adventure Game Studio|ags_runtime' })) {
+    $agsVer = "Unknown"
+    $agsExe = $AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" } | Select-Object -First 1
+    if ($agsExe) {
+        $h = Read-FileHeadAscii $agsExe.FullName 2097152
+        if ($h -match 'Adventure Game Studio v?(\d+\.\d+(?:\.\d+)?)') { $agsVer = $Matches[1] }
+    }
+    Add-Engine "Adventure Game Studio (AGS)" $agsVer
+}
+
+# --- LOVE (LOVE2D) & SOLAR2D ---
+if ((Has-File "love.dll") -or (Has-File "conf.lua") -or ((Has-File "main.lua") -and ($AllFiles | Where-Object { $_.Name -match 'love|lua51' })) -or ($AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" -and (Read-FileHeadAscii $_.FullName 2097152) -match 'LOVE-|love\.graphics' })) {
+    $loveVer = "Unknown"
+    $loveDll = Get-MatchedFiles "love.dll" | Select-Object -First 1
+    if ($loveDll -and $loveDll.VersionInfo.FileVersion) { $loveVer = $loveDll.VersionInfo.FileVersion.Split(' ')[0] }
+    else {
+        $lExe = $AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" } | Select-Object -First 1
+        if ($lExe -and (Read-FileHeadAscii $lExe.FullName 2097152) -match 'LOVE-(\d+\.\d+(?:\.\d+)?)') { $loveVer = $Matches[1] }
+    }
+    Add-Engine "LOVE (Love2D)" $loveVer "Lua 2D Framework"
+}
+if ((Has-Extension ".lu") -or (Has-File "CoronaCards.dll") -or ($AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" -and (Read-FileHeadAscii $_.FullName 2097152) -match 'Solar2D|Corona Labs' })) {
+    Add-Engine "Solar2D" "Lua Framework"
+}
+
+# --- DEFOLD ---
+if ((Has-Extension ".arci") -or (Has-Extension ".arcd") -or ($AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" -and (Read-FileHeadAscii $_.FullName 2097152) -match 'Defold|dmengine' })) {
+    Add-Engine "Defold" "Lua / C++ Engine"
+}
+
+# --- GDEVELOP ---
+if (($AllFiles | Where-Object { $_.Name -match 'gdjs-.*\.js|gdevelop' }) -or ($AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" -and (Read-FileHeadAscii $_.FullName 2097152) -match 'GDevelop|gdjs' })) {
+    Add-Engine "GDevelop" "GDJS / Native Runtime"
+}
+
+# --- MONOGAME / FNA / XNA ---
+if ($AllFiles | Where-Object { $_.Name -match '^MonoGame\.Framework.*\.dll$' }) {
+    $mgDll = $AllFiles | Where-Object { $_.Name -match '^MonoGame\.Framework.*\.dll$' } | Select-Object -First 1
+    Add-Engine "MonoGame" $(if ($mgDll.VersionInfo.FileVersion) { $mgDll.VersionInfo.FileVersion.Split(' ')[0] } else { "C# Framework" })
+}
+if (Has-File "FNA.dll") {
+    $fnaDll = Get-MatchedFiles "FNA.dll" | Select-Object -First 1
+    Add-Engine "FNA" $(if ($fnaDll.VersionInfo.FileVersion) { $fnaDll.VersionInfo.FileVersion.Split(' ')[0] } else { "XNA Reimplementation" })
+}
+if ($AllFiles | Where-Object { $_.Name -match '^Microsoft\.Xna\.Framework.*\.dll$' }) {
+    Add-Engine "Microsoft XNA" "XNA Framework"
+}
+
+# --- COCOS2D-X / COCOS CREATOR ---
+if ((Has-File "libcocos2d.dll") -or ($AllFiles | Where-Object { $_.Name -match 'cocos2d-js|cc\.game' }) -or ($AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" -and (Read-FileHeadAscii $_.FullName 2097152) -match 'cocos2d-x|Cocos Creator' })) {
+    Add-Engine "Cocos2d / Cocos Creator" "2D/3D Runtime"
+}
+
+# --- INK / INKLE ---
+if ((Has-File "ink-engine-runtime.dll") -or ($AllFiles | Where-Object { $_.Name -match '\.ink\.json$' })) {
+    Add-Engine "Ink (Inkle)" "Narrative Scripting"
+}
+
 # --- KIRIKIRI (KiriKiri 2 / KiriKiri Z / KiriKiri SDL2) ---
 $Xp3Files = Get-FilesByExt ".xp3"
-$KrkrPlugins = $AllFiles | Where-Object { $_.Extension -in ".tpm", ".dll" -and $_.Name -match '^(kr|krmovie|krflash|wuvorbis|extrans|fstat|csvParser|layerEx)' }
-$KrkrExes = $AllFiles | Where-Object { $_.Extension -eq ".exe" -and ($_.Name -match '^krkr' -or $_.VersionInfo.ProductName -match 'KIRIKIRI|吉里吉里' -or $_.VersionInfo.FileDescription -match 'KIRIKIRI|吉里吉里') }
+$KrkrPlugins = $AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -in ".tpm", ".dll" -and $_.Name -match '^(kr|krmovie|krflash|wuvorbis|extrans|fstat|csvParser|layerEx)' }
+$KrkrExes = $AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" -and ($_.Name -match '^krkr' -or $_.VersionInfo.ProductName -match 'KIRIKIRI|吉里吉里' -or $_.VersionInfo.FileDescription -match 'KIRIKIRI|吉里吉里') }
 
 if ($Xp3Files.Count -gt 0 -or $KrkrExes.Count -gt 0 -or (Has-File "krdevui.dll") -or (Has-File "krmovie.dll")) {
     $krVer = "Unknown"
     $krBranch = "KiriKiri"
     $targetKrExe = $KrkrExes | Select-Object -First 1
     if (-not $targetKrExe) {
-        $targetKrExe = $AllFiles | Where-Object { $_.Extension -eq ".exe" -and $_.Name -notmatch 'unins|config|setup' } | Select-Object -First 1
+        $targetKrExe = $AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" -and $_.Name -notmatch 'unins|config|setup' } | Select-Object -First 1
     }
 
     if ($targetKrExe) {
@@ -426,7 +610,7 @@ if ((Has-File "data.dts") -or (Has-File "runtime.rts") -or (Has-Extension ".dts"
 if ((Has-File "sgb_rpgplayer.exe") -or (Has-Extension ".sgb") -or ($AllFiles | Where-Object { $_.Name -match 'sgb_.*\.dll|SmileGameBuilder' })) {
     $sgbVer = "Unknown"
     $sgbExe = Get-MatchedFiles "sgb_rpgplayer.exe" | Select-Object -First 1
-    if (-not $sgbExe) { $sgbExe = $AllFiles | Where-Object { $_.Extension -eq ".exe" } | Select-Object -First 1 }
+    if (-not $sgbExe) { $sgbExe = $AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" } | Select-Object -First 1 }
     if ($sgbExe -and $sgbExe.VersionInfo.FileVersion) {
         $sgbVer = $sgbExe.VersionInfo.FileVersion.Split(' ')[0]
     }
@@ -436,7 +620,7 @@ if ((Has-File "sgb_rpgplayer.exe") -or (Has-Extension ".sgb") -or ($AllFiles | W
 # --- RPG DEVELOPER BAKIN ---
 if ((Has-Extension ".bakin") -or (Has-Extension ".lyrbr") -or (Has-Extension ".defbr") -or ($AllFiles | Where-Object { $_.Name -match 'BakinPlayer|rpgbakin' })) {
     $bakinVer = "Unknown"
-    $bExe = $AllFiles | Where-Object { $_.Extension -eq ".exe" -and $_.Name -notmatch 'unins|crash' } | Select-Object -First 1
+    $bExe = $AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" -and $_.Name -notmatch 'unins|crash' } | Select-Object -First 1
     if ($bExe) {
         $fv = $bExe.VersionInfo.FileVersion
         $head = Read-FileHeadAscii $bExe.FullName 2097152
@@ -537,7 +721,7 @@ if ((Has-File "data.win") -or (Has-File "game.unx") -or (Has-File "game.ios") -o
         } catch {}
     }
     if ($gmVer -eq "Unknown") {
-        $exe = $AllFiles | Where-Object { $_.Extension -eq ".exe" } | Select-Object -First 1
+        $exe = $AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" } | Select-Object -First 1
         if ($exe -and $exe.VersionInfo.FileVersion) { $gmVer = "Runner v$($exe.VersionInfo.FileVersion)" }
     }
     Add-Engine "GameMaker" $gmVer
@@ -567,8 +751,6 @@ foreach ($ext in @(".html", ".htm", ".xhtml")) {
         [void]$WebStoryFiles.Add($wf)
     }
 }
-
-# Prioritize package.json "main" target if present
 $pkgObj = Get-MatchedFiles "package.json" | Select-Object -First 1
 if ($pkgObj) {
     try {
@@ -583,31 +765,24 @@ if ($pkgObj) {
         }
     } catch {}
 }
-
 foreach ($html in $WebStoryFiles) {
     $sample = Read-FileHeadAscii $html.FullName 2097152
     $tag = ""
-    if ($sample -match '<tw-storydata\b[^>]*>') {
-        $tag = $Matches[0]
-    }
-
+    if ($sample -match '<tw-storydata\b[^>]*>') { $tag = $Matches[0] }
     $format = if ($tag -match 'format\s*=\s*["'']([^"''>]+)["'']') { $Matches[1] } else { "" }
     $fmtVer = if ($tag -match 'format-version\s*=\s*["'']([^"''>]+)["'']') { $Matches[1] } else { "Unknown" }
     $creator = if ($tag -match 'creator\s*=\s*["'']([^"''>]+)["'']') { $Matches[1] } else { "Twine" }
     $creatorVer = if ($tag -match 'creator-version\s*=\s*["'']([^"''>]+)["'']') { $Matches[1] } else { "" }
 
-    # Fallback markers if <tw-storydata> is further down or format attribute is omitted
     if (-not $format) {
         if ($sample -match 'SugarCube') { $format = "SugarCube" }
         elseif ($sample -match 'Harlowe') { $format = "Harlowe" }
         elseif ($tag) { $format = "Unknown Format" }
     }
-
     if ($format) {
         $engineLabel = if ($format -match 'SugarCube') { "Twine (SugarCube)" }
                        elseif ($format -match 'Harlowe') { "Twine (Harlowe)" }
                        else { "Twine ($format)" }
-
         Add-Engine $engineLabel $fmtVer "Creator: $creator $creatorVer | File: $($html.Name)"
         break
     }
@@ -646,7 +821,7 @@ if ($QspFiles.Count -gt 0) {
         $ClientTargets.Add("qSpider (Web/WASM HTML5 player)")
     }
 
-    $HasWebAssets = (Has-Extension ".html") -or (Has-Extension ".css") -or (Has-Extension ".js")
+    $HasWebAssets = (Has-Extension ".html") -or (Has-Extension ".htm") -or (Has-Extension ".css") -or (Has-Extension ".js")
     $HasVideoAssets = (Has-Extension ".mp4") -or (Has-Extension ".webm") -or (Has-Extension ".avi")
 
     foreach ($qf in $QspFiles) {
@@ -665,29 +840,36 @@ if ($QspFiles.Count -gt 0) {
 
 
 # ==============================================================================
-# 3. LIBRARIES & GRAPHICS FRAMEWORKS DETECTION
+# 3. LIBRARIES & GRAPHICS/AUDIO/PHYSICS/MEDIA FRAMEWORKS DETECTION
 # ==============================================================================
 
 $LibSignatures = @(
     @{ Name = "NW.js (node-webkit)";     Patterns = @('^nw\.dll$', '^nw\.exe$', '^nw_elf\.dll$', '^node\.dll$') },
     @{ Name = "Electron / Chromium CEF"; Patterns = @('^libcef\.dll$', '^chrome_elf\.dll$', '^electron\.exe$') },
     @{ Name = "Microsoft WebView2";      Patterns = @('^WebView2Loader\.dll$') },
-    @{ Name = "SDL (Simple DirectMedia Layer)"; Patterns = @('^SDL\.dll$', '^SDL2\.dll$', '^SDL3\.dll$', '^SDL2_image\.dll$', '^SDL2_mixer\.dll$') },
+    @{ Name = "SDL (Simple DirectMedia Layer)"; Patterns = @('^SDL\.dll$', '^SDL2\.dll$', '^SDL3\.dll$', '^SDL2_image\.dll$', '^SDL2_mixer\.dll$', '^SDL2_ttf\.dll$') },
     @{ Name = "SFML (Simple and Fast Multimedia Library)"; Patterns = @('^sfml-graphics.*\.dll$', '^sfml-window.*\.dll$', '^sfml-system.*\.dll$', '^sfml-audio.*\.dll$') },
-    @{ Name = "OpenGL";                  Patterns = @('^opengl32\.dll$', '^libGLESv2\.dll$', '^libEGL\.dll$') },
+    @{ Name = "raylib";                  Patterns = @('^raylib\.dll$') },
+    @{ Name = "OGRE (3D Engine)";        Patterns = @('^OgreMain.*\.dll$', '^RenderSystem_.*\.dll$') },
+    @{ Name = "Irrlicht Engine";         Patterns = @('^Irrlicht\.dll$') },
+    @{ Name = "ANGLE (GLES/EGL)";        Patterns = @('^libGLESv2\.dll$', '^libEGL\.dll$') },
+    @{ Name = "OpenGL";                  Patterns = @('^opengl32\.dll$') },
     @{ Name = "GLEW (OpenGL Extension Wrangler)"; Patterns = @('^glew32\.dll$', '^glew64\.dll$') },
     @{ Name = "GLUT / FreeGLUT";         Patterns = @('^glut32\.dll$', '^freeglut\.dll$') },
     @{ Name = "GLFW";                    Patterns = @('^glfw3\.dll$', '^glfw\.dll$') },
     @{ Name = "OpenSceneGraph (OSG)";    Patterns = @('^osg\d*-osg\.dll$', '^osgViewer\.dll$', '^osgDB\.dll$', '^OpenThreads\.dll$') },
     @{ Name = "Castle Game Engine";      Patterns = @('^castle.*\.dll$', '^castle-engine\.exe$') },
     @{ Name = "Vulkan";                  Patterns = @('^vulkan-1\.dll$') },
-    @{ Name = "DirectX / D3D";           Patterns = @('^d3d9\.dll$', '^d3d11\.dll$', '^d3d12\.dll$', '^d3dx9.*\.dll$', '^dxcompiler\.dll$') },
+    @{ Name = "DirectX / D3D";           Patterns = @('^d3d9\.dll$', '^d3d11\.dll$', '^d3d12\.dll$', '^d3dx9.*\.dll$', '^dxcompiler\.dll$', '^xaudio2_.*\.dll$') },
     @{ Name = "FMOD Audio";              Patterns = @('^fmod\.dll$', '^fmodstudio\.dll$', '^fmodex\.dll$') },
     @{ Name = "Wwise Audio";             Patterns = @('^AkSoundEngine\.dll$') },
     @{ Name = "OpenAL Audio";            Patterns = @('^OpenAL32\.dll$', '^soft_oal\.dll$') },
+    @{ Name = "BASS Audio";              Patterns = @('^bass\.dll$', '^bass_.*\.dll$') },
+    @{ Name = "FFmpeg / LibAV";          Patterns = @('^ffmpeg\.exe$', '^avcodec.*\.dll$', '^avformat.*\.dll$', '^avutil.*\.dll$') },
+    @{ Name = "libVLC";                  Patterns = @('^libvlc\.dll$', '^libvlccore\.dll$') },
     @{ Name = "Bink Video";              Patterns = @('^binkw32\.dll$', '^bink2w64\.dll$') },
     @{ Name = "Qt Framework";            Patterns = @('^Qt5Core\.dll$', '^Qt6Core\.dll$', '^QtCore4\.dll$') },
-    @{ Name = "Mono / .NET Runtime";     Patterns = @('^mono\.dll$', '^mono-2.0-bdwgc\.dll$', '^coreclr\.dll$') },
+    @{ Name = "Mono / .NET Runtime";     Patterns = @('^mono\.dll$', '^mono-2\.0-bdwgc\.dll$', '^coreclr\.dll$') },
     @{ Name = "JRuby / JVM Runtime";     Patterns = @('^jruby.*\.dll$', '^jvm\.dll$') },
     @{ Name = "Lua / LuaJIT";            Patterns = @('^lua\d*\.dll$', '^lua51\.dll$', '^luajit\.dll$') },
     @{ Name = "PhysX";                   Patterns = @('^PhysX3.*\.dll$', '^PhysX_64\.dll$') },
@@ -705,7 +887,7 @@ foreach ($f in $AllFiles) {
     }
 }
 
-$MainExes = $AllFiles | Where-Object { $_.Extension -eq ".exe" -and $_.Length -lt 150MB } | Select-Object -First 3
+$MainExes = $AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -eq ".exe" -and $_.Length -lt 150MB } | Select-Object -First 4
 foreach ($exe in $MainExes) {
     $binText = Read-FileHeadAscii $exe.FullName 4194304
     if ($binText -match 'glm::detail|glm::vec[234]|glm::mat[234]') {
@@ -720,6 +902,43 @@ foreach ($exe in $MainExes) {
     if ($binText -match 'osg::Node|OpenSceneGraph') {
         [void]$DetectedLibraries.Add("OpenSceneGraph (compiled in $($exe.Name))")
     }
+    if ($binText -match 'raylib\.h|InitWindow\(|BeginDrawing\(') {
+        [void]$DetectedLibraries.Add("raylib (statically linked in $($exe.Name))")
+    }
+    if ($binText -match 'b2World|Box2D') {
+        [void]$DetectedLibraries.Add("Box2D Physics (statically linked in $($exe.Name))")
+    }
+    if ($binText -match 'btCollisionWorld|BulletDynamics') {
+        [void]$DetectedLibraries.Add("Bullet Physics (statically linked in $($exe.Name))")
+    }
+    if ($binText -match 'JPH::PhysicsSystem|Jolt') {
+        [void]$DetectedLibraries.Add("Jolt Physics (statically linked in $($exe.Name))")
+    }
+    if ($binText -match 'bgfx::init|bgfx') {
+        [void]$DetectedLibraries.Add("bgfx Rendering Library (statically linked in $($exe.Name))")
+    }
+    if ($binText -match 'GFx::Movie|Scaleform') {
+        [void]$DetectedLibraries.Add("Scaleform GFx UI (compiled in $($exe.Name))")
+    }
+}
+
+# Web/JS graphics engines inside HTML/HTM/XHTML/JS bundles
+foreach ($wf in ($AllFiles | Where-Object { $_.Extension.ToLowerInvariant() -in ".html", ".htm", ".xhtml", ".js" } | Select-Object -First 15)) {
+    $wText = Read-FileHeadAscii $wf.FullName 1048576
+    if ($wText -match 'THREE\.WebGLRenderer|three\.module\.js') {
+        [void]$DetectedLibraries.Add("Three.js (WebGL in $($wf.Name))")
+    }
+    if ($wText -match 'BABYLON\.Engine|babylon\.js') {
+        [void]$DetectedLibraries.Add("Babylon.js (WebGL/WebGPU in $($wf.Name))")
+    }
+    if ($wText -match 'Phaser\.Game|phaser\.min\.js') {
+        [void]$DetectedLibraries.Add("Phaser (HTML5 2D Engine in $($wf.Name))")
+    }
+}
+
+# Cleanup temporary extraction directory
+if (Test-Path $TempRoot) {
+    Remove-Item $TempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 # ==============================================================================
