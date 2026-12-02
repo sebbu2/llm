@@ -101,6 +101,7 @@ void scan_emit(scan_t *s, const char *mount, db_t *out);
  * return 0 = scanned, 1 = not this filesystem, -1 = error */
 int ntfs_scan(blk_t *b, scan_t *s);
 int fat_scan(blk_t *b, scan_t *s);                /* FAT12/16/32 + exFAT */
+int ext_scan(blk_t *b, scan_t *s);                /* ext2/3/4 */
 int walk_scan(const char *mount, scan_t *s);      /* fallback: plain readdir (POSIX) */
 
 /* ---------------------------------------------------------------- mounts.c */

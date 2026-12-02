@@ -67,8 +67,12 @@ static int scan_one(const src_t *sr, db_t *out) {
             fsl_warn("cannot open %s (root/Administrator needed for raw devices)", sr->dev);
             rc = -1;
         } else {
-            rc = ntfs_scan(b, &s);
-            if (rc == 1) { scan_clear(&s); rc = fat_scan(b, &s); }
+            static int (*const backends[])(blk_t *, scan_t *) = { ntfs_scan, fat_scan, ext_scan };
+            for (size_t k = 0; k < sizeof backends / sizeof *backends; k++) {
+                rc = backends[k](b, &s);
+                if (rc != 1) break;
+                scan_clear(&s);
+            }
             blk_close(b);
         }
     }

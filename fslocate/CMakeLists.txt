@@ -9,7 +9,7 @@ endif()
 
 add_executable(fslocate
   src/main.c src/util.c src/io.c src/scan.c
-  src/ntfs.c src/fat.c src/walk.c
+  src/ntfs.c src/fat.c src/ext.c src/walk.c
   src/db.c src/mounts.c)
 
 target_compile_definitions(fslocate PRIVATE FSL_VERSION="${PROJECT_VERSION}")
