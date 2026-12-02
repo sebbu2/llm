@@ -1168,3 +1168,172 @@ class RPGMakerAnalyzer:
                 f"{trigger_hint} -> {detail}",
                 list(current_conds),
             )
+
+    def _load_visumz_quest_definitions(self) -> dict[str, dict[str, Any]]:
+        """Parse VisuMZ_2_QuestSystem parameters from js/plugins.js if available."""
+        defs: dict[str, dict[str, Any]] = {}
+        data_dir = self.game_data.get("data_dir")
+        candidates: list[Path] = []
+        if data_dir:
+            p_root = Path(data_dir).parent
+            candidates.extend([p_root / "js" / "plugins.js", p_root / "www" / "js" / "plugins.js"])
+
+        plugins_js = next((p for p in candidates if p.is_file()), None)
+        if not plugins_js:
+            return defs
+
+        raw_js = plugins_js.read_text(encoding="utf-8", errors="ignore")
+        start = raw_js.find("[")
+        end = raw_js.rfind("]")
+        if start == -1 or end <= start:
+            return defs
+
+        try:
+            plugins = json.loads(raw_js[start : end + 1])
+        except Exception:
+            return defs
+
+        def _parse_nested(val: Any) -> Any:
+            if isinstance(val, str):
+                s = val.strip()
+                if (s.startswith("{") and s.endswith("}")) or (s.startswith("[") and s.endswith("]")):
+                    try:
+                        return _parse_nested(json.loads(s))
+                    except Exception:
+                        return val
+            elif isinstance(val, list):
+                return [_parse_nested(x) for x in val]
+            elif isinstance(val, dict):
+                return {k: _parse_nested(v) for k, v in val.items()}
+            return val
+
+        for entry in plugins:
+            if not isinstance(entry, dict) or entry.get("name") != "VisuMZ_2_QuestSystem":
+                continue
+            params = _parse_nested(entry.get("parameters") or {})
+            for pval in params.values():
+                items = pval if isinstance(pval, list) else [pval]
+                for qobj in items:
+                    if not isinstance(qobj, dict):
+                        continue
+                    qkey = str(qobj.get("Key") or qobj.get("key") or "").strip()
+                    if not qkey or qkey in _TEMPLATE_QUEST_KEYS:
+                        continue
+                    raw_objs = qobj.get("Objectives") or qobj.get("objectives") or []
+                    objectives: list[dict[str, Any]] = []
+                    if isinstance(raw_objs, list):
+                        for oidx, oitem in enumerate(raw_objs, start=1):
+                            if isinstance(oitem, dict):
+                                objectives.append(
+                                    {
+                                        "id": str(oitem.get("ID") or oitem.get("id") or oidx),
+                                        "text": str(oitem.get("Text") or oitem.get("Description") or oitem.get("text") or ""),
+                                    }
+                                )
+                            else:
+                                objectives.append({"id": str(oidx), "text": str(oitem)})
+                    defs[qkey] = {
+                        "key": qkey,
+                        "title": str(qobj.get("Title") or qobj.get("Name") or qkey),
+                        "subtext": str(qobj.get("Subtext") or qobj.get("Category") or ""),
+                        "difficulty": str(qobj.get("Difficulty") or ""),
+                        "objectives": objectives,
+                    }
+        return defs
+
+    def _extract_save_quest_states(self) -> dict[str, dict[str, Any]]:
+        """Read known/completed/failed quest & objective lists from save.quest_save_data."""
+        states: dict[str, dict[str, Any]] = {}
+        if not self.save:
+            return states
+        qdata = getattr(self.save, "quest_save_data", None) or {}
+
+        def _unwrap_list(obj: Any) -> list[Any]:
+            if isinstance(obj, list):
+                return obj
+            if isinstance(obj, dict):
+                for k in ("_data", "data", "@a"):
+                    if isinstance(obj.get(k), list):
+                        return obj[k]
+            return []
+
+        for field_name, raw_val in qdata.items():
+            low = field_name.lower()
+            if "known" in low or "active" in low:
+                for qk in _unwrap_list(raw_val):
+                    if isinstance(qk, str) and qk:
+                        states.setdefault(qk, {})["status"] = "active"
+            elif "complete" in low:
+                for qk in _unwrap_list(raw_val):
+                    if isinstance(qk, str) and qk:
+                        states.setdefault(qk, {})["status"] = "finished"
+            elif "fail" in low:
+                for qk in _unwrap_list(raw_val):
+                    if isinstance(qk, str) and qk:
+                        states.setdefault(qk, {})["status"] = "finished"
+                        states[qk]["failed"] = True
+            elif "objective" in low and isinstance(raw_val, dict):
+                # Map of questKey -> objective statuses
+                for qk, obj_map in raw_val.items():
+                    if isinstance(obj_map, dict):
+                        states.setdefault(str(qk), {})["objectives"] = obj_map
+        return states
+
+    def get_journal_quests(self, include_templates: bool = False) -> list[dict[str, Any]]:
+        """Return all VisuMZ_2_QuestSystem quests with plugin metadata, subquests, and save state."""
+        defs = self._load_visumz_quest_definitions()
+        event_keys = set(self.list_quest_keys(include_templates=include_templates))
+        save_states = self._extract_save_quest_states()
+
+        all_keys = sorted(
+            (set(defs.keys()) | event_keys) - (set() if include_templates else _TEMPLATE_QUEST_KEYS),
+            key=str.lower,
+        )
+
+        # Also gather objective IDs referenced in events when plugins.js lacks explicit objective text
+        event_obj_ids: dict[str, set[str]] = {}
+        for qk in all_keys:
+            for ref in self.event_index.get(f"quest:{qk}", []):
+                hint = str(ref.get("trigger_hint") or "")
+                m = re.search(r'targets=\[([^\]]*)\]', hint)
+                if m:
+                    for raw_id in re.findall(r'["\']?(\d+)["\']?', m.group(1)):
+                        event_obj_ids.setdefault(qk, set()).add(raw_id)
+
+        results: list[dict[str, Any]] = []
+        for qk in all_keys:
+            meta = defs.get(qk, {})
+            sv = save_states.get(qk, {})
+            status = sv.get("status", "not-started")
+            sv_objs = sv.get("objectives") or {}
+
+            objectives = list(meta.get("objectives") or [])
+            if not objectives and qk in event_obj_ids:
+                objectives = [
+                    {"id": oid, "text": f"Objective #{oid}"}
+                    for oid in sorted(event_obj_ids[qk], key=lambda x: int(x) if x.isdigit() else x)
+                ]
+
+            enriched_objs: list[dict[str, Any]] = []
+            for obj in objectives:
+                oid = str(obj["id"])
+                ostate = sv_objs.get(oid) or sv_objs.get(int(oid)) if oid.isdigit() else sv_objs.get(oid)
+                enriched_objs.append(
+                    {
+                        "id": oid,
+                        "text": obj.get("text") or f"Objective #{oid}",
+                        "state": ostate or ("pending" if status == "active" else "unrevealed"),
+                    }
+                )
+
+            results.append(
+                {
+                    "key": qk,
+                    "title": meta.get("title") or qk,
+                    "subtext": meta.get("subtext") or "",
+                    "difficulty": meta.get("difficulty") or "",
+                    "status": status,
+                    "objectives": enriched_objs,
+                }
+            )
+        return results

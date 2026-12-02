@@ -131,10 +131,33 @@ def main() -> None:
 
     sub = parser.add_subparsers(dest="command", required=True)
 
-    status_p = sub.add_parser("status", help="Show latest save location and detected quests")
-    status_p.add_argument("--all", action="store_true", help="Include unstarted/zero-state quest clusters")
-    
-    sub.add_parser("quests", help="List detected quests and where to continue")
+    status_p = sub.add_parser("status", help="Show save location, inventory/equipment counts, and quest states")
+
+    quests_p = sub.add_parser("quests", help="Detect switch/variable quest clusters and trace writers")
+    quests_p.add_argument(
+        "--filter",
+        choices=["all", "active", "unstarted", "completed"],
+        default="all",
+        help="Filter detected quest clusters (default: all)",
+    )
+    quests_p.add_argument(
+        "--actions",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Show or hide ranked next actions (default: --actions)",
+    )
+    quests_p.add_argument(
+        "--writers",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Show or hide writer locations (default: --writers)",
+    )
+    quests_p.add_argument(
+        "--with-save",
+        action="store_true",
+        help="Include save metadata envelope in --json output",
+    )
+
     sub.add_parser("discover", help="List named switches/variables, current map events, and save keys")
     sub.add_parser("list-quests", help="List all VisuMZ_2_QuestSystem quest keys found in project events")
 
@@ -160,35 +183,53 @@ def main() -> None:
     analyzer = RPGMakerAnalyzer(game_data, save)
 
     if args.command == "list-quests":
-        qkeys = analyzer.list_quest_keys(include_templates=False)
+        journal = analyzer.get_journal_quests(include_templates=False)
         if args.json:
-            print(json.dumps(qkeys, indent=2))
+            print(json.dumps(journal, indent=2, default=str))
         else:
-            for qk in qkeys:
-                print(qk)
+            for q in journal:
+                header = f"{q['key']}"
+                if q["title"] and q["title"] != q["key"]:
+                    header += f" — {q['title']}"
+                extras = [x for x in (q["subtext"], q["difficulty"], f"[{q['status']}]") if x]
+                print(f"{header} ({', '.join(extras)})")
+                for obj in q["objectives"]:
+                    print(f"  - [{obj['id']}] {obj['text']} ({obj['state']})")
         return
-    elif args.command == "status":
-        quests = analyzer.detect_quests()
-        payload = {
-            "save": None
-            if save is None
-            else {
-                "path": save.save_path,
-                "updated": save.timestamp,
-                "map_id": save.map_id,
-                "map_name": analyzer.map_names.get(save.map_id, f"Map {save.map_id}"),
-                "position": [save.player_x, save.player_y],
-            },
-            "quest_count": len(quests),
-            "quests": [q.__dict__ for q in quests],
-        }
-        # Filtering active vs. all in status:
-        shown_quests = (
-            quests
-            if args.all
-            else [q for q in quests if not q.current_summary.startswith("Tracked states:")]
-        )
+
+    if args.command == "status":
+        journal = analyzer.get_journal_quests(include_templates=False)
+        item_kinds = len(save.party_items) if save else 0
+        item_total = sum(save.party_items.values()) if save else 0
+        weapon_total = sum(getattr(save, "party_weapons", {}).values()) if save else 0
+        armor_total = sum(getattr(save, "party_armors", {}).values()) if save else 0
+        equipped_total = getattr(save, "equipped_count", 0) if save else 0
+        equip_total = weapon_total + armor_total + equipped_total
+
         if args.json:
+            payload = {
+                "save": None
+                if save is None
+                else {
+                    "path": save.save_path,
+                    "updated": save.timestamp,
+                    "map_id": save.map_id,
+                    "map_name": analyzer.map_names.get(save.map_id, f"Map {save.map_id}"),
+                    "position": [save.player_x, save.player_y],
+                },
+                "inventory": {
+                    "unique_items": item_kinds,
+                    "total_items": item_total,
+                    "bag_weapons": weapon_total,
+                    "bag_armors": armor_total,
+                    "equipped_items": equipped_total,
+                    "total_equipment": equip_total,
+                },
+                "quests": [
+                    {"key": q["key"], "title": q["title"], "status": q["status"]}
+                    for q in journal
+                ],
+            }
             print(json.dumps(payload, indent=2, default=str))
             return
 
@@ -196,62 +237,96 @@ def main() -> None:
             mname = analyzer.map_names.get(save.map_id, f"Map {save.map_id}")
             print(f"Latest Save: {save.save_path} ({save.timestamp})")
             print(f"Current Location: Map {save.map_id} ({mname}) at ({save.player_x}, {save.player_y})")
+            print(
+                f"Inventory: {item_total} item(s) ({item_kinds} unique) | "
+                f"Equipment: {equip_total} total ({equipped_total} equipped, {weapon_total} weapons, {armor_total} armors)"
+            )
         else:
             print("Latest Save: None found (analyzing static game data only)")
-        print(f"Detected Quest Trackers: {len(shown_quests)}")
-        for q in shown_quests:
-            print(f"  * {q.title} — {q.current_summary}")
-            for act in q.next_actions:
-                print(f"      -> {act}")
+
+        print(f"Quests ({len(journal)}):")
+        for q in journal:
+            label = f"{q['key']} ({q['title']})" if q["title"] != q["key"] else q["key"]
+            print(f"  * {label}: {q['status']}")
 
     elif args.command == "quests":
-        quests = analyzer.detect_quests()
+        all_quests = analyzer.detect_quests()
+        if args.filter == "active":
+            quests = [q for q in all_quests if not q.current_summary.startswith("Tracked states:")]
+        elif args.filter == "unstarted":
+            quests = [q for q in all_quests if q.current_summary.startswith("Tracked states:")]
+        elif args.filter == "completed":
+            quests = [q for q in all_quests if "done" in q.title.lower() or "completed" in q.title.lower()]
+        else:
+            quests = all_quests
+
         if args.json:
-            print(json.dumps([q.__dict__ for q in quests], indent=2, default=str))
+            q_dicts = []
+            for q in quests:
+                d = dict(q.__dict__)
+                if not args.actions:
+                    d.pop("next_actions", None)
+                if not args.writers:
+                    d.pop("related_locations", None)
+                q_dicts.append(d)
+
+            if args.with_save:
+                out_payload = {
+                    "save": None
+                    if save is None
+                    else {
+                        "path": save.save_path,
+                        "updated": save.timestamp,
+                        "map_id": save.map_id,
+                        "map_name": analyzer.map_names.get(save.map_id, f"Map {save.map_id}"),
+                        "position": [save.player_x, save.player_y],
+                    },
+                    "quest_count": len(q_dicts),
+                    "quests": q_dicts,
+                }
+                print(json.dumps(out_payload, indent=2, default=str))
+            else:
+                print(json.dumps(q_dicts, indent=2, default=str))
             return
+
         for q in quests:
             print(f"=== {q.title} ({q.current_summary}) ===")
-            for act in q.next_actions:
-                print(f"  Action: {act}")
-            seen_locs: set[tuple[Any, ...]] = set()
-            for loc in q.related_locations:
-                sig = (
-                    loc.get("operation"),
-                    loc.get("trigger"),
-                    loc.get("map_id"),
-                    loc.get("event_id"),
-                    loc.get("event_name"),
-                    loc.get("x"),
-                    loc.get("y"),
-                )
-                if sig in seen_locs:
-                    continue
-                seen_locs.add(sig)
-
-                if loc.get("map_id") is None and loc.get("map_name") == "(Common)":
-                    ce_id = loc.get("event_id")
-                    print(
-                        f"  Writer: {loc['operation']} ({loc['trigger']}) @ "
-                        f"Common Event '{loc['event_name']}' [ID {ce_id}]"
+            if args.actions:
+                for act in q.next_actions:
+                    print(f"  Action: {act}")
+            if args.writers:
+                seen_locs: set[tuple[Any, ...]] = set()
+                for loc in q.related_locations:
+                    sig = (
+                        loc.get("operation"),
+                        loc.get("trigger"),
+                        loc.get("map_id"),
+                        loc.get("event_id"),
+                        loc.get("event_name"),
+                        loc.get("x"),
+                        loc.get("y"),
                     )
-                    # Resolve real Map ID & (x, y) callers for this Common Event
-                    for caller in analyzer.event_index.get(f"common:{ce_id}", []):
-                        if caller.get("source_type") == "map_event":
-                            print(
-                                f"    -> Called from Map {caller['map_id']} ({caller['map_name']}) "
-                                f"at ({caller['x']}, {caller['y']}) — '{caller['event_name']}' [ID {caller['event_id']}]"
-                            )
-                        else:
-                            print(
-                                f"    -> Called via {caller['trigger_hint']} — "
-                                f"'{caller['event_name']}' [ID {caller['event_id']}]"
-                            )
-                else:
-                    print(
-                        f"  Writer: {loc['operation']} ({loc['trigger']}) @ "
-                        f"Map {loc['map_id']} ({loc['map_name']}) ({loc['x']}, {loc['y']}) — "
-                        f"{loc['event_name']} [ID {loc['event_id']}]"
-                    )
+                    if sig in seen_locs:
+                        continue
+                    seen_locs.add(sig)
+                    if loc.get("map_id") is None and loc.get("map_name") == "(Common)":
+                        ce_id = loc.get("event_id")
+                        print(
+                            f"  Writer: {loc['operation']} ({loc['trigger']}) @ "
+                            f"Common Event '{loc['event_name']}' [ID {ce_id}]"
+                        )
+                        for caller in analyzer.event_index.get(f"common:{ce_id}", []):
+                            if caller.get("source_type") == "map_event":
+                                print(
+                                    f"    -> Called from Map {caller['map_id']} ({caller['map_name']}) "
+                                    f"at ({caller['x']}, {caller['y']}) — '{caller['event_name']}' [ID {caller['event_id']}]"
+                                )
+                    else:
+                        print(
+                            f"  Writer: {loc['operation']} ({loc['trigger']}) @ "
+                            f"Map {loc['map_id']} ({loc['map_name']}) ({loc['x']}, {loc['y']}) — "
+                            f"{loc['event_name']} [ID {loc['event_id']}]"
+                        )
 
     elif args.command == "trace":
         if args.kind in ("quest", "plugin"):

@@ -76,3 +76,8 @@ class SaveState:
     actor_skills: dict[int, set[int]] # actorId -> set of skillIds
     global_data: dict[str, Any] = field(default_factory=dict)
     config_data: dict[str, Any] = field(default_factory=dict)
+    # In SaveState (models.py), add optional fields with defaults so existing callers stay compatible:
+    party_weapons: dict[int, int] = field(default_factory=dict)
+    party_armors: dict[int, int] = field(default_factory=dict)
+    equipped_count: int = 0
+    quest_save_data: dict[str, Any] = field(default_factory=dict)

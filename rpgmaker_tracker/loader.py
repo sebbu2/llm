@@ -371,6 +371,38 @@ def load_save_state(root: Path) -> SaveState | None:
             if aid:
                 actor_skills[aid] = {int(s) for s in skills_arr if s is not None}
 
+    party_weapons: dict[int, int] = {}
+    weapons_obj = party.get("_weapons") or party.get("weapons") or {}
+    if isinstance(weapons_obj, dict):
+        for wid, qty in weapons_obj.items():
+            if str(wid).isdigit() and int(qty) > 0:
+                party_weapons[int(wid)] = int(qty)
+
+    party_armors: dict[int, int] = {}
+    armors_obj = party.get("_armors") or party.get("armors") or {}
+    if isinstance(armors_obj, dict):
+        for aid_str, qty in armors_obj.items():
+            if str(aid_str).isdigit() and int(qty) > 0:
+                party_armors[int(aid_str)] = int(qty)
+
+    equipped_count = 0
+    if isinstance(actor_list, list):
+        for actor in actor_list:
+            if not isinstance(actor, dict):
+                continue
+            equips = actor.get("_equips") or actor.get("equips") or []
+            if isinstance(equips, list):
+                for eq in equips:
+                    if isinstance(eq, dict) and int(eq.get("_itemId") or eq.get("itemId") or 0) > 0:
+                        equipped_count += 1
+
+    # VisuMZ_2_QuestSystem stores quest arrays on $gameSystem (_questData / _questsKnown / etc.)
+    quest_save_data: dict[str, Any] = {}
+    if isinstance(sys_obj, dict):
+        for k, v in sys_obj.items():
+            if "quest" in str(k).lower():
+                quest_save_data[str(k)] = v
+
     ts = datetime.fromtimestamp(os.path.getmtime(save_path)).strftime("%Y-%m-%d %H:%M:%S")
     return SaveState(
         save_path=str(save_path),
