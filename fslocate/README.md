@@ -11,6 +11,7 @@ merged and atomically rewritten, so volumes that are offline keep their entries.
 | ext2/3/4 | raw superblock/inode table, extents + block maps, htree dirs (no meta_bg; inline_data partial) |
 | Btrfs | raw superblock/chunk tree/root tree, every subvolume (single device; SINGLE/DUP/RAID1 profiles; no RAID0/10/5/6) |
 | XFS v4/v5 | raw AG inodes; shortform, block, leaf/node and btree-mapped directories (log not replayed) |
+| HFS+ / HFSX / HFS | raw catalog B-tree (incl. HFS+ inside an HFS wrapper; MacRoman names for classic HFS); journal not replayed, names kept in on-disk NFD |
 | anything else (APFS, ext4, UFS, ZFS...) | `--auto` falls back to a plain `readdir` walk (POSIX only) |
 
 Output formats: `mlocate` (default, also the input for `plocate-build`) and `gnu` (LOCATE02, write-only).

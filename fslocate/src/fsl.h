@@ -104,6 +104,7 @@ int fat_scan(blk_t *b, scan_t *s);                /* FAT12/16/32 + exFAT */
 int ext_scan(blk_t *b, scan_t *s);                /* ext2/3/4 */
 int btrfs_scan(blk_t *b, scan_t *s);              /* Btrfs */
 int xfs_scan(blk_t *b, scan_t *s);                /* XFS v4/v5 */
+int hfs_scan(blk_t *b, scan_t *s);                /* HFS / HFS+ / HFSX */
 int walk_scan(const char *mount, scan_t *s);      /* fallback: plain readdir (POSIX) */
 
 /* ---------------------------------------------------------------- mounts.c */
