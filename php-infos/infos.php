@@ -1,195 +1,211 @@
 <?php
-require('ReflectionHelper.php');
-if(!isset($action)) $action='list_ext';
-if(array_key_exists('action',$_GET)) $action=$_GET['action'];
-$class='';
-if(array_key_exists('class',$_GET)) $class=$_GET['class'];
-$ext='';
-if(array_key_exists('ext',$_GET)) $ext=$_GET['ext'];
+require_once('ReflectionHelper.php');
 
-function cmp_name($ar1, $ar2) {
-	return strnatcasecmp($ar1->name, $ar2->name);
+$action = isset($_GET['action']) ? $_GET['action'] : (isset($action) ? $action : 'list_ext');
+$class  = isset($_GET['class'])  ? $_GET['class']  : '';
+$ext    = isset($_GET['ext'])    ? $_GET['ext']    : '';
+
+if (!compat_has_reflection()) {
+    echo '<p>Reflection extension is not available on PHP ' . compat_escape_html(phpversion()) . '.</p>';
+    if (function_exists('get_declared_classes')) {
+        $dc = get_declared_classes();
+        natcasesort($dc);
+        echo '<h2>Declared Classes</h2>';
+        foreach ($dc as $cn) {
+            echo compat_escape_html($cn) . '<br/>' . "\r\n";
+        }
+    }
+    exit;
 }
 
-function cmp_getname($ar1, $ar2) {
-	return strnatcasecmp($ar1->getName(), $ar2->getName());
-}
+$exts = get_loaded_extensions();
 
-$exts=get_loaded_extensions();
+if ($action == '') {
+    echo 'action must be defined : list_proj or list_ext by default.';
+} elseif ($action == 'list_proj') {
+    if (!isset($classes) || !is_array($classes) || !isset($functions) || !is_array($functions)) {
+        echo 'you must list the $classes and the $functions.<br/>' . "\r\n";
+        die();
+    }
+    echo '<h1>Classes</h1>' . "\r\n";
+    natcasesort($classes);
+    foreach ($classes as $clName) {
+        $enc = urlencode($clName);
+        echo '<a href="?action=desc_class&amp;class=' . $enc . '">' . compat_escape_html($clName) . '</a><br/>' . "\r\n";
+    }
 
-if($action=='')
-{
-	echo 'action must be defined : list_proj or list_ext by default.';
-}
-else if($action=='list_proj')
-{
-	if(!isset($classes) || !is_array($classes) || !isset($functions) || !is_array($functions))
-	{
-		echo 'you must list the $classes and the $functions.<br/>'."\r\n";
-		die();
-	}
-	echo '<h1>Classes</h1>'."\r\n";
-	echo "\r\n";
-	
-	natcasesort($classes);
-	foreach($classes as $class) {
-		echo '<a href="?action=desc_class&class='.$class.'">'.$class.'</a><br/>'."\r\n";
-	}
+    echo '<h1>Functions</h1>' . "\r\n";
+    foreach ($functions as $function) {
+        $fct = new ReflectionFunction($function);
+        print_function($fct);
+    }
+} elseif ($action == 'list_ext') {
+    echo '<h1>Extensions</h1>' . "\r\n";
+    natcasesort($exts);
+    foreach ($exts as $extName) {
+        $enc = urlencode($extName);
+        echo '<a href="?action=desc_ext&amp;ext=' . $enc . '">' . compat_escape_html($extName) . '</a><br/>' . "\r\n";
+    }
+} elseif ($action == 'desc_ext' && $ext != '') {
+    $e = new ReflectionExtension($ext);
+    echo '<h1>' . compat_escape_html($e->getName()) . '</h1>';
+    if ($e->getVersion() !== null && $e->getVersion() !== false) {
+        echo 'Version = ' . compat_escape_html(print_value($e->getVersion()));
+    }
+    echo "\r\n\r\n";
+    compat_print_attributes($e);
 
-	echo '<h1>Functions</h1>'."\r\n";
-	foreach($functions as $function) {
-		$fct=new ReflectionFunction($function);
-		print_function($fct);
-	}
-}
-else if($action=='list_ext') {
-	echo '<h1>Extensions</h1>'."\r\n";
-	echo "\r\n";
+    $cls = $e->getClasses();
+    usort($cls, 'compat_cmp_class_obj');
+    echo '<h2>Classes</h2>' . "\r\n";
+    foreach ($cls as $cl) {
+        $cln = $cl->getName();
+        if (method_exists($cl, 'isEnum') && $cl->isEnum()) echo 'enum ';
+        if (method_exists($cl, 'isInterface') && $cl->isInterface()) echo 'interface ';
+        if (method_exists($cl, 'isTrait') && $cl->isTrait()) echo 'trait ';
+        if (method_exists($cl, 'isReadOnly') && $cl->isReadOnly()) echo 'readonly ';
+        if (method_exists($cl, 'isAbstract') && $cl->isAbstract()) echo 'abstract ';
+        if (method_exists($cl, 'isInstantiable') && !$cl->isInstantiable()) echo 'non-instantiable ';
+        echo '<a href="?action=desc_class&amp;class=' . urlencode($cln) . '">' . compat_escape_html($cln) . '</a><br/>' . "\r\n";
+    }
+    echo "\r\n";
 
-	natcasesort($exts);
-	foreach($exts as $ext) {
-		echo '<a href="?action=desc_ext&ext='.$ext.'">'.$ext.'</a><br/>'."\r\n";
-	}
-}
-elseif($action=='desc_ext'&&$ext!='') {
-	$e=new ReflectionExtension($ext);
-	echo '<h1>'.$e->getName().'</h1>';
-	if($e->getVersion()!=NULL) echo 'Version = '.@print_value($e->getVersion());
-	echo "\r\n";
-	echo "\r\n";
+    $dps = $e->getDependencies();
+    echo '<h2>Dependencies</h2>' . "\r\n";
+    echo '<pre>' . compat_escape_html(var_export($dps, true)) . '</pre>' . "\r\n";
 
-	//$cls=$e->getClassNames();
-	$cls=$e->getClasses();
-	natcasesort($cls);
-	//usort($cls, 'cmp_getname');
-	//uasort($cls, 'cmp_getname');
-	echo '<h2>Classes</h2>'."\r\n";
-	foreach($cls as $cl) {
-		$cln=$cl->getName();
-		if($cl->isInterface()) echo 'interface ';
-		if($cl->isTrait()) echo 'trait ';
-		if($cl->isAbstract()) echo 'abstract ';
-		if(!$cl->isInstantiable()) echo 'non-instantiable ';
-		echo '<a href="?action=desc_class&class='.$cln.'">'.$cln.'</a><br/>'."\r\n";
-	}
-	echo "\r\n";
-	
-	$dps=$e->getDependencies();
-	echo '<h2>Dependancies</h2>'."\r\n";
-	echo '<pre>'.var_export($dps,true).'</pre>'."\r\n";
-	
-	$fcts=$e->getFunctions();
-	natcasesort($fcts);
-	//usort($fcts, 'cmp_name');
-	//uasort($fcts, 'cmp_name');
-	echo '<h2>Functions</h2>'."\r\n";
-	foreach($fcts as $fct) {
-		print_function($fct);
-	}
-	echo "\r\n";
-	
-	$cts=$e->getConstants();//NOTE : Don't sort (constants are grouped)
-	echo '<h2>Constants</h2>'."\r\n";
-	foreach($cts as $ct=>$vl) {
-		echo $ct.' = '.print_value($vl).'<br/>'."\r\n";
-	}
-	echo "\r\n";
-	
-	$inis=$e->getINIEntries();
-	echo '<h2>INI entries</h2>'."\r\n";
-	foreach($inis as $ini=>$vl) {
-		echo $ini.' = '.print_value($vl).'<br/>'."\r\n";
-	}
-	echo "\r\n";
+    $fcts = $e->getFunctions();
+    usort($fcts, 'compat_cmp_method_name');
+    echo '<h2>Functions</h2>' . "\r\n";
+    foreach ($fcts as $fct) {
+        print_function($fct);
+    }
+    echo "\r\n";
+
+    $cts = $e->getConstants();
+    echo '<h2>Constants</h2>' . "\r\n";
+    foreach ($cts as $ct => $vl) {
+        echo compat_escape_html($ct) . ' = ' . compat_escape_html(print_value($vl)) . '<br/>' . "\r\n";
+    }
+    echo "\r\n";
+
+    $inis = $e->getINIEntries();
+    echo '<h2>INI entries</h2>' . "\r\n";
+    foreach ($inis as $ini => $vl) {
+        echo compat_escape_html($ini) . ' = ' . compat_escape_html(print_value($vl)) . '<br/>' . "\r\n";
+    }
+    echo "\r\n";
+} elseif ($action == 'desc_class' && $class != '') {
+    $cl = new ReflectionClass($class);
+    echo '<h2>' . compat_escape_html($cl->getName()) . '</h2>' . "\r\n";
+    compat_print_attributes($cl);
+
+    $extObj = $cl->getExtension();
+    if ($extObj !== null) {
+        echo 'Defined in extension <a href="?action=desc_ext&amp;ext=' . urlencode($extObj->getName()) . '">'
+           . compat_escape_html($extObj->getName()) . '</a><br/>' . "\r\n";
+    }
+
+    $doc = $cl->getDocComment();
+    if ($doc !== false) {
+        echo nl2br(compat_escape_html($doc)) . '<br/>' . "\r\n";
+    }
+
+    if (method_exists($cl, 'isEnum') && $cl->isEnum() && class_exists('ReflectionEnum')) {
+        $refEnum = new ReflectionEnum($cl->getName());
+        echo '<h3>Enum Cases</h3>' . "\r\n";
+        foreach ($refEnum->getCases() as $case) {
+            echo compat_escape_html($case->getName());
+            if (method_exists($case, 'getBackingValue')) {
+                echo ' = ' . compat_escape_html(print_value($case->getBackingValue()));
+            }
+            echo '<br/>' . "\r\n";
+        }
+    }
+
+    echo '<h2>Traits</h2>' . "\r\n";
+    if (method_exists($cl, 'getTraits')) {
+        foreach ($cl->getTraits() as $t) {
+            echo '<a href="?action=desc_class&amp;class=' . urlencode($t->getName()) . '">'
+               . compat_escape_html($t->getName()) . '</a><br/>' . "\r\n";
+        }
+    }
+
+    echo '<h2>Trait Aliases</h2>' . "\r\n";
+    if (method_exists($cl, 'getTraitAliases')) {
+        foreach ($cl->getTraitAliases() as $alias => $target) {
+            echo compat_escape_html($alias) . ' =&gt; ' . compat_escape_html($target) . '<br/>' . "\r\n";
+        }
+    }
+
+    echo '<h2>Interfaces</h2>' . "\r\n";
+    foreach ($cl->getInterfaces() as $iface) {
+        echo '<a href="?action=desc_class&amp;class=' . urlencode($iface->getName()) . '">'
+           . compat_escape_html($iface->getName()) . '</a><br/>' . "\r\n";
+    }
+
+    echo '<h2>Parent classes</h2>' . "\r\n";
+    $pc = $cl->getParentClass();
+    $parents = array();
+    while ($pc !== false && $pc !== null) {
+        $parents[] = '<a href="?action=desc_class&amp;class=' . urlencode($pc->getName()) . '">'
+                   . compat_escape_html($pc->getName()) . '</a>';
+        $pc = $pc->getParentClass();
+    }
+    echo implode(', ', $parents) . "<br/>\r\n";
+
+    echo '<h2>Constants</h2>' . "\r\n";
+    if (method_exists($cl, 'getReflectionConstants')) {
+        foreach ($cl->getReflectionConstants() as $rc) {
+            compat_print_attributes($rc);
+            $prefix = '';
+            if (method_exists($rc, 'isFinal') && $rc->isFinal()) $prefix .= 'final ';
+            if (method_exists($rc, 'isPrivate') && $rc->isPrivate()) $prefix .= 'private ';
+            elseif (method_exists($rc, 'isProtected') && $rc->isProtected()) $prefix .= 'protected ';
+            elseif (method_exists($rc, 'isPublic') && $rc->isPublic()) $prefix .= 'public ';
+            if (method_exists($rc, 'hasType') && $rc->hasType()) {
+                $prefix .= compat_format_type($rc->getType()) . ' ';
+            }
+            if (method_exists($rc, 'inNamespace')) {
+                $prefix .= '[inNs=' . ($rc->inNamespace() ? 'true' : 'false') . '] ';
+            }
+            echo $prefix . compat_escape_html($rc->getName()) . ' = '
+               . compat_escape_html(print_value($rc->getValue())) . '<br/>' . "\r\n";
+        }
+    } else {
+        foreach ($cl->getConstants() as $ct => $vl) {
+            echo compat_escape_html($ct) . ' = ' . compat_escape_html(print_value($vl)) . '<br/>' . "\r\n";
+        }
+    }
+
+    echo '<h3>Methods</h3>' . "\r\n";
+    $mths = $cl->getMethods();
+    usort($mths, 'compat_cmp_method_name');
+    $inherit = false;
+    foreach ($mths as $mth) {
+        $decl = $mth->getDeclaringClass();
+        if (!$inherit && $decl->getName() !== $cl->getName()) {
+            echo '<h3>Inherited Methods</h3>' . "\r\n";
+            $inherit = true;
+        }
+        print_class_method($mth);
+    }
+
+    echo '<h3>Properties</h3>' . "\r\n";
+    foreach ($cl->getProperties() as $prop) {
+        print_class_properties($prop);
+    }
+
+    echo '<h3>Static Properties</h3>' . "\r\n";
+    $sprops = $cl->getStaticProperties();
+    foreach ($sprops as $sprop => $sprop_v) {
+        $sprop_i = new ReflectionProperty($cl->getName(), $sprop);
+        print_class_properties($sprop_i);
+        echo '<pre>' . compat_escape_html(var_export($sprop_v, true)) . '</pre>' . "\r\n";
+    }
+
+    echo '<h3>Default Properties</h3>' . "\r\n";
+    echo '<pre>' . compat_escape_html(var_export($cl->getDefaultProperties(), true)) . '</pre>' . "\r\n";
+} else {
+    echo '[ERROR]';
 }
-elseif($action=='desc_class'&&$class!='') {
-	$cl=new ReflectionClass($class);
-	echo '<h2>'.$cl->getName().'</h2>'."\r\n";
-	
-	$ext=$cl->getExtension();
-	if($ext!==NULL) {
-		echo 'Defined in extension <a href="?action=desc_ext&ext='.$ext->getName().'">'.$ext->getName().'</a><br/>'."\r\n";
-	}
-	
-	$doc=$cl->getDocComment();
-	if($doc!==FALSE) echo substr_replace(array("\r\n"),array('<br/>'."\r\n"),$doc).'<br/>'."\r\n";
-	
-	echo '<h2>Traits</h2>'."\r\n";
-	$ts=$cl->getTraits();
-	foreach($ts as $t) {
-		//echo $t->getName().'<br/>'."\r\n";
-		echo '<a href="?action=desc_class&class='.$t->getName().'">'.$t->getName().'</a><br/>'."\r\n";
-	}
-	
-	echo '<h2>Trait Aliases</h2>'."\r\n";
-	$tas=$cl->getTraitAliases();
-	foreach($tas as $ta_new => $ta_old) {
-		//echo $ta_new->getName().' from '.$ta_old->getName().'<br/>'."\r\n";
-		echo $ta_new->getName().' from '.'<a href="?action=desc_class&class='.$ta_old->getName().'">'.$ta_old->getName().'</a><br/>'."\r\n";
-	}
-	
-	echo '<h2>Interfaces</h2>'."\r\n";
-	$is=$cl->getInterfaces();
-	foreach($is as $i) {
-		//echo $i->getName().'<br/>'."\r\n";
-		echo '<a href="?action=desc_class&class='.$i->getName().'">'.$i->getName().'</a><br/>'."\r\n";
-	}
-	
-	echo '<h2>Parent classes</h2>'."\r\n";
-	//$pc=$cl->getParentClass();
-	$pc=$cl;
-	while(($pc=$pc->getParentClass())!=NULL) {
-	//do {
-		echo '<a href="?action=desc_class&class='.$pc->getName().'">'.$pc->getName().'</a>, '."\r\n";
-	}
-	//while(($pc=$pc->getParentClass())!=NULL);
-	
-	$cts=$cl->getConstants();//NOTE : Don't sort (constants are grouped)
-	echo '<h2>Constants</h2>'."\r\n";
-	foreach($cts as $ct=>$vl) {
-		echo $ct.' = '.print_value($vl).'<br/>'."\r\n";
-	}
-	echo "\r\n";
-	
-	echo '<h3>Methods</h3>'."\r\n";
-	//$ct=$cl->getConstructor();//NOTE : useless
-	$mths=$cl->getMethods();
-	natcasesort($mths);
-	//usort($mths, 'cmp_name');
-	//uasort($mths, 'cmp_name');
-	$mths_c=count($mths);
-	$inherit=false;
-	for($i=0;$i<$mths_c;++$i) {
-		$mth=&$mths[$i];
-		if(!$inherit && $mth->getDeclaringClass()->getName()!=$cl->getName()) {
-			echo '<h3>Inherited Methods</h3>'."\r\n";
-			$inherit=true;
-		}
-		print_class_method($mth);
-	}
-	
-	echo '<h3>Properties</h3>'."\r\n";
-	$props=$cl->getProperties();
-	$props_c=count($props);
-	for($i=0;$i<$props_c;++$i) {
-		$prop=&$props[$i];
-		print_class_properties($prop);
-	}
-	
-	echo '<h3>Static Properties</h3>'."\r\n";
-	$sprops=$cl->getStaticProperties();
-	foreach($sprops as $sprop=>$sprop_v) {
-		$sprop_i=new ReflectionProperty($cl->getName(), $sprop);
-		print_class_properties($sprop_i);
-		var_dump($sprop);
-		echo '<pre>'.var_export($sprop_v,true).'</pre>'."\r\n";
-	}
-	
-	echo '<h3>Default Properties</h3>'."\r\n";
-	$dps=$cl->getDefaultProperties();
-	echo '<pre>'.var_export($dps,true).'</pre>'."\r\n";
-}
-else {
-	echo '[ERROR]';
-}
-?>
