@@ -1,6 +1,11 @@
 #!/usr/bin/env pwsh -command
 
 $shell = New-Object -ComObject WScript.Shell
+$nwjsRoot = 'C:\nwjs'
+$nwjsExe = Join-Path $nwjsRoot 'nw.exe'
+
+# Use '.' (relative to WorkingDirectory) or '"' + $folderPath + '"' for full path
+$useFullPathArg = $false
 
 function Convert-NwjsPath {
     param([string]$PathValue)
@@ -9,58 +14,125 @@ function Convert-NwjsPath {
         return $PathValue
     }
 
-    # Handle Scoop shim or any nw.exe / nwjs path
+    # Scoop shim or any nw.exe / nwjs path
     if ($PathValue -match '^[A-Za-z]:\\Users\\[^\\]+\\scoop\\shims\\nw\.exe$') {
-        return 'C:\nwjs\nw.exe'
+        return $nwjsExe
     }
 
-    # Replace drive + nwjs* prefix (e.g., G:\nwjs, D:\nwjs-sdk-..., C:\nwjs_old) with C:\nwjs
-    return ($PathValue -replace '^[A-Za-z]:\\nwjs[^\\]*', 'C:\nwjs')
+    # Replace drive + nwjs* prefix (e.g., G:\nwjs, D:\nwjs-v0.xx, C:\nwjs_old) with C:\nwjs
+    return ($PathValue -replace '^[A-Za-z]:\\nwjs[^\\]*', $nwjsRoot)
 }
 
-Get-ChildItem -Directory | Where-Object { $_.Name -notlike '_*' } | ForEach-Object {
-    $lnkFiles = @(Get-ChildItem -LiteralPath $_.FullName -Filter '*.lnk' -File)
+function Update-PackageHtmlEntry {
+    param([string]$FolderPath)
 
-    if ($lnkFiles.Count -ne 1) {
-        Write-Warning "Skipping '$($_.Name)': expected 1 .lnk file, found $($lnkFiles.Count)."
+    $packagePath = Join-Path $FolderPath 'package.json'
+    if (-not (Test-Path -LiteralPath $packagePath -PathType Leaf)) {
         return
     }
 
-    $shortcut = $shell.CreateShortcut($lnkFiles[0].FullName)
+    $htmFiles = @(Get-ChildItem -LiteralPath $FolderPath -Filter '*.htm*' -File)
+    if ($htmFiles.Count -eq 0) {
+        Write-Warning "No *.htm* file found in '$FolderPath'; skipping package.json HTML check."
+        return
+    }
+
+    $latestHtml = $htmFiles | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    $expectedMain = $latestHtml.Name
+
+    $rawJson = Get-Content -LiteralPath $packagePath -Raw -Encoding UTF8
+    $pkg = $rawJson | ConvertFrom-Json
+
+    if ($pkg.PSObject.Properties.Match('main').Count -eq 0) {
+        Write-Warning "No 'main' field in '$packagePath'; skipping."
+        return
+    }
+
+    $currentMain = [string]$pkg.main
+    # Only auto-switch when main targets an HTML file (or is empty) so JS entrypoints aren't broken
+    if ([string]::IsNullOrWhiteSpace($currentMain) -or $currentMain -match '\.htm[a-z0-9]*$') {
+        if ($currentMain -ne $expectedMain) {
+            $pkg.main = $expectedMain
+            $updatedJson = ($pkg | ConvertTo-Json -Depth 20) + [Environment]::NewLine
+            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllText($packagePath, $updatedJson, $utf8NoBom)
+            Write-Output "  Updated package.json 'main': '$currentMain' -> '$expectedMain'"
+        }
+    }
+}
+
+Get-ChildItem -Directory | Where-Object { $_.Name -notlike '_*' } | ForEach-Object {
+    $folder = $_
+    $lnkFiles = @(Get-ChildItem -LiteralPath $folder.FullName -Filter '*.lnk' -File)
+
+    if ($lnkFiles.Count -ne 1) {
+        Write-Warning "Skipping '$($folder.Name)': expected 1 .lnk file, found $($lnkFiles.Count)."
+        return
+    }
+
+    $lnkPath = $lnkFiles[0].FullName
+    $shortcut = $shell.CreateShortcut($lnkPath)
+    $changed = $false
 
     # 1. Executable (TargetPath)
     if ($shortcut.TargetPath) {
         $newTarget = Convert-NwjsPath $shortcut.TargetPath
-        # If it previously pointed to nw.exe (or a shim) and now points to C:\nwjs folder, ensure nw.exe
-        if ($newTarget -ieq 'C:\nwjs' -and $shortcut.TargetPath -imatch 'nw\.exe$') {
-            $newTarget = 'C:\nwjs\nw.exe'
+        if ($newTarget -ieq $nwjsRoot -and $shortcut.TargetPath -imatch 'nw\.exe$') {
+            $newTarget = $nwjsExe
         }
-        $shortcut.TargetPath = $newTarget
+        if ($shortcut.TargetPath -ne $newTarget) {
+            $shortcut.TargetPath = $newTarget
+            $changed = $true
+        }
     }
 
     # 2. Starting directory (WorkingDirectory)
     if ($shortcut.WorkingDirectory) {
-        $shortcut.WorkingDirectory = Convert-NwjsPath $shortcut.WorkingDirectory
+        $newWorkDir = Convert-NwjsPath $shortcut.WorkingDirectory
+        if ($shortcut.WorkingDirectory -ne $newWorkDir) {
+            $shortcut.WorkingDirectory = $newWorkDir
+            $changed = $true
+        }
     }
 
-    # 3. Icon (IconLocation is typically "C:\path\to\file.exe,0" or ",0")
+    # 3. Icon (IconLocation: "<path>,<index>")
     if ($shortcut.IconLocation) {
         if ($shortcut.IconLocation -match '^([^,]+)(,.*)$') {
             $iconPath = $matches[1]
             $iconIndex = $matches[2]
             $newIconPath = Convert-NwjsPath $iconPath
-            if ($newIconPath -ieq 'C:\nwjs' -and $iconPath -imatch 'nw\.exe$') {
-                $newIconPath = 'C:\nwjs\nw.exe'
+            if ($newIconPath -ieq $nwjsRoot -and $iconPath -imatch 'nw\.exe$') {
+                $newIconPath = $nwjsExe
             }
-            $shortcut.IconLocation = "$newIconPath$iconIndex"
+            $newIconLoc = "$newIconPath$iconIndex"
         }
         else {
-            $shortcut.IconLocation = Convert-NwjsPath $shortcut.IconLocation
+            $newIconLoc = Convert-NwjsPath $shortcut.IconLocation
+        }
+
+        if ($shortcut.IconLocation -ne $newIconLoc) {
+            $shortcut.IconLocation = $newIconLoc
+            $changed = $true
         }
     }
 
-    $shortcut.Save()
-    Write-Output "Updated: $($lnkFiles[0].FullName)"
+    # 4. NW.js folder parameter (Arguments)
+    $expectedArg = if ($useFullPathArg) { '"' + $folder.FullName + '"' } else { '.' }
+    if ($shortcut.Arguments -ne $expectedArg) {
+        $shortcut.Arguments = $expectedArg
+        $changed = $true
+    }
+
+    if ($changed) {
+        $shortcut.Save()
+        Write-Output "Updated shortcut: $lnkPath (Arguments -> $expectedArg)"
+    }
+    else {
+        Write-Output "Unchanged shortcut: $lnkPath"
+    }
+
+    # 5. Verify package.json points to the newest *.htm* file in the folder
+    Update-PackageHtmlEntry -FolderPath $folder.FullName
 }
 
 Write-Output "done"
