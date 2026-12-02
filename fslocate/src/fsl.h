@@ -107,6 +107,20 @@ int xfs_scan(blk_t *b, scan_t *s);                /* XFS v4/v5 */
 int hfs_scan(blk_t *b, scan_t *s);                /* HFS / HFS+ / HFSX */
 int walk_scan(const char *mount, scan_t *s);      /* fallback: plain readdir (POSIX) */
 
+/* -------------------------------------------------------------------- re.c
+ * Portable regex engine: flavor 0 = BRE (-G), 1 = ERE (-E), 2 = Perl subset (-P). */
+typedef struct re re_t;
+re_t *re_compile(const char *pat, int flavor, int icase, char *err, size_t errlen);
+int   re_search(const re_t *re, const char *s, size_t len);
+void  re_free(re_t *re);
+
+/* ----------------------------------------------------------------- match.c */
+enum { PM_FIXED, PM_WILD, PM_BRE, PM_ERE, PM_PERL };
+typedef struct pats pats_t;
+pats_t *pats_new(char **pat, size_t n, int mode, int icase, int all);  /* dies on a bad pattern */
+size_t  pats_count(const pats_t *p);
+int     pats_match(const pats_t *p, const char *path);
+
 /* ---------------------------------------------------------------- mounts.c */
 typedef struct { char *device; char *mount; char *fstype; } vol_t;
 int   vols_enum(vol_t **out, size_t *n);

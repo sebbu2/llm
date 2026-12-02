@@ -2,9 +2,10 @@
 #include <ctype.h>
 #include <errno.h>
 
-typedef struct { char *dev; char *mount; int walk_ok; } src_t;
+typedef struct { char *dev; char *mount; int walk_ok; } src_t;   /* walk_ok: eligible for -t fallback */
 static src_t *srcs;
 static size_t nsrc;
+static int g_fallback;
 
 static void add_src(const char *dev, const char *mount, int walk_ok) {
     srcs = xrealloc(srcs, (nsrc + 1) * sizeof *srcs);
@@ -20,13 +21,16 @@ static void usage(FILE *o) {
 "\n"
 "Usage:\n"
 "  fslocate [options] -d DEVICE[:MOUNTPOINT] ...    scan volumes / images\n"
-"  fslocate [options] -a                            scan every mounted local volume\n"
-"  fslocate -o DB -l | -s TEXT [-i]                 list / search a database\n"
+"  fslocate [options] -a [-t]                       scan every mounted local volume\n"
+"  fslocate -o DB -l | -S                           list all paths / print statistics\n"
+"  fslocate -o DB [-s] [-i] [-A] [-W|-E|-F|-G|-P] [--] PATTERNS...   search\n"
 "\n"
-"Sources (read-only; NTFS, FAT12/16/32 and exFAT are parsed directly):\n"
+"Sources (read-only; NTFS, FAT/exFAT, ext2/3/4, Btrfs, XFS, HFS/HFS+ are parsed directly):\n"
 "  -d, --device DEV[:MNT]  /dev/sdb1:/mnt/usb   disk.img:/img   C:   (MNT = path stored in the db)\n"
-"  -a, --auto              all mounted local volumes; unknown filesystems fall back to a tree walk\n"
-"  -w, --walk DIR          force the plain directory walk for DIR (POSIX only)\n"
+"  -a, --auto              all mounted local volumes (raw parsing only)\n"
+"  -t, --walk-fallback     volumes of -a, and /dev nodes of -d, that have an unknown filesystem or\n"
+"                          cannot be opened (e.g. insufficient rights) fall back to a tree walk\n"
+"  -w, --walk DIR          always use the plain directory walk for DIR (POSIX only)\n"
 "\n"
 "Database:\n"
 "  -o, --output FILE       database to create/update (default: fslocate.db)\n"
@@ -34,26 +38,29 @@ static void usage(FILE *o) {
 "  -n, --fresh             ignore the existing database instead of updating it\n"
 "  -x, --exclude PATH      leave PATH and everything below it out (repeatable)\n"
 "      --visibility        set mlocate's require-visibility flag\n"
+"  -S, --stats             print statistics of the database given with -o, in the format shown\n"
+"                          at the end of a scan (mlocate format only)\n"
 "\n"
-"Other:  -l, --list   -s, --search TEXT   -i (case-insensitive search)   -v   -V   -h\n", o);
+"Search (patterns are positional; they imply -s; several patterns are ORed):\n"
+"  -s, --search            search mode (without PATTERNS: list everything, like -l)\n"
+"  -A, --and               a path must match ALL patterns instead of any one\n"
+"  -i, --ignore-case       case-insensitive matching\n"
+"  -W, --wildcards         PATTERNS are wildcards (*? only); with a wildcard the whole path must match,\n"
+"                          without one it is a substring test (like locate)\n"
+"  -E, --extended-regexp   PATTERNS are extended regular expressions\n"
+"  -F, --fixed-strings     PATTERNS are strings (default)\n"
+"  -G, --basic-regexp      PATTERNS are basic regular expressions\n"
+"  -P, --perl-regexp       PATTERNS are Perl regular expressions (common subset, see README)\n"
+"  The last of -W -E -F -G -P on the command line wins. Use -- before patterns starting with '-'.\n"
+"\n"
+"Other:  -l, --list   -v, --verbose   -V, --version   -h, --help\n", o);
 }
 
 /* ---- list / search ---- */
-typedef struct { const char *needle; int icase; size_t hits; } search_t;
-
-static int contains(const char *h, const char *n, int icase) {
-    if (!icase) return strstr(h, n) != NULL;
-    size_t nl = strlen(n);
-    for (; *h; h++) {
-        size_t i = 0;
-        while (i < nl && h[i] && tolower((unsigned char)h[i]) == tolower((unsigned char)n[i])) i++;
-        if (i == nl) return 1;
-    }
-    return 0;
-}
+typedef struct { const pats_t *pt; size_t hits; } search_t;
 static void print_cb(const char *p, void *ud) {
     search_t *s = ud;
-    if (!s->needle || contains(p, s->needle, s->icase)) { puts(p); s->hits++; }
+    if (pats_match(s->pt, p)) { puts(p); s->hits++; }
 }
 
 /* ---- scanning ---- */
@@ -61,10 +68,12 @@ static int scan_one(const src_t *sr, db_t *out) {
     scan_t s;
     memset(&s, 0, sizeof s);
     int rc = 1;
+    int can_walk = !sr->dev || (sr->walk_ok && g_fallback);
     if (sr->dev) {
         blk_t *b = blk_open(sr->dev);
         if (!b) {
-            fsl_warn("cannot open %s (root/Administrator needed for raw devices)", sr->dev);
+            fsl_warn("cannot open %s (root/Administrator needed for raw devices)%s", sr->dev,
+                     can_walk ? "" : sr->walk_ok ? "; use -t to fall back to a tree walk" : "");
             rc = -1;
         } else {
             static int (*const backends[])(blk_t *, scan_t *) = { ntfs_scan, fat_scan, ext_scan, btrfs_scan, xfs_scan, hfs_scan };
@@ -76,16 +85,19 @@ static int scan_one(const src_t *sr, db_t *out) {
             blk_close(b);
         }
     }
-    if (rc != 0 && sr->walk_ok) {
+    if (rc != 0 && can_walk) {
         scan_clear(&s);
         VLOG("  %s: using directory walk\n", sr->mount);
         rc = walk_scan(sr->mount, &s);
-    }
+        if (rc != 0) fsl_warn("%s: tree walk failed", sr->mount);
+    } else if (rc == 1)
+        fsl_warn("%s: unsupported filesystem%s", sr->dev ? sr->dev : sr->mount,
+                 sr->walk_ok ? " (use -t to fall back to a tree walk)" : "");
     if (rc == 0) {
         VLOG("%s: %zu records\n", sr->mount, s.cnt);
         scan_emit(&s, sr->mount, out);
         db_add_mount(out, sr->mount);
-    } else if (rc == 1) fsl_warn("%s: unsupported filesystem (use --auto to fall back to a tree walk)", sr->dev ? sr->dev : sr->mount);
+    }
     scan_clear(&s);
     return rc;
 }
@@ -109,20 +121,43 @@ static void add_device_arg(const char *arg) {
         for (size_t i = 0; i < n && !mnt; i++) if (!strcmp(v[i].device, a)) mnt = v[i].mount;
         if (!mnt) die("no mount point known for %s; give it as DEVICE:MOUNTPOINT", a);
     }
-    add_src(dev, mnt, 0);
+    add_src(dev, mnt, !strncmp(a, "/dev/", 5));       /* real device nodes may fall back to a walk with -t */
     free(dev); free(a);
 }
 
+/* -iE  ->  -i -E  (only for bundles made purely of flags without arguments) */
+static char **expand_bundles(int *argc, char **argv) {
+    char **av = xmalloc((size_t)(*argc * 8 + 2) * sizeof *av);
+    int n = 0, stop = 0;
+    for (int i = 0; i < *argc; i++) {
+        const char *a = argv[i];
+        if (i == 0 || stop || a[0] != '-' || a[1] == '-' || strlen(a) <= 2 || strspn(a + 1, "aAtSsliInvVhWEFGP") != strlen(a + 1)) {
+            if (!strcmp(a, "--")) stop = 1;
+            av[n++] = argv[i];
+            continue;
+        }
+        for (const char *c = a + 1; *c; c++) { char *f = xmalloc(3); f[0] = '-'; f[1] = *c; f[2] = 0; av[n++] = f; }
+    }
+    *argc = n;
+    return av;
+}
+
 int main(int argc, char **argv) {
-    const char *out = "fslocate.db", *search = NULL;
-    int gnu = 0, fresh = 0, autoscan = 0, list = 0, icase = 0, vis = 0;
+    argv = expand_bundles(&argc, argv);
+    const char *out = "fslocate.db";
+    int gnu = 0, fresh = 0, autoscan = 0, list = 0, search = 0, stats = 0, icase = 0, all = 0, vis = 0;
+    int pmode = PM_FIXED;
     char **excl = NULL; size_t nexcl = 0;
+    char **pats = NULL; size_t npats = 0;
+    int only_pos = 0;
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
 #define ARG() (++i < argc ? argv[i] : (die("option %s needs an argument", a), (char *)0))
 #define IS(s, l) (!strcmp(a, s) || !strcmp(a, l))
-        if (IS("-h", "--help")) { usage(stdout); return 0; }
+        if (only_pos || a[0] != '-' || !a[1]) { pats = xrealloc(pats, (npats + 1) * sizeof *pats); pats[npats++] = argv[i]; }
+        else if (!strcmp(a, "--")) only_pos = 1;
+        else if (IS("-h", "--help")) { usage(stdout); return 0; }
         else if (IS("-V", "--version")) { puts("fslocate " FSL_VERSION); return 0; }
         else if (IS("-v", "--verbose")) g_verbose = 1;
         else if (IS("-o", "--output")) out = ARG();
@@ -134,25 +169,41 @@ int main(int argc, char **argv) {
         }
         else if (IS("-n", "--fresh")) fresh = 1;
         else if (IS("-a", "--auto")) autoscan = 1;
+        else if (IS("-t", "--walk-fallback")) g_fallback = 1;
         else if (IS("-d", "--device")) add_device_arg(ARG());
         else if (IS("-w", "--walk")) { const char *d = ARG(); add_src(NULL, d, 1); }
         else if (IS("-x", "--exclude")) { excl = xrealloc(excl, (nexcl + 1) * sizeof *excl); excl[nexcl++] = path_norm(ARG()); }
         else if (!strcmp(a, "--visibility")) vis = 1;
         else if (IS("-l", "--list")) list = 1;
-        else if (IS("-s", "--search")) { search = ARG(); list = 1; }
-        else if (!strcmp(a, "-i")) icase = 1;
+        else if (IS("-s", "--search")) search = 1;
+        else if (IS("-S", "--stats")) stats = 1;
+        else if (IS("-A", "--and")) all = 1;
+        else if (IS("-i", "--ignore-case")) icase = 1;
+        else if (IS("-W", "--wildcards")) pmode = PM_WILD;
+        else if (IS("-E", "--extended-regexp")) pmode = PM_ERE;
+        else if (IS("-F", "--fixed-strings")) pmode = PM_FIXED;
+        else if (IS("-G", "--basic-regexp")) pmode = PM_BRE;
+        else if (IS("-P", "--perl-regexp")) pmode = PM_PERL;
         else { fprintf(stderr, "fslocate: unknown option %s\n\n", a); usage(stderr); return 1; }
     }
 
-    if (list) {
+    if (npats) search = 1;
+    if (list || search || stats) {
         db_t db = {0};
         int r = mlocate_read(out, &db);
         if (r == -2) die("cannot open %s: %s", out, strerror(errno));
         if (r) die("%s is not an mlocate-format database", out);
+        if (stats) {
+            size_t dirs, files;
+            db_counts(&db, &dirs, &files);
+            printf("%s: %zu directories, %zu files (mlocate format)\n", out, dirs, files);
+            if (!list && !search) return 0;
+        }
         db_finalize(&db);
-        search_t s = { search, icase, 0 };
+        pats_t *pt = search ? pats_new(pats, npats, pmode, icase, all) : NULL;
+        search_t s = { pt, 0 };
         db_foreach(&db, print_cb, &s);
-        return search && !s.hits ? 1 : 0;
+        return npats && !s.hits ? 1 : 0;
     }
 
     if (autoscan) {
