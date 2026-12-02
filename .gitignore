@@ -11,6 +11,7 @@ cmake_install.cmake
 *.dll
 *.dll.a
 *.a
+build/
 build-*/
 bin/
 obj/
