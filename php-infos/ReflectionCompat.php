@@ -1,7 +1,7 @@
 <?php
 /**
  * Compatibility shims from PHP 3.0 through PHP 8.6.
- * Written using PHP 3/4 compatible syntax so older parsers do not fail.
+ * Zero error suppression (@), zero deprecated calls on modern PHP.
  */
 
 if (!defined('PHP_VERSION_ID')) {
@@ -61,14 +61,14 @@ function compat_has_reflection() {
 }
 
 function compat_cmp_method_name($a, $b) {
-    $na = is_object($a) && method_exists($a, 'getName') ? $a->getName() : (string)$a;
-    $nb = is_object($b) && method_exists($b, 'getName') ? $b->getName() : (string)$b;
+    $na = (is_object($a) && method_exists($a, 'getName')) ? $a->getName() : (string)$a;
+    $nb = (is_object($b) && method_exists($b, 'getName')) ? $b->getName() : (string)$b;
     return strnatcasecmp($na, $nb);
 }
 
 function compat_cmp_class_obj($a, $b) {
-    $na = is_object($a) && method_exists($a, 'getName') ? $a->getName() : (string)$a;
-    $nb = is_object($b) && method_exists($b, 'getName') ? $b->getName() : (string)$b;
+    $na = (is_object($a) && method_exists($a, 'getName')) ? $a->getName() : (string)$a;
+    $nb = (is_object($b) && method_exists($b, 'getName')) ? $b->getName() : (string)$b;
     return strnatcasecmp($na, $nb);
 }
 

@@ -5,6 +5,172 @@ $action = isset($_GET['action']) ? $_GET['action'] : (isset($action) ? $action :
 $class  = isset($_GET['class'])  ? $_GET['class']  : '';
 $ext    = isset($_GET['ext'])    ? $_GET['ext']    : '';
 
+// Server-side initial states (also synced client-side via localStorage)
+$showAttrs        = isset($_GET['show_attrs']) ? ($_GET['show_attrs'] !== '0') : true;
+$showNotes        = isset($_GET['show_notes']) ? ($_GET['show_notes'] !== '0') : true;
+$showSeeAlso      = isset($_GET['show_seealso']) ? ($_GET['show_seealso'] !== '0') : true;
+$seeAlsoOnlyDepr  = isset($_GET['seealso_only_depr']) ? ($_GET['seealso_only_depr'] === '1') : false;
+
+$bodyClasses = array();
+if (!$showAttrs)       $bodyClasses[] = 'hide-attributes';
+if (!$showNotes)       $bodyClasses[] = 'hide-notes';
+if (!$showSeeAlso)     $bodyClasses[] = 'hide-seealso';
+if ($seeAlsoOnlyDepr)  $bodyClasses[] = 'seealso-only-deprecated';
+$bodyClassAttr = count($bodyClasses) > 0 ? ' class="' . implode(' ', $bodyClasses) . '"' : '';
+?>
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>PHP Reflection Inspector</title>
+<style type="text/css">
+body {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 13px;
+    line-height: 1.45;
+    margin: 16px;
+    padding-right: 270px;
+}
+#floating-controls {
+    position: fixed;
+    top: 12px;
+    right: 12px;
+    z-index: 9999;
+    width: 240px;
+    background: #f8f9fa;
+    border: 1px solid #adb5bd;
+    border-radius: 6px;
+    padding: 10px 12px;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.15);
+    font-family: sans-serif;
+    font-size: 12px;
+}
+#floating-controls h4 {
+    margin: 0 0 8px 0;
+    font-size: 13px;
+    border-bottom: 1px solid #dee2e6;
+    padding-bottom: 4px;
+}
+#floating-controls label {
+    display: block;
+    margin: 5px 0;
+    cursor: pointer;
+    user-select: none;
+}
+#floating-controls label.sub-option {
+    margin-left: 16px;
+    color: #495057;
+}
+.symbol-item {
+    margin-bottom: 4px;
+}
+.meta-line {
+    font-size: 12px;
+    line-height: 1.35;
+}
+.meta-label {
+    font-weight: bold;
+}
+.meta-deprecated {
+    color: #b02a37;
+}
+.meta-attribute {
+    color: #0d6efd;
+}
+.meta-note {
+    color: #6f42c1;
+}
+.meta-seealso {
+    color: #198754;
+}
+
+/* Visibility toggles controlled by the fixed top-right box */
+body.hide-attributes .meta-attribute,
+body.hide-attributes .meta-deprecated {
+    display: none;
+}
+body.hide-notes .meta-note {
+    display: none;
+}
+body.hide-seealso .meta-seealso {
+    display: none;
+}
+body.seealso-only-deprecated .meta-seealso.is-nondeprecated-item {
+    display: none;
+}
+</style>
+</head>
+<body<?php echo $bodyClassAttr; ?>>
+
+<div id="floating-controls">
+    <h4>Display Filters</h4>
+    <label>
+        <input type="checkbox" id="opt-show-attrs" <?php echo $showAttrs ? 'checked="checked"' : ''; ?> />
+        Show attributes
+    </label>
+    <label>
+        <input type="checkbox" id="opt-show-notes" <?php echo $showNotes ? 'checked="checked"' : ''; ?> />
+        Show note
+    </label>
+    <label>
+        <input type="checkbox" id="opt-show-seealso" <?php echo $showSeeAlso ? 'checked="checked"' : ''; ?> />
+        Show see-also
+    </label>
+    <label class="sub-option">
+        <input type="checkbox" id="opt-seealso-only-depr" <?php echo $seeAlsoOnlyDepr ? 'checked="checked"' : ''; ?> />
+        See-also only for deprecated
+    </label>
+</div>
+
+<script type="text/javascript">
+(function() {
+    var cbAttrs = document.getElementById('opt-show-attrs');
+    var cbNotes = document.getElementById('opt-show-notes');
+    var cbSeeAlso = document.getElementById('opt-show-seealso');
+    var cbSeeAlsoDepr = document.getElementById('opt-seealso-only-depr');
+
+    function loadPref(key, fallback) {
+        try {
+            var v = window.localStorage.getItem(key);
+            if (v === '1') return true;
+            if (v === '0') return false;
+        } catch (e) {}
+        return fallback;
+    }
+
+    function savePref(key, val) {
+        try {
+            window.localStorage.setItem(key, val ? '1' : '0');
+        } catch (e) {}
+    }
+
+    cbAttrs.checked = loadPref('phpinfos_show_attrs', cbAttrs.checked);
+    cbNotes.checked = loadPref('phpinfos_show_notes', cbNotes.checked);
+    cbSeeAlso.checked = loadPref('phpinfos_show_seealso', cbSeeAlso.checked);
+    cbSeeAlsoDepr.checked = loadPref('phpinfos_seealso_only_depr', cbSeeAlsoDepr.checked);
+
+    function applyClasses() {
+        document.body.classList.toggle('hide-attributes', !cbAttrs.checked);
+        document.body.classList.toggle('hide-notes', !cbNotes.checked);
+        document.body.classList.toggle('hide-seealso', !cbSeeAlso.checked);
+        document.body.classList.toggle('seealso-only-deprecated', cbSeeAlsoDepr.checked);
+        cbSeeAlsoDepr.disabled = !cbSeeAlso.checked;
+
+        savePref('phpinfos_show_attrs', cbAttrs.checked);
+        savePref('phpinfos_show_notes', cbNotes.checked);
+        savePref('phpinfos_show_seealso', cbSeeAlso.checked);
+        savePref('phpinfos_seealso_only_depr', cbSeeAlsoDepr.checked);
+    }
+
+    cbAttrs.addEventListener('change', applyClasses);
+    cbNotes.addEventListener('change', applyClasses);
+    cbSeeAlso.addEventListener('change', applyClasses);
+    cbSeeAlsoDepr.addEventListener('change', applyClasses);
+    applyClasses();
+})();
+</script>
+
+<?php
 if (!compat_has_reflection()) {
     echo '<p>Reflection extension is not available on PHP ' . compat_escape_html(phpversion()) . '.</p>';
     if (function_exists('get_declared_classes')) {
@@ -15,6 +181,7 @@ if (!compat_has_reflection()) {
             echo compat_escape_html($cn) . '<br/>' . "\r\n";
         }
     }
+    echo '</body></html>';
     exit;
 }
 
@@ -25,7 +192,8 @@ if ($action == '') {
 } elseif ($action == 'list_proj') {
     if (!isset($classes) || !is_array($classes) || !isset($functions) || !is_array($functions)) {
         echo 'you must list the $classes and the $functions.<br/>' . "\r\n";
-        die();
+        echo '</body></html>';
+        exit;
     }
     echo '<h1>Classes</h1>' . "\r\n";
     natcasesort($classes);
@@ -52,23 +220,25 @@ if ($action == '') {
     if ($e->getVersion() !== null && $e->getVersion() !== false) {
         echo 'Version = ' . compat_escape_html(print_value($e->getVersion()));
     }
-    echo "\r\n\r\n";
-    compat_print_attributes($e);
+    echo "\r\n";
+    compat_print_metadata($e, 1);
 
     $cls = $e->getClasses();
     usort($cls, 'compat_cmp_class_obj');
     echo '<h2>Classes</h2>' . "\r\n";
     foreach ($cls as $cl) {
         $cln = $cl->getName();
+        echo '<div class="symbol-item">';
         if (method_exists($cl, 'isEnum') && $cl->isEnum()) echo 'enum ';
         if (method_exists($cl, 'isInterface') && $cl->isInterface()) echo 'interface ';
         if (method_exists($cl, 'isTrait') && $cl->isTrait()) echo 'trait ';
         if (method_exists($cl, 'isReadOnly') && $cl->isReadOnly()) echo 'readonly ';
         if (method_exists($cl, 'isAbstract') && $cl->isAbstract()) echo 'abstract ';
         if (method_exists($cl, 'isInstantiable') && !$cl->isInstantiable()) echo 'non-instantiable ';
-        echo '<a href="?action=desc_class&amp;class=' . urlencode($cln) . '">' . compat_escape_html($cln) . '</a><br/>' . "\r\n";
+        echo '<a href="?action=desc_class&amp;class=' . urlencode($cln) . '">' . compat_escape_html($cln) . '</a>';
+        compat_print_metadata($cl, 1);
+        echo '</div>' . "\r\n";
     }
-    echo "\r\n";
 
     $dps = $e->getDependencies();
     echo '<h2>Dependencies</h2>' . "\r\n";
@@ -80,25 +250,22 @@ if ($action == '') {
     foreach ($fcts as $fct) {
         print_function($fct);
     }
-    echo "\r\n";
 
     $cts = $e->getConstants();
     echo '<h2>Constants</h2>' . "\r\n";
     foreach ($cts as $ct => $vl) {
         echo compat_escape_html($ct) . ' = ' . compat_escape_html(print_value($vl)) . '<br/>' . "\r\n";
     }
-    echo "\r\n";
 
     $inis = $e->getINIEntries();
     echo '<h2>INI entries</h2>' . "\r\n";
     foreach ($inis as $ini => $vl) {
         echo compat_escape_html($ini) . ' = ' . compat_escape_html(print_value($vl)) . '<br/>' . "\r\n";
     }
-    echo "\r\n";
 } elseif ($action == 'desc_class' && $class != '') {
     $cl = new ReflectionClass($class);
     echo '<h2>' . compat_escape_html($cl->getName()) . '</h2>' . "\r\n";
-    compat_print_attributes($cl);
+    compat_print_metadata($cl, 1);
 
     $extObj = $cl->getExtension();
     if ($extObj !== null) {
@@ -115,11 +282,13 @@ if ($action == '') {
         $refEnum = new ReflectionEnum($cl->getName());
         echo '<h3>Enum Cases</h3>' . "\r\n";
         foreach ($refEnum->getCases() as $case) {
+            echo '<div class="symbol-item">';
             echo compat_escape_html($case->getName());
             if (method_exists($case, 'getBackingValue')) {
                 echo ' = ' . compat_escape_html(print_value($case->getBackingValue()));
             }
-            echo '<br/>' . "\r\n";
+            compat_print_metadata($case, 1);
+            echo '</div>' . "\r\n";
         }
     }
 
@@ -157,7 +326,7 @@ if ($action == '') {
     echo '<h2>Constants</h2>' . "\r\n";
     if (method_exists($cl, 'getReflectionConstants')) {
         foreach ($cl->getReflectionConstants() as $rc) {
-            compat_print_attributes($rc);
+            echo '<div class="symbol-item">';
             $prefix = '';
             if (method_exists($rc, 'isFinal') && $rc->isFinal()) $prefix .= 'final ';
             if (method_exists($rc, 'isPrivate') && $rc->isPrivate()) $prefix .= 'private ';
@@ -170,7 +339,9 @@ if ($action == '') {
                 $prefix .= '[inNs=' . ($rc->inNamespace() ? 'true' : 'false') . '] ';
             }
             echo $prefix . compat_escape_html($rc->getName()) . ' = '
-               . compat_escape_html(print_value($rc->getValue())) . '<br/>' . "\r\n";
+               . compat_escape_html(print_value($rc->getValue()));
+            compat_print_metadata($rc, 1);
+            echo '</div>' . "\r\n";
         }
     } else {
         foreach ($cl->getConstants() as $ct => $vl) {
@@ -209,3 +380,6 @@ if ($action == '') {
 } else {
     echo '[ERROR]';
 }
+?>
+</body>
+</html>
