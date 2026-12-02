@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import re
 import json
-from typing import Any
 from pathlib import Path
+import re
+from typing import Any
 
 from .models import Condition, QuestInfo, SaveState, StateKey, StateWriter
 
@@ -32,8 +32,50 @@ _TEMPLATE_QUEST_KEYS = {
     "Plugin_Tutorial_Title",
 }
 
+
 class RPGMakerAnalyzer:
     """Indexes RPG Maker commands, detects quests, and resolves state dependencies."""
+
+    _QUEST_NAME_RE = re.compile(
+        r"\b(quest|mission|task|contract|bounty|objective|story|main|chapter|act|"
+        r"route|arc|ending|prologue|epilogue|stage|step|phase|fase|progress|plot|"
+        r"challenge|job|done|completed|finished|start|end|count|track)\b"
+        r"|(quest|mission|stage|phase|fase|progress|challenge|done|start|end|track)",
+        re.IGNORECASE,
+    )
+    _DONE_TOKEN_RE = re.compile(
+        r"(^|[^a-z])(done|completed|finished|end|ended|cleared|removed)([^a-z]|$)",
+        re.IGNORECASE,
+    )
+    _STRIP_SUFFIX_RE = re.compile(
+        r"(quest|mission|task|challenge|stage|step|phase|fase|progress|track|"
+        r"done|completed|finished|start|end|ended|count|trigger|event|job|loop|temp)"
+        r"[_-]?\d*$",
+        re.IGNORECASE,
+    )
+    _TIME_NAME_RE = re.compile(
+        r"\b(time|period|phase|hour|clock|day|weekday|week|morning|afternoon|evening|night|midnight|noon)\b",
+        re.IGNORECASE,
+    )
+    _TIME_TEXT_RE = re.compile(
+        r"\b(morning|afternoon|evening|night|midnight|noon|monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekend|weekday)s?\b",
+        re.IGNORECASE,
+    )
+    _DEFAULT_TIME_SLOTS = {
+        0: "Morning",
+        1: "Afternoon",
+        2: "Evening",
+        3: "Night",
+    }
+    _DEFAULT_DAY_SLOTS = {
+        1: "Monday",
+        2: "Tuesday",
+        3: "Wednesday",
+        4: "Thursday",
+        5: "Friday",
+        6: "Saturday",
+        7: "Sunday",
+    }
 
     def __init__(self, game_data: dict[str, Any], save: SaveState | None) -> None:
         self.game_data = game_data
@@ -174,12 +216,7 @@ class RPGMakerAnalyzer:
                     req_items: list[int] = []
                     for m in re.finditer(r"\$dataItems\[(\d+)\]", expr):
                         req_items.append(int(m.group(1)))
-                    cond = Condition(
-                        f"Script: {expr}",
-                        [],
-                        req_items,
-                        [],
-                    )
+                    cond = Condition(f"Script: {expr}", [], req_items, [])
 
                 if cond:
                     branch_stack.append((indent, cond))
@@ -280,7 +317,7 @@ class RPGMakerAnalyzer:
                     trigger_hint,
                     current_conds,
                 )
-            
+
             # Script / Continued Script (code 355 / 655)
             elif code in (355, 655) and params:
                 self._record_script_quest_hooks(
@@ -494,24 +531,6 @@ class RPGMakerAnalyzer:
                         [],
                     )
 
-    _QUEST_NAME_RE = re.compile(
-        r"\b(quest|mission|task|contract|bounty|objective|story|main|chapter|act|"
-        r"route|arc|ending|prologue|epilogue|stage|step|phase|fase|progress|plot|"
-        r"challenge|job|done|completed|finished|start|end|count|track)\b"
-        r"|(quest|mission|stage|phase|fase|progress|challenge|done|start|end|track)",
-        re.IGNORECASE,
-    )
-    _DONE_TOKEN_RE = re.compile(
-        r"(^|[^a-z])(done|completed|finished|end|ended|cleared|removed)([^a-z]|$)",
-        re.IGNORECASE,
-    )
-    _STRIP_SUFFIX_RE = re.compile(
-        r"(quest|mission|task|challenge|stage|step|phase|fase|progress|track|"
-        r"done|completed|finished|start|end|ended|count|trigger|event|job|loop|temp)"
-        r"[_-]?\d*$",
-        re.IGNORECASE,
-    )
-
     def _state_raw_name(self, sk: StateKey) -> str:
         if sk.kind == "switch":
             idx = int(sk.key)
@@ -573,6 +592,51 @@ class RPGMakerAnalyzer:
 
         return score
 
+    def _describe_time_constraint(self, cond: Condition) -> str | None:
+        desc = cond.description or ""
+        for sk, req in cond.required_states:
+            raw_name = self._state_raw_name(sk)
+            if not self._TIME_NAME_RE.search(raw_name):
+                continue
+            cur = self._read_state_value(sk)
+            met = self._is_condition_met(cond)
+            status_tag = "" if self.save is None else (" [MET]" if met else f" [CURRENT: {cur!r}]")
+
+            if sk.kind == "switch":
+                want_str = "ON" if req else "OFF"
+                return f"Time/Day Switch '{raw_name}' must be {want_str}{status_tag}"
+
+            if sk.kind == "variable" and isinstance(req, tuple):
+                op, rhs = req
+                label_hint = ""
+                if isinstance(rhs, int) and not isinstance(rhs, bool):
+                    if re.search(r"\b(day|weekday)\b", raw_name, re.IGNORECASE) and rhs in self._DEFAULT_DAY_SLOTS:
+                        label_hint = f" ({self._DEFAULT_DAY_SLOTS[rhs]}?)"
+                    elif re.search(r"\b(time|period|phase)\b", raw_name, re.IGNORECASE) and rhs in self._DEFAULT_TIME_SLOTS:
+                        label_hint = f" ({self._DEFAULT_TIME_SLOTS[rhs]}?)"
+                return f"Time/Day '{raw_name}' {op} {rhs}{label_hint}{status_tag}"
+
+        if desc.startswith("Script:") and self._TIME_NAME_RE.search(desc):
+            return f"Time/Day check ({desc})"
+        return None
+
+    def _extract_objective_time_hints(self, quest_title: str, quest_key: str) -> list[str]:
+        hints: list[str] = []
+        journal = self.get_journal_quests(include_templates=False)
+        target_low = quest_key.lower()
+        title_low = quest_title.lower()
+
+        for jq in journal:
+            if jq["key"].lower() == target_low or jq["title"].lower() in title_low:
+                for obj in jq.get("objectives") or []:
+                    if obj.get("state") == "active":
+                        txt = str(obj.get("text") or "")
+                        if self._TIME_TEXT_RE.search(txt):
+                            clean_txt = " ".join(txt.split())
+                            hints.append(f"Objective hint: {clean_txt}")
+                break
+        return hints
+
     def _rank_writer_for_state(self, sk: StateKey, cur_val: Any, w: StateWriter) -> tuple[int, str]:
         """Score how relevant a writer is right now given the current save state."""
         score = 0
@@ -602,14 +666,13 @@ class RPGMakerAnalyzer:
             if w.source_type == "map_event"
             else f"Common Event '{w.event_name}' [ID {w.event_id}]"
         )
+        time_notes = [t for c in w.conditions if (t := self._describe_time_constraint(c)) is not None]
+        time_tag = f" [Time: {'; '.join(time_notes)}]" if time_notes else ""
         status_tag = " [conditions met]" if conds_met else ""
-        return score, f"[{sk.label()}] {w.trigger_hint} at {loc} -> {w.operation}{status_tag}"
+        return score, f"[{sk.label()}] {w.trigger_hint} at {loc} -> {w.operation}{time_tag}{status_tag}"
 
     def detect_quests(self) -> list[QuestInfo]:
-        """
-        Generically detect quests/progression tracks by clustering related switches/variables
-        and ranking active/in-progress tracks while filtering out completed ones.
-        """
+        """Detect quests/progression tracks by clustering related switches/variables."""
         cond_counts = self._collect_conditioned_states()
         clusters: dict[str, list[tuple[int, StateKey]]] = {}
 
@@ -718,6 +781,162 @@ class RPGMakerAnalyzer:
         )
         return quests
 
+    def _collect_writer_requirements(
+        self,
+        w: StateWriter,
+        depth: int = 0,
+        visited: set[StateKey] | None = None,
+    ) -> dict[str, list[str]]:
+        if visited is None:
+            visited = set()
+
+        items: list[str] = []
+        skills: list[str] = []
+        times: list[str] = []
+        prereqs: list[str] = []
+
+        for c in w.conditions:
+            t_note = self._describe_time_constraint(c)
+            if t_note and t_note not in times:
+                times.append(t_note)
+
+            for iid in c.required_items:
+                iname = self._item_name(iid)
+                if iname not in items:
+                    items.append(iname)
+
+            for aid, skid in c.required_skills:
+                sname = f"{self._skill_name(skid)} (Actor #{aid})" if aid else self._skill_name(skid)
+                if sname not in skills:
+                    skills.append(sname)
+
+            if self.save is not None and self._is_condition_met(c):
+                continue
+
+            for req_sk, _ in c.required_states:
+                if req_sk in visited or depth >= 2:
+                    continue
+                visited.add(req_sk)
+                for up_w in self.writers_by_state.get(req_sk, []):
+                    if up_w.source_type == "map_event":
+                        step_str = (
+                            f"Trigger '{up_w.event_name}' [ID {up_w.event_id}] at "
+                            f"Map {up_w.map_id} ({up_w.map_name}) ({up_w.x}, {up_w.y}) ({up_w.trigger_hint})"
+                        )
+                    else:
+                        step_str = f"Run Common Event '{up_w.event_name}' [ID {up_w.event_id}]"
+                    if step_str not in prereqs:
+                        prereqs.append(step_str)
+                    sub_req = self._collect_writer_requirements(up_w, depth + 1, visited)
+                    for x in sub_req["items"]:
+                        if x not in items:
+                            items.append(x)
+                    for x in sub_req["skills"]:
+                        if x not in skills:
+                            skills.append(x)
+                    for x in sub_req["times"]:
+                        if x not in times:
+                            times.append(x)
+                    break
+
+        return {"items": items, "skills": skills, "times": times, "prereqs": prereqs}
+
+    def simplify_quest_step(self, quest: QuestInfo) -> dict[str, Any]:
+        """Return the single clearest next action to advance `quest`."""
+        best_score = -10**9
+        best_sk: StateKey | None = None
+        best_writer: StateWriter | None = None
+
+        for sk in quest.tracked_states:
+            cur_val = self._read_state_value(sk)
+            for w in self.writers_by_state.get(sk, []):
+                rscore, _ = self._rank_writer_for_state(sk, cur_val, w)
+                if sk.kind == "switch" and w.value is False:
+                    rscore -= 5
+                if rscore > best_score:
+                    best_score = rscore
+                    best_sk = sk
+                    best_writer = w
+
+        ckey = quest.quest_id.removeprefix("cluster:")
+        time_hints = self._extract_objective_time_hints(quest.title, ckey)
+
+        if best_writer is None or best_sk is None:
+            return {
+                "quest": quest.title,
+                "status": quest.current_summary,
+                "next_step": "No direct event writer found (may be triggered by script or plugin command).",
+                "where": None,
+                "common_event": None,
+                "invoked_via": [],
+                "use_items": [],
+                "use_skills": [],
+                "time_restrictions": time_hints,
+                "prerequisites": [],
+            }
+
+        reqs = self._collect_writer_requirements(best_writer)
+        for th in time_hints:
+            if th not in reqs["times"]:
+                reqs["times"].append(th)
+
+        where_str: str | None = None
+        ce_str: str | None = None
+        invoked_via: list[str] = []
+
+        if best_writer.source_type == "map_event":
+            where_str = (
+                f"Map {best_writer.map_id} ({best_writer.map_name}) at ({best_writer.x}, {best_writer.y}) — "
+                f"Event '{best_writer.event_name}' [ID {best_writer.event_id}] ({best_writer.trigger_hint})"
+            )
+            next_step = f"Go to {where_str}"
+        else:
+            ce_str = f"Common Event '{best_writer.event_name}' [ID {best_writer.event_id}]"
+            callers = self.event_index.get(f"common:{best_writer.event_id}", [])
+            seen_callers: set[str] = set()
+            for cl in callers:
+                stype = cl.get("source_type")
+                if stype == "item":
+                    iname = cl.get("event_name") or f"Item #{cl.get('event_id')}"
+                    if iname not in reqs["items"]:
+                        reqs["items"].append(iname)
+                    c_desc = f"Use Item: {iname}"
+                elif stype == "skill":
+                    sname = cl.get("event_name") or f"Skill #{cl.get('event_id')}"
+                    if sname not in reqs["skills"]:
+                        reqs["skills"].append(sname)
+                    c_desc = f"Use Skill: {sname}"
+                elif stype == "map_event":
+                    c_desc = (
+                        f"Map {cl['map_id']} ({cl['map_name']}) at ({cl['x']}, {cl['y']}) — "
+                        f"Event '{cl['event_name']}' [ID {cl['event_id']}] ({cl['trigger_hint']})"
+                    )
+                else:
+                    c_desc = f"{cl.get('trigger_hint')} — {cl.get('event_name')}"
+
+                if c_desc not in seen_callers:
+                    seen_callers.add(c_desc)
+                    invoked_via.append(c_desc)
+
+            if invoked_via:
+                next_step = f"Trigger {ce_str} via {invoked_via[0]}"
+            else:
+                next_step = f"Trigger {ce_str} (runs automatically or via script/menu)"
+
+        return {
+            "quest": quest.title,
+            "status": quest.current_summary,
+            "target_state": f"{best_sk.label()} -> {best_writer.operation}",
+            "next_step": next_step,
+            "where": where_str,
+            "common_event": ce_str,
+            "invoked_via": invoked_via,
+            "use_items": reqs["items"],
+            "use_skills": reqs["skills"],
+            "time_restrictions": reqs["times"],
+            "prerequisites": reqs["prereqs"],
+        }
+
     def _read_state_value(self, sk: StateKey) -> Any:
         if self.save is None:
             return None
@@ -793,20 +1012,6 @@ class RPGMakerAnalyzer:
             except ValueError:
                 return None
         return None
-
-    def _suggest_actions_for_state(self, sk: StateKey, current_val: Any) -> list[str]:
-        writers = self.writers_by_state.get(sk, [])
-        if not writers:
-            return [f"No direct event writer found for {sk.label()} (may be script-driven)."]
-        hints: list[str] = []
-        for w in writers[:3]:
-            loc = (
-                f"Map {w.map_id} ({w.map_name}) at ({w.x}, {w.y}) — Event '{w.event_name}' [ID {w.event_id}]"
-                if w.source_type == "map_event"
-                else f"Common Event '{w.event_name}' [ID {w.event_id}]"
-            )
-            hints.append(f"{w.trigger_hint} at {loc} -> {w.operation}")
-        return hints
 
     def trace_state_recursive(
         self,
@@ -887,12 +1092,7 @@ class RPGMakerAnalyzer:
         return node
 
     def inspect_target(self, target_spec: str) -> dict[str, Any]:
-        """
-        Inspect a specific target:
-          - `common:<id>` (e.g., `common:12`)
-          - `map:<mapId>:<x>:<y>:<index>` (e.g., `map:3:14:8:0`)
-        Returns requirements, conditions, and actionable steps to fulfill them.
-        """
+        """Inspect a common:<id> or map:<mapId>:<x>:<y>:<pageIndex> target."""
         parts = target_spec.split(":")
         if parts[0] == "common" and len(parts) == 2:
             ce_id = int(parts[1])
@@ -923,7 +1123,7 @@ class RPGMakerAnalyzer:
                             f"Triggered via {cl['trigger_hint']} — '{cl['event_name']}' [ID {cl['event_id']}]"
                         )
             else:
-                steps.append("Not directly called by a indexed event/item/skill (may run as Parallel/Autorun or via Script).")
+                steps.append("Not directly called by an indexed event/item/skill (may run as Parallel/Autorun or via Script).")
 
             for w in writers_in_ce:
                 cond_desc = ", ".join(c.description for c in w.conditions) if w.conditions else "no branch conditions"
@@ -985,7 +1185,7 @@ class RPGMakerAnalyzer:
                         page_writers.append(w)
                         all_conds.extend(w.conditions)
 
-            steps: list[str] = [
+            steps = [
                 f"Go to Map {mid} ({mname}) at coordinates ({x}, {y}).",
                 f"Interact via '{TRIGGER_NAMES.get(page.get('trigger', 0), 'Action Button')}' on '{ename}' (Event ID {eid}, Page {idx}).",
             ]
@@ -1029,22 +1229,6 @@ class RPGMakerAnalyzer:
             }
 
         return {"error": "Invalid target format. Use `common:<id>` or `map:<mapId>:<x>:<y>:<pageIndex>`."}
-
-    def _lookup_global_flag(self, key: str) -> Any:
-        """Search global_data and config_data for a matching flag/key if not in slot state."""
-        if not self.save:
-            return None
-        for blob in (self.save.global_data, self.save.config_data):
-            if not isinstance(blob, dict):
-                continue
-            if key in blob:
-                return blob[key]
-            # Common containers for seen events / persistent flags
-            for container_name in ("seenEvents", "seen_events", "persistent", "flags", "data"):
-                sub = blob.get(container_name)
-                if isinstance(sub, dict) and key in sub:
-                    return sub[key]
-        return None
 
     @staticmethod
     def normalize_lookup_key(raw_key: str) -> list[str]:
@@ -1169,224 +1353,6 @@ class RPGMakerAnalyzer:
                 f"{trigger_hint} -> {detail}",
                 list(current_conds),
             )
-
-    def _load_visumz_quest_definitions(self) -> dict[str, dict[str, Any]]:
-        """Parse VisuMZ_2_QuestSystem parameters from js/plugins.js if available."""
-        defs: dict[str, dict[str, Any]] = {}
-        data_dir = self.game_data.get("data_dir")
-        candidates: list[Path] = []
-        if data_dir:
-            p_root = Path(data_dir).parent
-            candidates.extend([p_root / "js" / "plugins.js", p_root / "www" / "js" / "plugins.js"])
-
-        plugins_js = next((p for p in candidates if p.is_file()), None)
-        if not plugins_js:
-            return defs
-
-        raw_js = plugins_js.read_text(encoding="utf-8", errors="ignore")
-        start = raw_js.find("[")
-        end = raw_js.rfind("]")
-        if start == -1 or end <= start:
-            return defs
-
-        try:
-            plugins = json.loads(raw_js[start : end + 1])
-        except Exception:
-            return defs
-
-        def _parse_nested(val: Any) -> Any:
-            if isinstance(val, str):
-                s = val.strip()
-                if (s.startswith("{") and s.endswith("}")) or (s.startswith("[") and s.endswith("]")):
-                    try:
-                        return _parse_nested(json.loads(s))
-                    except Exception:
-                        return val
-            elif isinstance(val, list):
-                return [_parse_nested(x) for x in val]
-            elif isinstance(val, dict):
-                return {k: _parse_nested(v) for k, v in val.items()}
-            return val
-
-        for entry in plugins:
-            if not isinstance(entry, dict) or entry.get("name") != "VisuMZ_2_QuestSystem":
-                continue
-            params = _parse_nested(entry.get("parameters") or {})
-            for pval in params.values():
-                items = pval if isinstance(pval, list) else [pval]
-                for qobj in items:
-                    if not isinstance(qobj, dict):
-                        continue
-                    qkey = str(qobj.get("Key") or qobj.get("key") or "").strip()
-                    if not qkey or qkey in _TEMPLATE_QUEST_KEYS:
-                        continue
-                    raw_objs = (
-                        qobj.get("Objectives")
-                        or qobj.get("objectives")
-                        or qobj.get("Objective List")
-                        or qobj.get("Objective")
-                        or []
-                    )
-                    objectives: list[dict[str, Any]] = []
-                    if isinstance(raw_objs, list):
-                        for oidx, oitem in enumerate(raw_objs, start=1):
-                            if isinstance(oitem, dict):
-                                oid = str(
-                                    oitem.get("ID")
-                                    or oitem.get("id")
-                                    or oitem.get("Index")
-                                    or oidx
-                                ).strip()
-                                otext = str(
-                                    oitem.get("Text")
-                                    or oitem.get("Description")
-                                    or oitem.get("Name")
-                                    or oitem.get("text")
-                                    or ""
-                                ).strip()
-                                default_state = (
-                                    oitem.get("State")
-                                    or oitem.get("Status")
-                                    or oitem.get("Default State")
-                                )
-                                objectives.append(
-                                    {
-                                        "id": oid,
-                                        "text": otext,
-                                        "default_state": default_state,
-                                    }
-                                )
-                            elif oitem is not None:
-                                objectives.append({"id": str(oidx), "text": str(oitem).strip()})
-                    defs[qkey] = {
-                        "key": qkey,
-                        "title": str(qobj.get("Title") or qobj.get("Name") or qkey),
-                        "subtext": str(qobj.get("Subtext") or qobj.get("Category") or ""),
-                        "difficulty": str(qobj.get("Difficulty") or ""),
-                        "objectives": objectives,
-                    }
-        return defs
-
-    def _extract_save_quest_states(self) -> dict[str, dict[str, Any]]:
-        """Read known/completed/failed quest & objective lists from save.quest_save_data."""
-        states: dict[str, dict[str, Any]] = {}
-        if not self.save:
-            return states
-        qdata = getattr(self.save, "quest_save_data", None) or {}
-
-        def _unwrap_list(obj: Any) -> list[Any]:
-            if isinstance(obj, list):
-                return obj
-            if isinstance(obj, dict):
-                for k in ("_data", "data", "@a"):
-                    if isinstance(obj.get(k), list):
-                        return obj[k]
-            return []
-
-        for field_name, raw_val in qdata.items():
-            low = field_name.lower()
-            if "known" in low or "active" in low:
-                for qk in _unwrap_list(raw_val):
-                    if isinstance(qk, str) and qk:
-                        states.setdefault(qk, {})["status"] = "active"
-            elif "complete" in low:
-                for qk in _unwrap_list(raw_val):
-                    if isinstance(qk, str) and qk:
-                        states.setdefault(qk, {})["status"] = "finished"
-            elif "fail" in low:
-                for qk in _unwrap_list(raw_val):
-                    if isinstance(qk, str) and qk:
-                        states.setdefault(qk, {})["status"] = "finished"
-                        states[qk]["failed"] = True
-            elif "objective" in low and isinstance(raw_val, dict):
-                # Map of questKey -> objective statuses
-                for qk, obj_map in raw_val.items():
-                    if isinstance(obj_map, dict):
-                        states.setdefault(str(qk), {})["objectives"] = obj_map
-        return states
-
-    def get_journal_quests(self, include_templates: bool = False) -> list[dict[str, Any]]:
-        """Return all VisuMZ_2_QuestSystem quests with plugin text, objectives, and save progress."""
-        defs = self._load_visumz_quest_definitions()
-        event_keys = set(self.list_quest_keys(include_templates=include_templates))
-
-        # Deduplicate keys case-insensitively, preferring canonical casing from `defs`
-        defs_by_lower: dict[str, str] = {k.lower(): k for k in defs.keys()}
-        merged_by_lower: dict[str, str] = {}
-        for k in list(defs.keys()) + sorted(event_keys, key=str.lower):
-            if not k:
-                continue
-            if not include_templates and k in _TEMPLATE_QUEST_KEYS:
-                continue
-            low = k.lower()
-            if low not in merged_by_lower:
-                merged_by_lower[low] = defs_by_lower.get(low, k)
-
-        all_keys = sorted(merged_by_lower.values(), key=str.lower)
-        save_states = self._extract_save_quest_states(canonical_keys=set(all_keys))
-        save_by_lower: dict[str, dict[str, Any]] = {
-            k.lower(): v for k, v in save_states.items()
-        }
-
-        event_obj_ids: dict[str, set[str]] = {}
-        for qk in all_keys:
-            for ref in self.event_index.get(f"quest:{qk}", []) + self.event_index.get(f"quest:{qk.lower()}", []):
-                hint = str(ref.get("trigger_hint") or "")
-                m = re.search(r"targets=\[([^\]]*)\]", hint)
-                if m:
-                    for raw_id in re.findall(r'["\']?(\d+)["\']?', m.group(1)):
-                        event_obj_ids.setdefault(qk.lower(), set()).add(raw_id)
-
-        results: list[dict[str, Any]] = []
-        for qk in all_keys:
-            low = qk.lower()
-            meta = defs.get(qk) or defs.get(defs_by_lower.get(low, ""), {})
-            sv = save_by_lower.get(low, {})
-            status = sv.get("status", "not-started")
-            sv_objs: dict[str, str] = sv.get("objectives") or {}
-
-            objectives = list(meta.get("objectives") or [])
-            extra_obj_ids = set(sv_objs.keys()) | event_obj_ids.get(low, set())
-            if not objectives and extra_obj_ids:
-                objectives = [
-                    {"id": oid, "text": ""}
-                    for oid in sorted(extra_obj_ids, key=lambda x: (0, int(x)) if x.isdigit() else (1, x))
-                ]
-            else:
-                existing_ids = {str(o["id"]) for o in objectives}
-                for oid in sorted(extra_obj_ids - existing_ids, key=lambda x: (0, int(x)) if x.isdigit() else (1, x)):
-                    objectives.append({"id": oid, "text": ""})
-
-            enriched_objs: list[dict[str, Any]] = []
-            for obj in objectives:
-                oid = str(obj["id"])
-                if oid in sv_objs:
-                    ostate = sv_objs[oid]
-                elif status == "finished":
-                    ostate = "completed"
-                else:
-                    ostate = "unrevealed"
-
-                otext = str(obj.get("text") or "").strip() or f"Objective #{oid}"
-                enriched_objs.append(
-                    {
-                        "id": oid,
-                        "text": otext,
-                        "state": ostate,
-                    }
-                )
-
-            results.append(
-                {
-                    "key": qk,
-                    "title": meta.get("title") or qk,
-                    "subtext": meta.get("subtext") or "",
-                    "difficulty": meta.get("difficulty") or "",
-                    "status": status,
-                    "objectives": enriched_objs,
-                }
-            )
-        return results
 
     @staticmethod
     def _unwrap_json_string(val: Any, max_depth: int = 4) -> Any:
@@ -1596,37 +1562,51 @@ class RPGMakerAnalyzer:
         """Return all VisuMZ_2_QuestSystem quests with plugin text, objectives, and save progress."""
         defs = self._load_visumz_quest_definitions()
         event_keys = set(self.list_quest_keys(include_templates=include_templates))
-        all_keys = sorted(
-            (set(defs.keys()) | event_keys) - (set() if include_templates else _TEMPLATE_QUEST_KEYS),
-            key=str.lower,
-        )
+
+        defs_by_lower: dict[str, str] = {k.lower(): k for k in defs.keys()}
+        merged_by_lower: dict[str, str] = {}
+        for k in list(defs.keys()) + sorted(event_keys, key=str.lower):
+            if not k:
+                continue
+            if not include_templates and k in _TEMPLATE_QUEST_KEYS:
+                continue
+            low = k.lower()
+            if low not in merged_by_lower:
+                merged_by_lower[low] = defs_by_lower.get(low, k)
+
+        all_keys = sorted(merged_by_lower.values(), key=str.lower)
         save_states = self._extract_save_quest_states(canonical_keys=set(all_keys))
+        save_by_lower: dict[str, dict[str, Any]] = {
+            k.lower(): v for k, v in save_states.items()
+        }
 
         event_obj_ids: dict[str, set[str]] = {}
         for qk in all_keys:
-            for ref in self.event_index.get(f"quest:{qk}", []):
+            for ref in self.event_index.get(f"quest:{qk}", []) + self.event_index.get(f"quest:{qk.lower()}", []):
                 hint = str(ref.get("trigger_hint") or "")
                 m = re.search(r"targets=\[([^\]]*)\]", hint)
                 if m:
-                    for raw_id in re.findall(r'["\']?(\d+)["\']?', m.group(1)):
-                        event_obj_ids.setdefault(qk, set()).add(raw_id)
+                    for raw_id in re.findall(r"['\"]?(\d+)['\"]?", m.group(1)):
+                        event_obj_ids.setdefault(qk.lower(), set()).add(raw_id)
 
         results: list[dict[str, Any]] = []
         for qk in all_keys:
-            meta = defs.get(qk, {})
-            sv = save_states.get(qk, {})
+            low = qk.lower()
+            meta = defs.get(qk) or defs.get(defs_by_lower.get(low, ""), {})
+            sv = save_by_lower.get(low, {})
             status = sv.get("status", "not-started")
             sv_objs: dict[str, str] = sv.get("objectives") or {}
 
             objectives = list(meta.get("objectives") or [])
-            known_ids = {str(o["id"]) for o in objectives} | set(sv_objs.keys()) | event_obj_ids.get(qk, set())
-            if not objectives and known_ids:
+            extra_obj_ids = set(sv_objs.keys()) | event_obj_ids.get(low, set())
+            if not objectives and extra_obj_ids:
                 objectives = [
                     {"id": oid, "text": ""}
-                    for oid in sorted(known_ids, key=lambda x: (0, int(x)) if x.isdigit() else (1, x))
+                    for oid in sorted(extra_obj_ids, key=lambda x: (0, int(x)) if x.isdigit() else (1, x))
                 ]
             else:
-                for oid in sorted(set(sv_objs.keys()) - {str(o["id"]) for o in objectives}):
+                existing_ids = {str(o["id"]) for o in objectives}
+                for oid in sorted(extra_obj_ids - existing_ids, key=lambda x: (0, int(x)) if x.isdigit() else (1, x)):
                     objectives.append({"id": oid, "text": ""})
 
             enriched_objs: list[dict[str, Any]] = []

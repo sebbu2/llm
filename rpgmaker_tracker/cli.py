@@ -163,7 +163,7 @@ def _build_parser() -> argparse.ArgumentParser:
     quests_p = sub.add_parser(
         "quests",
         help="Detect switch/variable quest clusters, next actions, and writers",
-        description="Detect switch/variable quest clusters with filtering, action/writer toggles, and JSON output.",
+        description="Detect switch/variable quest clusters with filtering, action/writer toggles, --simplify, and JSON output.",
         formatter_class=fmt,
     )
     quests_p.add_argument(
@@ -183,6 +183,11 @@ def _build_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=True,
         help="Show (--writers) or hide (--no-writers) event writer locations",
+    )
+    quests_p.add_argument(
+        "--simplify",
+        action="store_true",
+        help="Show only the single next actionable step per quest (map/common event, item, skill, and time restrictions)",
     )
     quests_p.add_argument(
         "--with-save",
@@ -344,6 +349,45 @@ def main() -> None:
             quests = [q for q in all_quests if "done" in q.title.lower() or "completed" in q.title.lower()]
         else:
             quests = all_quests
+
+        if args.simplify:
+            simplified = [analyzer.simplify_quest_step(q) for q in quests]
+            if args.json:
+                if args.with_save:
+                    out_payload = {
+                        "save": None
+                        if save is None
+                        else {
+                            "path": save.save_path,
+                            "updated": save.timestamp,
+                            "map_id": save.map_id,
+                            "map_name": analyzer.map_names.get(save.map_id, f"Map {save.map_id}"),
+                            "position": [save.player_x, save.player_y],
+                        },
+                        "quest_count": len(simplified),
+                        "quests": simplified,
+                    }
+                    print(json.dumps(out_payload, indent=2, default=str))
+                else:
+                    print(json.dumps(simplified, indent=2, default=str))
+                return
+
+            for item in simplified:
+                print(f"=== {item['quest']} ({item['status']}) ===")
+                print(f"  Next step: {item['next_step']}")
+                if item.get("common_event") and len(item.get("invoked_via") or []) > 1:
+                    for extra_caller in item["invoked_via"][1:4]:
+                        print(f"  Or via:    {extra_caller}")
+                if item.get("use_items"):
+                    print(f"  Item(s):   {', '.join(item['use_items'])}")
+                if item.get("use_skills"):
+                    print(f"  Skill(s):  {', '.join(item['use_skills'])}")
+                if item.get("time_restrictions"):
+                    print(f"  Time/Day:  {'; '.join(item['time_restrictions'])}")
+                if item.get("prerequisites"):
+                    for pre in item["prerequisites"]:
+                        print(f"  First do:  {pre}")
+            return
 
         if args.json:
             q_dicts = []

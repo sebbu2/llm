@@ -228,6 +228,7 @@ def _extract_rgss_switch_var_list(raw_obj: Any) -> dict[int, Any]:
         return {idx: val for idx, val in enumerate(raw_obj)}
     return {}
 
+
 def _unwrap_data_array(container: Any) -> list[Any] | dict[Any, Any] | None:
     """Unwrap RPG Maker MV/MZ/RGSS wrapper objects like {'@': 'Game_Switches', '_data': [...]}."""
     if isinstance(container, list):
@@ -239,6 +240,7 @@ def _unwrap_data_array(container: Any) -> list[Any] | dict[Any, Any] | None:
             return _unwrap_data_array(container["data"])
         return container
     return None
+
 
 def load_save_state(root: Path) -> SaveState | None:
     """Load the latest slot save plus global/config metadata into a normalized SaveState."""
@@ -276,18 +278,15 @@ def load_save_state(root: Path) -> SaveState | None:
             self_switches={},
             party_items={},
             actor_skills={},
-            party_weapons=party_weapons,
-            party_armors=party_armors,
-            equipped_count=equipped_count,
-            quest_save_data=quest_save_data,
+            party_weapons={},
+            party_armors={},
+            equipped_count=0,
+            quest_save_data={},
             global_data=global_data,
             config_data=config_data,
         )
 
     data = _decode_rpgmaker_save(save_path.read_bytes(), save_path)
-    # ... existing slot extraction logic ...
-    # Pass global_data=global_data, config_data=config_data into SaveState(...)
-
     sys_obj = data.get("system") if isinstance(data.get("system"), dict) else {}
 
     switches_raw = (
@@ -516,178 +515,3 @@ def load_game_data(data_dir: Path) -> dict[str, Any]:
         "items": items,
         "skills": skills,
     }
-
-    @staticmethod
-    def _normalize_quest_id(raw_key: Any) -> str:
-        return str(raw_key or "").strip().lower()
-
-    def _extract_save_quest_states(
-        self,
-        canonical_keys: set[str] | None = None,
-    ) -> dict[str, dict[str, Any]]:
-        """
-        Read active/finished quest states and objective progress from save.quest_save_data
-        (such as $gameSystem._quests with uppercase keys like 'EXPOSURE' or 'DANIEL').
-        """
-        states: dict[str, dict[str, Any]] = {}
-        if not self.save:
-            return states
-
-        canon_by_norm: dict[str, str] = {}
-        for ck in canonical_keys or set():
-            nk = self._normalize_quest_id(ck)
-            if nk:
-                canon_by_norm.setdefault(nk, ck)
-
-        def _resolve_key(raw_k: Any) -> str:
-            s = str(raw_k or "").strip()
-            nk = self._normalize_quest_id(s)
-            return canon_by_norm.get(nk, s)
-
-        def _unwrap_list(obj: Any) -> list[Any]:
-            if isinstance(obj, list):
-                return obj
-            if isinstance(obj, dict):
-                for k in ("_data", "data", "@a", "list", "items"):
-                    if isinstance(obj.get(k), list):
-                        return obj[k]
-            return []
-
-        def _normalize_obj_state(raw_val: Any) -> str:
-            if isinstance(raw_val, bool):
-                return "completed" if raw_val else "unrevealed"
-            if isinstance(raw_val, (int, float)):
-                if raw_val >= 2:
-                    return "completed"
-                if raw_val == 1:
-                    return "active"
-                return "unrevealed"
-            s = str(raw_val or "").strip().lower()
-            if s in ("complete", "completed", "done", "finish", "finished", "true"):
-                return "completed"
-            if s in ("fail", "failed"):
-                return "failed"
-            if s in ("reveal", "revealed", "show", "shown", "active", "known", "in_progress", "progress"):
-                return "active"
-            if s in ("hide", "hidden", "remove", "removed", "unrevealed", "false", "none", ""):
-                return "unrevealed"
-            return s
-
-        def _merge_objectives(target_qk: str, raw_objs: Any) -> None:
-            if not raw_objs:
-                return
-            obj_store: dict[str, str] = states.setdefault(target_qk, {}).setdefault("objectives", {})
-            if isinstance(raw_objs, dict):
-                for oid, ostate in raw_objs.items():
-                    oid_s = str(oid).strip()
-                    if oid_s:
-                        obj_store[oid_s] = _normalize_obj_state(ostate)
-            elif isinstance(raw_objs, list):
-                for idx, entry in enumerate(raw_objs, start=1):
-                    if isinstance(entry, dict):
-                        oid_s = str(
-                            entry.get("id")
-                            or entry.get("ID")
-                            or entry.get("objId")
-                            or entry.get("objectiveId")
-                            or idx
-                        ).strip()
-                        ostate = (
-                            entry.get("status")
-                            or entry.get("state")
-                            or entry.get("completed")
-                            or entry.get("revealed")
-                            or entry.get("value")
-                        )
-                        if oid_s:
-                            obj_store[oid_s] = _normalize_obj_state(ostate)
-                    elif entry is not None:
-                        obj_store[str(idx)] = _normalize_obj_state(entry)
-
-        qdata = getattr(self.save, "quest_save_data", None) or {}
-
-        for field_name, raw_val in qdata.items():
-            low = field_name.lower()
-
-            # Primary VisuMZ container: $gameSystem._quests
-            if isinstance(raw_val, dict) and field_name in ("_quests", "quests"):
-                for bucket_name, bucket_val in raw_val.items():
-                    blow = str(bucket_name).lower()
-                    if blow in ("known", "active", "revealed"):
-                        for raw_qk in _unwrap_list(bucket_val):
-                            qk = _resolve_key(raw_qk)
-                            if qk:
-                                states.setdefault(qk, {}).setdefault("status", "active")
-                    elif blow in ("completed", "complete", "finished", "done"):
-                        for raw_qk in _unwrap_list(bucket_val):
-                            qk = _resolve_key(raw_qk)
-                            if qk:
-                                states.setdefault(qk, {})["status"] = "finished"
-                    elif blow in ("failed", "fail"):
-                        for raw_qk in _unwrap_list(bucket_val):
-                            qk = _resolve_key(raw_qk)
-                            if qk:
-                                states.setdefault(qk, {})["status"] = "finished"
-                                states[qk]["failed"] = True
-                    elif "obj" in blow:
-                        if isinstance(bucket_val, dict):
-                            for raw_qk, obj_container in bucket_val.items():
-                                qk = _resolve_key(raw_qk)
-                                if qk:
-                                    _merge_objectives(qk, obj_container)
-                        elif isinstance(bucket_val, list):
-                            for entry in bucket_val:
-                                if isinstance(entry, dict):
-                                    qk = _resolve_key(
-                                        entry.get("key") or entry.get("questKey") or entry.get("id")
-                                    )
-                                    if qk:
-                                        _merge_objectives(
-                                            qk,
-                                            entry.get("objectives") or entry.get("data") or entry,
-                                        )
-                continue
-
-            # Fallback for other quest* fields on system/save
-            if "known" in low or "active" in low:
-                for raw_qk in _unwrap_list(raw_val):
-                    qk = _resolve_key(raw_qk)
-                    if qk:
-                        states.setdefault(qk, {}).setdefault("status", "active")
-            elif "complete" in low or "finished" in low:
-                for raw_qk in _unwrap_list(raw_val):
-                    qk = _resolve_key(raw_qk)
-                    if qk:
-                        states.setdefault(qk, {})["status"] = "finished"
-            elif "fail" in low:
-                for raw_qk in _unwrap_list(raw_val):
-                    qk = _resolve_key(raw_qk)
-                    if qk:
-                        states.setdefault(qk, {})["status"] = "finished"
-                        states[qk]["failed"] = True
-            elif "obj" in low and isinstance(raw_val, dict):
-                for raw_qk, obj_map in raw_val.items():
-                    qk = _resolve_key(raw_qk)
-                    if qk:
-                        _merge_objectives(qk, obj_map)
-
-        return states
-
-    def _strip_mz_type_suffix(k: Any) -> str:
-        s = str(k or "").strip()
-        return s.split(":", 1)[0] if ":" in s else s
-
-    def _decode_json_deep(val: Any) -> Any:
-        if isinstance(val, str):
-            s = val.strip()
-            if (s.startswith("{") and s.endswith("}")) or (s.startswith("[") and s.endswith("]")):
-                try:
-                    return _decode_json_deep(json.loads(s))
-                except Exception:
-                    return val
-            return val
-        if isinstance(val, list):
-            return [_decode_json_deep(x) for x in val]
-        if isinstance(val, dict):
-            return {self._strip_mz_type_suffix(k): _decode_json_deep(v) for k, v in val.items()}
-        return val
