@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
-    Detects the game engine, engine version, app wrapper/runtime (NW.js, Electron, Tauri/WebView2, JRubyFX),
-    QSP client target, and core graphics/audio libraries for an installed game directory.
+    Detects the game engine, engine version, app wrapper/runtime (NW.js including package.json +
+    .lnk shortcut target/arguments, Electron, Tauri/WebView2, JRubyFX), QSP client target,
+    and core graphics/audio libraries for an installed game directory.
 
 .EXAMPLE
     .\Detect-GameEngine.ps1 -Path "D:\Games\MyGame"
@@ -89,6 +90,25 @@ function Read-FileHeadUtf16Le($FilePath, $MaxBytes = 262144) {
     }
 }
 
+function Get-ShortcutInfo($LnkPath) {
+    try {
+        $wsh = New-Object -ComObject WScript.Shell
+        $sc = $wsh.CreateShortcut($LnkPath)
+        $info = [PSCustomObject]@{
+            ShortcutName = [System.IO.Path]::GetFileName($LnkPath)
+            TargetPath   = $sc.TargetPath
+            Arguments    = $sc.Arguments
+            WorkingDir   = $sc.WorkingDirectory
+            Exists       = (-not [string]::IsNullOrWhiteSpace($sc.TargetPath)) -and (Test-Path $sc.TargetPath)
+        }
+        [System.Runtime.InteropServices.Marshal]::ReleaseComObject($sc) | Out-Null
+        [System.Runtime.InteropServices.Marshal]::ReleaseComObject($wsh) | Out-Null
+        return $info
+    } catch {
+        return $null
+    }
+}
+
 $DetectedEngines   = [System.Collections.Generic.List[PSCustomObject]]::new()
 $DetectedWrappers  = [System.Collections.Generic.List[PSCustomObject]]::new()
 $DetectedLibraries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -117,21 +137,68 @@ function Add-Wrapper($Name, $Version = "Unknown", $Details = "") {
 # 1. APP WRAPPER / CONTAINER RUNTIME DETECTION (NW.js, Electron, Tauri, WebView2, JRubyFX)
 # ==============================================================================
 
-# --- NW.js ---
-if ((Has-File "nw.dll") -or (Has-File "nw.exe") -or (Has-File "nw_elf.dll")) {
-    $nwVer = "Unknown"
-    $nwDll = Get-MatchedFiles "nw.dll" | Select-Object -First 1
-    if (-not $nwDll) { $nwDll = Get-MatchedFiles "nw.exe" | Select-Object -First 1 }
-    if ($nwDll -and $nwDll.VersionInfo.FileVersion) {
-        $nwVer = "Chromium $($nwDll.VersionInfo.FileVersion.Split(' ')[0])"
+# --- NW.js (including local binaries, package.json, and .lnk shortcuts to nw.exe) ---
+$NwShortcutMatches = [System.Collections.Generic.List[PSCustomObject]]::new()
+foreach ($lnk in (Get-FilesByExt ".lnk")) {
+    $scInfo = Get-ShortcutInfo $lnk.FullName
+    if ($scInfo) {
+        $combined = "$($scInfo.TargetPath) $($scInfo.Arguments)"
+        if ($combined -match '(^|[\\/])nw(\.exe)?(\s|$)|--nw-app|nwjs') {
+            $NwShortcutMatches.Add($scInfo)
+        }
     }
+}
+
+$HasLocalNwBinary = (Has-File "nw.dll") -or (Has-File "nw.exe") -or (Has-File "nw_elf.dll")
+$HasPackageJson   = Has-File "package.json"
+$HasNwShortcut    = $NwShortcutMatches.Count -gt 0
+
+if ($HasLocalNwBinary -or $HasNwShortcut -or ($HasPackageJson -and ($AllFiles | Where-Object { $_.Extension -in ".html", ".htm", ".js" }))) {
+    $nwVer = "Unknown"
+    $nwBinCandidate = $null
+
+    $nwDll = Get-MatchedFiles "nw.dll" | Select-Object -First 1
+    $nwExe = Get-MatchedFiles "nw.exe" | Select-Object -First 1
+    if ($nwDll) { $nwBinCandidate = $nwDll.FullName }
+    elseif ($nwExe) { $nwBinCandidate = $nwExe.FullName }
+    elseif ($HasNwShortcut) {
+        $targetExe = ($NwShortcutMatches | Where-Object { $_.TargetPath -match 'nw(\.exe)?$' } | Select-Object -First 1).TargetPath
+        if ($targetExe -and (Test-Path $targetExe)) { $nwBinCandidate = $targetExe }
+    }
+
+    if ($nwBinCandidate) {
+        $vi = (Get-Item $nwBinCandidate).VersionInfo
+        if ($vi.FileVersion) { $nwVer = "Chromium $($vi.FileVersion.Split(' ')[0])" }
+    }
+
     $pkg = Get-MatchedFiles "package.json" | Select-Object -First 1
-    $pkgNote = if ($pkg) { "package.json found" } else { "Packaged/SFX archive" }
-    Add-Wrapper "NW.js (node-webkit)" $nwVer $pkgNote
+    $pkgSummary = ""
+    if ($pkg) {
+        try {
+            $pkgJson = Get-Content -Path $pkg.FullName -Raw | ConvertFrom-Json
+            $mainEntry = if ($pkgJson.main) { $pkgJson.main } else { "none" }
+            $pkgSummary = "package.json (main: $mainEntry)"
+        } catch {
+            $pkgSummary = "package.json present"
+        }
+    }
+
+    $detailsList = [System.Collections.Generic.List[string]]::new()
+    if ($pkgSummary) { $detailsList.Add($pkgSummary) }
+    if ($HasNwShortcut) {
+        foreach ($sc in $NwShortcutMatches) {
+            $status = if ($sc.Exists) { "valid target" } else { "BROKEN target" }
+            $detailsList.Add("Shortcut '$($sc.ShortcutName)' -> '$($sc.TargetPath)' [$status]")
+        }
+    } elseif (-not $HasLocalNwBinary) {
+        $detailsList.Add("Relies on external/PATH nw runtime")
+    }
+
+    Add-Wrapper "NW.js (node-webkit)" $nwVer ($detailsList -join " | ")
 }
 
 # --- ELECTRON ---
-if ((Has-File "electron.exe") -or (Has-Extension ".asar") -or ((Has-File "libcef.dll") -and (Has-File "ffmpeg.dll") -and (Has-File "resources.pak") -and -not (Has-File "nw.dll"))) {
+if ((Has-File "electron.exe") -or (Has-Extension ".asar") -or ((Has-File "libcef.dll") -and (Has-File "ffmpeg.dll") -and (Has-File "resources.pak") -and -not $HasLocalNwBinary)) {
     $elVer = "Unknown"
     $asar = Get-FilesByExt ".asar" | Select-Object -First 1
     $targetBin = $AllFiles | Where-Object { $_.Extension -eq ".exe" -and $_.Length -gt 50MB } | Select-Object -First 1
@@ -310,7 +377,6 @@ if ($Xp3Files.Count -gt 0 -or $KrkrExes.Count -gt 0 -or (Has-File "krdevui.dll")
 }
 
 # --- TYRANOBUILDER / TYRANOSCRIPT ---
-# Tyrano uses tyrano.js, kAG/tag scripts (*.ks), and Config.tjs inside data/system/
 $KsFiles = Get-FilesByExt ".ks"
 if ((Has-File "tyrano.js") -or ($AllFiles | Where-Object { $_.FullName -match '[/\\]tyrano[/\\]' }) -or ($KsFiles.Count -gt 0 -and (Has-File "Config.tjs"))) {
     $tyVer = "Unknown"
@@ -357,7 +423,6 @@ if ((Has-File "data.dts") -or (Has-File "runtime.rts") -or (Has-Extension ".dts"
 }
 
 # --- SMILE GAME BUILDER (SGB) ---
-# SGB exports sgb_rpgplayer.exe or Game.exe alongside data/res folders with .sgb / .sgbmdl / SmileBoom signatures
 if ((Has-File "sgb_rpgplayer.exe") -or (Has-Extension ".sgb") -or ($AllFiles | Where-Object { $_.Name -match 'sgb_.*\.dll|SmileGameBuilder' })) {
     $sgbVer = "Unknown"
     $sgbExe = Get-MatchedFiles "sgb_rpgplayer.exe" | Select-Object -First 1
@@ -369,7 +434,6 @@ if ((Has-File "sgb_rpgplayer.exe") -or (Has-Extension ".sgb") -or ($AllFiles | W
 }
 
 # --- RPG DEVELOPER BAKIN ---
-# Bakin exports .bakin / .lyrbr / .defbr / BakinPlayer / SmileBoom Bakin signatures
 if ((Has-Extension ".bakin") -or (Has-Extension ".lyrbr") -or (Has-Extension ".defbr") -or ($AllFiles | Where-Object { $_.Name -match 'BakinPlayer|rpgbakin' })) {
     $bakinVer = "Unknown"
     $bExe = $AllFiles | Where-Object { $_.Extension -eq ".exe" -and $_.Name -notmatch 'unins|crash' } | Select-Object -First 1
@@ -589,7 +653,7 @@ $LibSignatures = @(
     @{ Name = "OpenAL Audio";            Patterns = @('^OpenAL32\.dll$', '^soft_oal\.dll$') },
     @{ Name = "Bink Video";              Patterns = @('^binkw32\.dll$', '^bink2w64\.dll$') },
     @{ Name = "Qt Framework";            Patterns = @('^Qt5Core\.dll$', '^Qt6Core\.dll$', '^QtCore4\.dll$') },
-    @{ Name = "Mono / .NET Runtime";     Patterns = @('^mono\.dll$', '^mono-2\.0-bdwgc\.dll$', '^coreclr\.dll$') },
+    @{ Name = "Mono / .NET Runtime";     Patterns = @('^mono\.dll$', '^mono-2.0-bdwgc\.dll$', '^coreclr\.dll$') },
     @{ Name = "JRuby / JVM Runtime";     Patterns = @('^jruby.*\.dll$', '^jvm\.dll$') },
     @{ Name = "Lua / LuaJIT";            Patterns = @('^lua\d*\.dll$', '^lua51\.dll$', '^luajit\.dll$') },
     @{ Name = "PhysX";                   Patterns = @('^PhysX3.*\.dll$', '^PhysX_64\.dll$') },
