@@ -85,10 +85,21 @@ class RPGMakerAnalyzer:
         self.common_events: list[Any] = game_data["common_events"]
         self.items: list[Any] = game_data["items"]
         self.skills: list[Any] = game_data["skills"]
-        self.system: dict[str, Any] = game_data["system"]
+        self.system: Any = game_data["system"]
 
-        self.switch_names: list[str] = self.system.get("switches") or []
-        self.variable_names: list[str] = self.system.get("variables") or []
+        def _sys_field(sys_obj: Any, name: str) -> list[str]:
+            if isinstance(sys_obj, dict):
+                val = sys_obj.get(name)
+            else:
+                attrs = getattr(sys_obj, "attributes", None)
+                if isinstance(attrs, dict):
+                    val = attrs.get(name) or attrs.get(name.encode("utf-8"))
+                else:
+                    val = getattr(sys_obj, name, None)
+            return list(val) if isinstance(val, (list, tuple)) else []
+
+        self.switch_names: list[str] = _sys_field(self.system, "switches")
+        self.variable_names: list[str] = _sys_field(self.system, "variables")
 
         self.writers_by_state: dict[StateKey, list[StateWriter]] = {}
         self.event_index: dict[str, list[dict[str, Any]]] = {}
@@ -1628,14 +1639,122 @@ class RPGMakerAnalyzer:
                     }
                 )
 
+            subtext_val = str(meta.get("subtext") or "").strip()
+            diff_val = str(meta.get("difficulty") or "").strip()
+            title_val = str(meta.get("title") or qk).strip()
+            hay_group = f"{qk} {title_val} {subtext_val} {diff_val}".lower()
+            if re.search(r"\b(daily|dailies|repeatable|repeat)\b", hay_group):
+                group_name = "Daily"
+            elif subtext_val:
+                group_name = subtext_val
+            elif ":" in qk:
+                group_name = qk.split(":", 1)[0].strip()
+            elif "_" in qk and not qk.lower().startswith("quest_"):
+                group_name = qk.split("_", 1)[0].strip()
+            else:
+                group_name = "General"
+
             results.append(
                 {
                     "key": qk,
-                    "title": meta.get("title") or qk,
-                    "subtext": meta.get("subtext") or "",
-                    "difficulty": meta.get("difficulty") or "",
+                    "title": title_val,
+                    "group": group_name,
+                    "subtext": subtext_val,
+                    "difficulty": diff_val,
                     "status": status,
                     "objectives": enriched_objs,
                 }
             )
         return results
+
+    def summarize_static_databases(self) -> dict[str, Any]:
+        """Return structured static metadata across loaded RVDATA2/JSON database files and maps."""
+        stems = [
+            "actors",
+            "armors",
+            "classes",
+            "enemies",
+            "items",
+            "skills",
+            "states",
+            "troops",
+            "weapons",
+            "animations",
+            "tilesets",
+        ]
+        db_counts: dict[str, int] = {}
+        db_entries: dict[str, list[dict[str, Any]]] = {}
+
+        for stem in stems:
+            arr = self.game_data.get(stem)
+            if not isinstance(arr, list):
+                continue
+            entries: list[dict[str, Any]] = []
+            for idx, item in enumerate(arr):
+                if not isinstance(item, dict):
+                    continue
+                eid = int(item.get("id") or idx)
+                name = str(item.get("name") or f"{stem.capitalize()} #{eid}").strip()
+                note = str(item.get("note") or "").strip()
+                entry: dict[str, Any] = {"id": eid, "name": name}
+                if note:
+                    entry["note"] = note
+                if stem == "troops":
+                    pages = item.get("pages") or []
+                    members = item.get("members") or []
+                    entry["member_count"] = len(members) if isinstance(members, list) else 0
+                    entry["page_count"] = len(pages) if isinstance(pages, list) else 0
+                entries.append(entry)
+            db_counts[stem] = len(entries)
+            db_entries[stem] = entries
+
+        map_meta: list[dict[str, Any]] = []
+        for mid, mdata in sorted(self.maps.items()):
+            if not isinstance(mdata, dict):
+                continue
+            enc_list = mdata.get("encounter_list") or mdata.get("encounterList") or []
+            enc_summary: list[dict[str, Any]] = []
+            if isinstance(enc_list, list):
+                for enc in enc_list:
+                    if isinstance(enc, dict):
+                        enc_summary.append(
+                            {
+                                "troop_id": enc.get("troop_id", enc.get("troopId")),
+                                "weight": enc.get("weight"),
+                                "region_set": enc.get("region_set", enc.get("regionSet")),
+                            }
+                        )
+            map_meta.append(
+                {
+                    "map_id": mid,
+                    "name": self.map_names.get(mid, f"Map {mid}"),
+                    "display_name": str(mdata.get("display_name") or mdata.get("displayName") or "").strip(),
+                    "width": mdata.get("width"),
+                    "height": mdata.get("height"),
+                    "encounter_step": mdata.get("encounter_step", mdata.get("encounterStep")),
+                    "encounters": enc_summary,
+                    "note": str(mdata.get("note") or "").strip(),
+                    "event_count": len(mdata.get("events") or []) if isinstance(mdata.get("events"), list) else 0,
+                }
+            )
+
+        common_event_meta: list[dict[str, Any]] = []
+        for ce_id, ce in enumerate(self.common_events):
+            if not isinstance(ce, dict):
+                continue
+            common_event_meta.append(
+                {
+                    "id": ce_id,
+                    "name": str(ce.get("name") or f"CommonEvent #{ce_id}").strip(),
+                    "trigger": ce.get("trigger", 0),
+                    "switch_id": ce.get("switch_id", ce.get("switchId", 0)),
+                    "command_count": len(ce.get("list") or []) if isinstance(ce.get("list"), list) else 0,
+                }
+            )
+
+        return {
+            "counts": db_counts,
+            "databases": db_entries,
+            "maps": map_meta,
+            "common_events": common_event_meta,
+        }

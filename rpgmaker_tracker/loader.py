@@ -17,7 +17,7 @@ except ImportError:
     decode_rgss_file = None  # type: ignore
 
 RGSS_DATA_EXTS = (".rvdata2", ".rvdata", ".rxdata")
-RGSS_SAVE_EXTS = {".rvsave"}
+RGSS_SAVE_EXTS = {".rvsave", ".rvdata2", ".rvdata", ".rxdata"}
 META_SAVE_NAMES = {
     "global.rpgsave",
     "config.rpgsave",
@@ -25,6 +25,23 @@ META_SAVE_NAMES = {
     "config.rmmzsave",
 }
 
+NON_SAVE_JSON_NAMES = {
+    "manualtransfile.json",
+    "package.json",
+    "tsconfig.json",
+    "jsconfig.json",
+}
+
+def _looks_like_save_json(path: Path) -> bool:
+    if path.name.lower() in NON_SAVE_JSON_NAMES:
+        return False
+    if path.suffix.lower() != ".json":
+        return True
+    parsed = _try_parse_json_text(path.read_text(encoding="utf-8", errors="ignore"))
+    if not isinstance(parsed, dict):
+        return False
+    save_markers = {"system", "switches", "variables", "party", "actors", "mapId", "_mapId"}
+    return any(k in parsed for k in save_markers)
 
 def detect_engine(data_dir: Path) -> str:
     """Detect whether data_dir is MV/MZ (.json) or XP/VX/VX Ace (RGSS Marshal)."""
@@ -56,7 +73,7 @@ def find_save_files(root: Path) -> tuple[Path | None, Path | None, Path | None]:
     slot_files: list[Path] = []
     global_files: list[Path] = []
     config_files: list[Path] = []
-    valid_exts = {".rmmzsave", ".rpgsave", ".rvsave", ".json", ".save"}
+    valid_exts = {".rmmzsave", ".rpgsave", ".rvsave", ".rvdata2", ".rvdata", ".rxdata", ".json", ".save"}
 
     for sdir in save_dirs:
         if not sdir.exists():
@@ -72,11 +89,61 @@ def find_save_files(root: Path) -> tuple[Path | None, Path | None, Path | None]:
             else:
                 slot_files.append(p)
 
-    latest_slot = max(slot_files, key=lambda p: p.stat().st_mtime) if slot_files else None
+    latest_slot = max(
+        (p for p in slot_files if _looks_like_save_json(p)),
+        key=lambda p: p.stat().st_mtime,
+        default=None,
+    )
     latest_global = max(global_files, key=lambda p: p.stat().st_mtime) if global_files else None
     latest_config = max(config_files, key=lambda p: p.stat().st_mtime) if config_files else None
     return latest_slot, latest_global, latest_config
 
+def _key_to_str(k: Any) -> str:
+    if isinstance(k, bytes):
+        s = k.decode("utf-8", errors="ignore")
+    else:
+        s = str(getattr(k, "name", k))
+    return s.lstrip("@")
+
+def _unwrap_rgss_obj(obj: Any, seen: set[int] | None = None) -> Any:
+    """Convert RubyObject / RGSS Marshal structures into plain dicts, lists, and primitives."""
+    if obj is None or isinstance(obj, (bool, int, float, str, bytes)):
+        return obj
+    if isinstance(obj, list):
+        return [_unwrap_rgss_obj(x, seen) for x in obj]
+    if isinstance(obj, tuple):
+        return [_unwrap_rgss_obj(x, seen) for x in obj]
+    if isinstance(obj, dict):
+        return {str(k).lstrip("@"): _unwrap_rgss_obj(v, seen) for k, v in obj.items()}
+
+    if seen is None:
+        seen = set()
+    oid = id(obj)
+    if oid in seen:
+        return None
+    seen.add(oid)
+
+    out: dict[str, Any] = {}
+    cls_name = getattr(obj, "ruby_class_name", None) or getattr(obj, "class_name", None)
+    if cls_name:
+        out["__class__"] = str(cls_name)
+
+    attrs = getattr(obj, "attributes", None)
+    if isinstance(attrs, dict):
+        for k, v in attrs.items():
+            key = k.decode("utf-8", errors="ignore") if isinstance(k, bytes) else str(k)
+            out[key.lstrip("@")] = _unwrap_rgss_obj(v, seen)
+
+    inst_dict = getattr(obj, "__dict__", None)
+    if isinstance(inst_dict, dict):
+        for k, v in inst_dict.items():
+            if k in ("attributes", "ruby_class_name", "class_name"):
+                continue
+            out[str(k).lstrip("@")] = _unwrap_rgss_obj(v, seen)
+
+    if out.get("__class__") == "str" and isinstance(out.get("text"), str):
+        return out["text"]
+    return out if out else obj
 
 def _try_parse_json_text(text: str | None) -> dict[str, Any] | None:
     if not text:
@@ -101,7 +168,7 @@ def _try_parse_json_text(text: str | None) -> dict[str, Any] | None:
 def _decode_rpgmaker_save(raw_bytes: bytes, path: Path) -> dict[str, Any]:
     """Decode MV (.rpgsave), MZ (.rmmzsave), or RGSS (.rvsave) save payload."""
     if path.suffix.lower() in RGSS_SAVE_EXTS and decode_rgss_file is not None:
-        obj = decode_rgss_file(path)
+        obj = _unwrap_rgss_obj(decode_rgss_file(path))
         return obj if isinstance(obj, dict) else {"raw": obj}
 
     # 1. Direct JSON bytes
@@ -438,7 +505,7 @@ def _read_asset(data_dir: Path, stem: str, default: Any) -> Any:
     for ext in RGSS_DATA_EXTS:
         rgss_p = data_dir / f"{stem}{ext}"
         if rgss_p.exists() and decode_rgss_file is not None:
-            return decode_rgss_file(rgss_p)
+            return _unwrap_rgss_obj(decode_rgss_file(rgss_p))
     return default
 
 
@@ -458,11 +525,20 @@ def _normalize_rgss_names(raw_names: Any) -> list[str]:
 def load_game_data(data_dir: Path) -> dict[str, Any]:
     """Load System, MapInfos, Maps, CommonEvents, Items, and Skills for MV/MZ or XP/VX/VX Ace."""
     engine = detect_engine(data_dir)
-    system = _read_asset(data_dir, "System", {})
-    map_infos = _read_asset(data_dir, "MapInfos", [])
-    common_events = _read_asset(data_dir, "CommonEvents", [])
-    items = _read_asset(data_dir, "Items", [])
-    skills = _read_asset(data_dir, "Skills", [])
+    system = _unwrap_rgss_obj(_read_asset(data_dir, "System", {}))
+    map_infos = _unwrap_rgss_obj(_read_asset(data_dir, "MapInfos", []))
+    common_events = _unwrap_rgss_obj(_read_asset(data_dir, "CommonEvents", []))
+    items = _unwrap_rgss_obj(_read_asset(data_dir, "Items", []))
+    skills = _unwrap_rgss_obj(_read_asset(data_dir, "Skills", []))
+    actors = _unwrap_rgss_obj(_read_asset(data_dir, "Actors", []))
+    armors = _unwrap_rgss_obj(_read_asset(data_dir, "Armors", []))
+    classes = _unwrap_rgss_obj(_read_asset(data_dir, "Classes", []))
+    enemies = _unwrap_rgss_obj(_read_asset(data_dir, "Enemies", []))
+    states = _unwrap_rgss_obj(_read_asset(data_dir, "States", []))
+    troops = _unwrap_rgss_obj(_read_asset(data_dir, "Troops", []))
+    weapons = _unwrap_rgss_obj(_read_asset(data_dir, "Weapons", []))
+    animations = _unwrap_rgss_obj(_read_asset(data_dir, "Animations", []))
+    tilesets = _unwrap_rgss_obj(_read_asset(data_dir, "Tilesets", []))
 
     if isinstance(system, dict):
         system = dict(system)
@@ -490,7 +566,7 @@ def load_game_data(data_dir: Path) -> dict[str, Any]:
         if num_part.isdigit():
             mid = int(num_part)
             if p.suffix.lower() in RGSS_DATA_EXTS and decode_rgss_file is not None:
-                mobj = decode_rgss_file(p)
+                mobj = _unwrap_rgss_obj(decode_rgss_file(p))
             else:
                 mobj = json.loads(p.read_text(encoding="utf-8"))
             if isinstance(mobj, dict):
@@ -514,4 +590,13 @@ def load_game_data(data_dir: Path) -> dict[str, Any]:
         "common_events": common_events,
         "items": items,
         "skills": skills,
+        "actors": actors,
+        "armors": armors,
+        "classes": classes,
+        "enemies": enemies,
+        "states": states,
+        "troops": troops,
+        "weapons": weapons,
+        "animations": animations,
+        "tilesets": tilesets,
     }

@@ -125,6 +125,35 @@ def _print_trace(node: dict[str, Any], indent: int = 0) -> None:
             for sub in c.get("state_dependencies", []):
                 _print_trace(sub, indent + 4)
 
+def _norm_status_filter(raw: str | None) -> str:
+    val = (raw or "all").strip().lower()
+    if val == "completed":
+        return "finished"
+    if val == "unstarted":
+        return "not-started"
+    return val
+
+def _is_daily_quest(q: dict[str, Any]) -> bool:
+    hay = " ".join(
+        str(q.get(k) or "") for k in ("key", "title", "subtext", "difficulty")
+    ).lower()
+    return bool(re.search(r"\b(daily|dailies|repeatable|repeat)\b", hay))
+
+def _format_journal_quest_line(q: dict[str, Any]) -> str:
+    header = f"{q['key']}"
+    if q["title"] and q["title"] != q["key"]:
+        header += f" — {q['title']}"
+    grp = str(q.get("group") or "").strip()
+    sub = str(q.get("subtext") or "").strip()
+    sub_disp = sub if (not grp or sub.lower() != grp.lower()) else ""
+    extras = [x for x in (sub_disp, q.get("difficulty"), f"[{q['status']}]") if x]
+    meta = f" ({', '.join(extras)})" if extras else ""
+    objs = q.get("objectives") or []
+    if objs:
+        obj_inline = " | ".join(f"[{o['id']}] {o['text']} ({o['state']})" for o in objs)
+        return f"{header}{meta} -> {obj_inline}"
+    return f"{header}{meta}"
+
 
 def _build_parser() -> argparse.ArgumentParser:
     fmt = argparse.ArgumentDefaultsHelpFormatter
@@ -153,11 +182,17 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Subcommand to run (pass COMMAND -h for command-specific options)",
     )
 
-    sub.add_parser(
+    status_p = sub.add_parser(
         "status",
         help="Show save location, inventory/equipment counts, and quest status summary",
         description="Show latest save location, inventory/equipment counts, and active/finished/not-started quest counts.",
         formatter_class=fmt,
+    )
+    status_p.add_argument(
+        "--status",
+        choices=["all", "active", "finished", "completed", "not-started", "unstarted"],
+        default="all",
+        help="Filter quests by progression state",
     )
 
     quests_p = sub.add_parser(
@@ -167,8 +202,10 @@ def _build_parser() -> argparse.ArgumentParser:
         formatter_class=fmt,
     )
     quests_p.add_argument(
+        "--status",
         "--filter",
-        choices=["all", "active", "unstarted", "completed"],
+        dest="status",
+        choices=["all", "active", "finished", "completed", "not-started", "unstarted"],
         default="all",
         help="Filter quest clusters by progress state",
     )
@@ -203,7 +240,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     list_q_p.add_argument(
         "--status",
-        choices=["all", "active", "finished", "not-started"],
+        choices=["all", "active", "finished", "completed", "not-started", "unstarted"],
         default="all",
         help="Filter journal quests by save progression state",
     )
@@ -247,6 +284,18 @@ def _build_parser() -> argparse.ArgumentParser:
         formatter_class=fmt,
     )
 
+    db_p = sub.add_parser(
+        "databases",
+        help="Inspect loaded RVDATA2/JSON database tables, map notes/encounters, and common events",
+        description="Show counts, notes, encounters, and entries for Actors, Armors, Classes, Enemies, Items, Skills, States, Troops, Weapons, and Maps.",
+        formatter_class=fmt,
+    )
+    db_p.add_argument(
+        "--table",
+        default="all",
+        help="Database table or section to display (all, actors, armors, classes, enemies, items, skills, states, troops, weapons, maps, common_events)",
+    )
+
     return parser
 
 
@@ -260,35 +309,62 @@ def main() -> None:
     analyzer = RPGMakerAnalyzer(game_data, save)
 
     if args.command == "list-quests":
+        status_filter = _norm_status_filter(args.status)
         journal = analyzer.get_journal_quests(include_templates=args.include_templates)
-        if args.status != "all":
-            journal = [q for q in journal if q.get("status") == args.status]
+        if status_filter != "all":
+            journal = [q for q in journal if q.get("status") == status_filter]
         if args.json:
             print(json.dumps(journal, indent=2, default=str))
         else:
+            status_order = ["active", "finished", "not-started"]
+            grouped_buckets: dict[tuple[str, str], list[dict[str, Any]]] = {}
             for q in journal:
-                header = f"{q['key']}"
-                if q["title"] and q["title"] != q["key"]:
-                    header += f" — {q['title']}"
-                extras = [x for x in (q["subtext"], q["difficulty"], f"[{q['status']}]") if x]
-                print(f"{header} ({', '.join(extras)})")
-                for obj in q["objectives"]:
-                    print(f"  - [{obj['id']}] {obj['text']} ({obj['state']})")
+                st = str(q.get("status") or "not-started")
+                grp = str(q.get("group") or ("Daily" if _is_daily_quest(q) else "General")).strip() or "General"
+                grouped_buckets.setdefault((st, grp), []).append(q)
+
+            ordered_keys = sorted(
+                grouped_buckets.keys(),
+                key=lambda k: (
+                    status_order.index(k[0]) if k[0] in status_order else len(status_order),
+                    0 if k[1].lower() in ("main", "general") else 1,
+                    k[1].lower(),
+                ),
+            )
+            for st, grp in ordered_keys:
+                items = grouped_buckets[(st, grp)]
+                if not items:
+                    continue
+                st_label = {
+                    "active": "Active",
+                    "finished": "Finished",
+                    "not-started": "Not Started",
+                }.get(st, st.capitalize())
+                print(f"=== {st_label} / {grp} ({len(items)}) ===")
+                for q in items:
+                    print(f"  {_format_journal_quest_line(q)}")
         return
 
     if args.command == "status":
+        status_filter = _norm_status_filter(args.status)
         journal = analyzer.get_journal_quests(include_templates=False)
+        counts = {"active": 0, "finished": 0, "not-started": 0}
+        for q in journal:
+            st = q.get("status", "not-started")
+            counts[st] = counts.get(st, 0) + 1
+
+        filtered_journal = (
+            [q for q in journal if q.get("status", "not-started") == status_filter]
+            if status_filter != "all"
+            else journal
+        )
+        
         item_kinds = len(save.party_items) if save else 0
         item_total = sum(save.party_items.values()) if save else 0
         weapon_total = sum(getattr(save, "party_weapons", {}).values()) if save else 0
         armor_total = sum(getattr(save, "party_armors", {}).values()) if save else 0
         equipped_total = getattr(save, "equipped_count", 0) if save else 0
         equip_total = weapon_total + armor_total + equipped_total
-
-        counts = {"active": 0, "finished": 0, "not-started": 0}
-        for q in journal:
-            st = q.get("status", "not-started")
-            counts[st] = counts.get(st, 0) + 1
 
         if args.json:
             payload = {
@@ -312,7 +388,7 @@ def main() -> None:
                 "quests_summary": counts,
                 "quests": [
                     {"key": q["key"], "title": q["title"], "status": q["status"]}
-                    for q in journal
+                    for q in filtered_journal
                 ],
             }
             print(json.dumps(payload, indent=2, default=str))
@@ -330,23 +406,24 @@ def main() -> None:
             print("Latest Save: None found (analyzing static game data only)")
 
         print(
-            f"Quests ({len(journal)}): "
+            f"Quests ({len(filtered_journal)}/{len(journal)}): "
             f"{counts.get('active', 0)} active, "
             f"{counts.get('finished', 0)} finished, "
             f"{counts.get('not-started', 0)} not-started"
         )
-        for q in journal:
+        for q in filtered_journal:
             label = f"{q['key']} ({q['title']})" if q["title"] != q["key"] else q["key"]
             print(f"  * {label}: {q['status']}")
 
     elif args.command == "quests":
+        status_filter = _norm_status_filter(args.status)
         all_quests = analyzer.detect_quests()
-        if args.filter == "active":
+        if status_filter == "active":
             quests = [q for q in all_quests if not q.current_summary.startswith("Tracked states:")]
-        elif args.filter == "unstarted":
+        elif status_filter == "not-started":
             quests = [q for q in all_quests if q.current_summary.startswith("Tracked states:")]
-        elif args.filter == "completed":
-            quests = [q for q in all_quests if "done" in q.title.lower() or "completed" in q.title.lower()]
+        elif status_filter == "finished":
+            quests = [q for q in all_quests if "done" in q.title.lower() or "completed" in q.title.lower() or "finished" in q.title.lower()]
         else:
             quests = all_quests
 
@@ -513,6 +590,52 @@ def main() -> None:
                         f"  Event[{ev.get('id')}] {ev.get('name')!r} @ ({ev.get('x')}, {ev.get('y')}) "
                         f"({len(ev.get('pages') or [])} pages)"
                     )
+
+    elif args.command == "databases":
+        summary = analyzer.summarize_static_databases()
+        tbl = (args.table or "all").strip().lower()
+        if args.json:
+            if tbl == "all":
+                print(json.dumps(summary, indent=2, default=str))
+            elif tbl in summary.get("databases", {}):
+                print(json.dumps({tbl: summary["databases"][tbl]}, indent=2, default=str))
+            elif tbl in ("maps", "common_events"):
+                print(json.dumps({tbl: summary.get(tbl, [])}, indent=2, default=str))
+            else:
+                print(json.dumps({"error": f"Unknown table '{args.table}'"}, indent=2))
+            return
+
+        print("=== Loaded Database Counts ===")
+        for k, cnt in sorted(summary.get("counts", {}).items()):
+            print(f"  {k}: {cnt}")
+
+        if tbl in ("all", "maps"):
+            print("\n=== Maps (Notes & Encounters) ===")
+            for m in summary.get("maps", []):
+                enc_txt = f", encounters={len(m['encounters'])}" if m.get("encounters") else ""
+                note_txt = f" | note: {m['note']!r}" if m.get("note") else ""
+                print(f"  Map {m['map_id']} ({m['name']}) [{m.get('width')}x{m.get('height')}, events={m.get('event_count')}{enc_txt}]{note_txt}")
+
+        if tbl in ("all", "common_events"):
+            print("\n=== Common Events ===")
+            for ce in summary.get("common_events", []):
+                sw = f" [switch={ce['switch_id']}]" if ce.get("switch_id") else ""
+                print(f"  CE[{ce['id']}] {ce['name']!r} (trigger={ce.get('trigger')}, cmds={ce.get('command_count')}{sw})")
+
+        for dname, entries in summary.get("databases", {}).items():
+            if tbl not in ("all", dname):
+                continue
+            if not entries:
+                continue
+            print(f"\n=== {dname.capitalize()} ({len(entries)}) ===")
+            for e in entries[:50]:
+                note_s = f" — note: {e['note']!r}" if e.get("note") else ""
+                extra_s = ""
+                if dname == "troops":
+                    extra_s = f" [members={e.get('member_count', 0)}, pages={e.get('page_count', 0)}]"
+                print(f"  [{e['id']}] {e['name']}{extra_s}{note_s}")
+            if len(entries) > 50:
+                print(f"  ... ({len(entries) - 50} more)")
 
 
 if __name__ == "__main__":
