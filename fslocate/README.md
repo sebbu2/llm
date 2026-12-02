@@ -9,6 +9,8 @@ merged and atomically rewritten, so volumes that are offline keep their entries.
 | NTFS | raw `$MFT` parse (data runs, fixups, `$FILE_NAME`, hard links) |
 | FAT12/16/32, exFAT | raw FAT + directory clusters (LFN supported) |
 | ext2/3/4 | raw superblock/inode table, extents + block maps, htree dirs (no meta_bg; inline_data partial) |
+| Btrfs | raw superblock/chunk tree/root tree, every subvolume (single device; SINGLE/DUP/RAID1 profiles; no RAID0/10/5/6) |
+| XFS v4/v5 | raw AG inodes; shortform, block, leaf/node and btree-mapped directories (log not replayed) |
 | anything else (APFS, ext4, UFS, ZFS...) | `--auto` falls back to a plain `readdir` walk (POSIX only) |
 
 Output formats: `mlocate` (default, also the input for `plocate-build`) and `gnu` (LOCATE02, write-only).
