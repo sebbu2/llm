@@ -560,22 +560,56 @@ if ((Has-Extension ".rpa") -or (Has-Extension ".rpyc") -or (Test-Path (Join-Path
     Add-Engine "Ren'Py" $renpyVer
 }
 
-# --- TWINE / SUGARCUBE / HARLOWE ---
-$HtmlFiles = Get-FilesByExt ".html"
-foreach ($html in $HtmlFiles) {
-    $head = Read-FileHeadAscii $html.FullName 524288
-    if ($head -match '<tw-storydata[^>]*>') {
-        $tag = $Matches[0]
-        $format = if ($tag -match 'format="([^"]+)"') { $Matches[1] } else { "Unknown Format" }
-        $fmtVer = if ($tag -match 'format-version="([^"]+)"') { $Matches[1] } else { "Unknown" }
-        $creator = if ($tag -match 'creator="([^"]+)"') { $Matches[1] } else { "Twine" }
-        $creatorVer = if ($tag -match 'creator-version="([^"]+)"') { $Matches[1] } else { "" }
+# --- TWINE / SUGARCUBE / HARLOWE (.html, .htm, .xhtml) ---
+$WebStoryFiles = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
+foreach ($ext in @(".html", ".htm", ".xhtml")) {
+    foreach ($wf in (Get-FilesByExt $ext)) {
+        [void]$WebStoryFiles.Add($wf)
+    }
+}
 
+# Prioritize package.json "main" target if present
+$pkgObj = Get-MatchedFiles "package.json" | Select-Object -First 1
+if ($pkgObj) {
+    try {
+        $pkgData = Get-Content -Path $pkgObj.FullName -Raw | ConvertFrom-Json
+        if ($pkgData.main) {
+            $mainCandidate = Join-Path $RootPath $pkgData.main
+            if (Test-Path $mainCandidate -PathType Leaf) {
+                $mainItem = Get-Item $mainCandidate
+                $WebStoryFiles.Remove($mainItem) | Out-Null
+                $WebStoryFiles.Insert(0, $mainItem)
+            }
+        }
+    } catch {}
+}
+
+foreach ($html in $WebStoryFiles) {
+    $sample = Read-FileHeadAscii $html.FullName 2097152
+    $tag = ""
+    if ($sample -match '<tw-storydata\b[^>]*>') {
+        $tag = $Matches[0]
+    }
+
+    $format = if ($tag -match 'format\s*=\s*["'']([^"''>]+)["'']') { $Matches[1] } else { "" }
+    $fmtVer = if ($tag -match 'format-version\s*=\s*["'']([^"''>]+)["'']') { $Matches[1] } else { "Unknown" }
+    $creator = if ($tag -match 'creator\s*=\s*["'']([^"''>]+)["'']') { $Matches[1] } else { "Twine" }
+    $creatorVer = if ($tag -match 'creator-version\s*=\s*["'']([^"''>]+)["'']') { $Matches[1] } else { "" }
+
+    # Fallback markers if <tw-storydata> is further down or format attribute is omitted
+    if (-not $format) {
+        if ($sample -match 'SugarCube') { $format = "SugarCube" }
+        elseif ($sample -match 'Harlowe') { $format = "Harlowe" }
+        elseif ($tag) { $format = "Unknown Format" }
+    }
+
+    if ($format) {
         $engineLabel = if ($format -match 'SugarCube') { "Twine (SugarCube)" }
                        elseif ($format -match 'Harlowe') { "Twine (Harlowe)" }
                        else { "Twine ($format)" }
 
         Add-Engine $engineLabel $fmtVer "Creator: $creator $creatorVer | File: $($html.Name)"
+        break
     }
 }
 
