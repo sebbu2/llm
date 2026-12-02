@@ -9,6 +9,7 @@ from .analyzer import RPGMakerAnalyzer
 from .loader import find_data_dir, load_game_data, load_save_state
 from .models import StateKey
 
+
 def _format_ref_location(hit: dict[str, Any]) -> str:
     src = hit.get("source_type")
     eid = hit.get("event_id")
@@ -49,9 +50,11 @@ def format_ref_hit(hit: Any) -> str:
         summary = getattr(hit, "trigger_hint", None) or getattr(hit, "summary", None) or str(hit)
         conds = getattr(hit, "conditions", None) or getattr(hit, "cond_stack", None) or []
 
-    cond_labels = [
-        getattr(c, "description", str(c)) for c in conds
-    ] if isinstance(conds, (list, tuple)) else []
+    cond_labels = (
+        [getattr(c, "description", str(c)) for c in conds]
+        if isinstance(conds, (list, tuple))
+        else []
+    )
     cond_str = " && ".join(cond_labels) if cond_labels else "<unconditional>"
     return f"  [{loc}] {summary}\n      conds: {cond_str}"
 
@@ -62,9 +65,7 @@ def _serialize_ref_hit(hit: Any) -> Any:
     out = dict(hit)
     conds = out.get("conditions")
     if isinstance(conds, list):
-        out["conditions"] = [
-            getattr(c, "description", str(c)) for c in conds
-        ]
+        out["conditions"] = [getattr(c, "description", str(c)) for c in conds]
     return out
 
 
@@ -101,6 +102,7 @@ def handle_trace_or_inspect(
         print(format_ref_hit(h))
     return 0
 
+
 def _print_trace(node: dict[str, Any], indent: int = 0) -> None:
     pad = "  " * indent
     val_str = f" (save={node['current_value']!r})" if node.get("current_value") is not None else ""
@@ -124,57 +126,127 @@ def _print_trace(node: dict[str, Any], indent: int = 0) -> None:
                 _print_trace(sub, indent + 4)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="RPG Maker quest & event dependency tracker")
-    parser.add_argument("--root", default=".", help="RPG Maker project root directory (default: .)")
-    parser.add_argument("--json", action="store_true", help="Output raw JSON")
+def _build_parser() -> argparse.ArgumentParser:
+    fmt = argparse.ArgumentDefaultsHelpFormatter
+    parser = argparse.ArgumentParser(
+        prog="rpgmaker_tracker",
+        description=(
+            "Inspect RPG Maker MV/MZ/RGSS project data, save state, quests, and event dependencies."
+        ),
+        formatter_class=fmt,
+    )
+    parser.add_argument(
+        "--root",
+        default=".",
+        help="RPG Maker project root directory",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Output raw JSON instead of formatted text",
+    )
 
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(
+        dest="command",
+        required=True,
+        metavar="COMMAND",
+        help="Subcommand to run (pass COMMAND -h for command-specific options)",
+    )
 
-    status_p = sub.add_parser("status", help="Show save location, inventory/equipment counts, and quest states")
+    sub.add_parser(
+        "status",
+        help="Show save location, inventory/equipment counts, and quest status summary",
+        description="Show latest save location, inventory/equipment counts, and active/finished/not-started quest counts.",
+        formatter_class=fmt,
+    )
 
-    quests_p = sub.add_parser("quests", help="Detect switch/variable quest clusters and trace writers")
+    quests_p = sub.add_parser(
+        "quests",
+        help="Detect switch/variable quest clusters, next actions, and writers",
+        description="Detect switch/variable quest clusters with filtering, action/writer toggles, and JSON output.",
+        formatter_class=fmt,
+    )
     quests_p.add_argument(
         "--filter",
         choices=["all", "active", "unstarted", "completed"],
         default="all",
-        help="Filter detected quest clusters (default: all)",
+        help="Filter quest clusters by progress state",
     )
     quests_p.add_argument(
         "--actions",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="Show or hide ranked next actions (default: --actions)",
+        help="Show (--actions) or hide (--no-actions) ranked next actions",
     )
     quests_p.add_argument(
         "--writers",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="Show or hide writer locations (default: --writers)",
+        help="Show (--writers) or hide (--no-writers) event writer locations",
     )
     quests_p.add_argument(
         "--with-save",
         action="store_true",
-        help="Include save metadata envelope in --json output",
+        help="Include save metadata wrapper when using --json",
     )
 
-    sub.add_parser("discover", help="List named switches/variables, current map events, and save keys")
-    sub.add_parser("list-quests", help="List all VisuMZ_2_QuestSystem quest keys found in project events")
+    list_q_p = sub.add_parser(
+        "list-quests",
+        help="List VisuMZ_2_QuestSystem quests, subquests/objectives, and save progress",
+        description="List VisuMZ_2_QuestSystem quests along with plugin metadata, objectives, and save state.",
+        formatter_class=fmt,
+    )
+    list_q_p.add_argument(
+        "--status",
+        choices=["all", "active", "finished", "not-started"],
+        default="all",
+        help="Filter journal quests by save progression state",
+    )
+    list_q_p.add_argument(
+        "--include-templates",
+        action="store_true",
+        help="Include Plugin_Tutorial_* and Challenge_Plugin_* template keys",
+    )
 
-    trace_p = sub.add_parser("trace", help="Recursively trace a state key, quest key, or plugin command")
+    trace_p = sub.add_parser(
+        "trace",
+        help="Recursively trace a switch, variable, self_switch, quest, or plugin command",
+        description="Trace state dependencies recursively or locate event references for a quest or plugin command.",
+        formatter_class=fmt,
+    )
     trace_p.add_argument(
         "kind",
         choices=["switch", "variable", "self_switch", "quest", "plugin"],
-        help="Target kind: switch, variable, self_switch, quest (<key>), or plugin (<PluginName>[:<CmdName>])",
+        help="Target type to trace",
     )
     trace_p.add_argument(
         "key",
-        help="ID (e.g., 15), Self-Switch (3:7:A), Quest key (exposure), or Plugin (<Name>[:<Cmd>])",
+        help="Switch/Variable ID (15), Self-Switch (3:7:A), Quest key (exposure), or Plugin (VisuMZ_2_QuestSystem[:QuestSet])",
     )
 
-    insp_p = sub.add_parser("inspect", help="Inspect common:<id>, map:<mapId>:<x>:<y>:<pageIndex>, quest:<key>, or plugin:<name>[:<cmd>]")
-    insp_p.add_argument("target", help="e.g. common:12, map:3:14:8:0, quest:exposure, or plugin:VisuMZ_2_QuestSystem:QuestObjectives")
+    insp_p = sub.add_parser(
+        "inspect",
+        help="Inspect a common event, map event page, quest key, or plugin command",
+        description="Inspect common:<id>, map:<mapId>:<x>:<y>:<pageIndex>, quest:<key>, or plugin:<name>[:<cmd>].",
+        formatter_class=fmt,
+    )
+    insp_p.add_argument(
+        "target",
+        help="Target specifier (common:12, map:3:14:8:0, quest:exposure, or plugin:VisuMZ_2_QuestSystem:QuestObjectives)",
+    )
 
+    sub.add_parser(
+        "discover",
+        help="List named switches/variables and events on the current save's map",
+        description="Dump named switches, named variables, and events on the active map from the latest save.",
+        formatter_class=fmt,
+    )
+
+    return parser
+
+
+def main() -> None:
+    parser = _build_parser()
     args = parser.parse_args()
     root = Path(args.root).resolve()
     data_dir = find_data_dir(root)
@@ -183,7 +255,9 @@ def main() -> None:
     analyzer = RPGMakerAnalyzer(game_data, save)
 
     if args.command == "list-quests":
-        journal = analyzer.get_journal_quests(include_templates=False)
+        journal = analyzer.get_journal_quests(include_templates=args.include_templates)
+        if args.status != "all":
+            journal = [q for q in journal if q.get("status") == args.status]
         if args.json:
             print(json.dumps(journal, indent=2, default=str))
         else:
@@ -206,6 +280,11 @@ def main() -> None:
         equipped_total = getattr(save, "equipped_count", 0) if save else 0
         equip_total = weapon_total + armor_total + equipped_total
 
+        counts = {"active": 0, "finished": 0, "not-started": 0}
+        for q in journal:
+            st = q.get("status", "not-started")
+            counts[st] = counts.get(st, 0) + 1
+
         if args.json:
             payload = {
                 "save": None
@@ -225,6 +304,7 @@ def main() -> None:
                     "equipped_items": equipped_total,
                     "total_equipment": equip_total,
                 },
+                "quests_summary": counts,
                 "quests": [
                     {"key": q["key"], "title": q["title"], "status": q["status"]}
                     for q in journal
@@ -244,7 +324,12 @@ def main() -> None:
         else:
             print("Latest Save: None found (analyzing static game data only)")
 
-        print(f"Quests ({len(journal)}):")
+        print(
+            f"Quests ({len(journal)}): "
+            f"{counts.get('active', 0)} active, "
+            f"{counts.get('finished', 0)} finished, "
+            f"{counts.get('not-started', 0)} not-started"
+        )
         for q in journal:
             label = f"{q['key']} ({q['title']})" if q["title"] != q["key"] else q["key"]
             print(f"  * {label}: {q['status']}")
@@ -330,7 +415,11 @@ def main() -> None:
 
     elif args.command == "trace":
         if args.kind in ("quest", "plugin"):
-            query = f"{args.kind}:{args.key}" if not args.key.startswith(f"{args.kind}:") else args.key
+            query = (
+                f"{args.kind}:{args.key}"
+                if not args.key.startswith(f"{args.kind}:")
+                else args.key
+            )
             handle_trace_or_inspect(analyzer, query, as_json=args.json)
             return
         sk = StateKey(args.kind, args.key)
@@ -380,6 +469,7 @@ def main() -> None:
                         f"  Event[{ev.get('id')}] {ev.get('name')!r} @ ({ev.get('x')}, {ev.get('y')}) "
                         f"({len(ev.get('pages') or [])} pages)"
                     )
+
 
 if __name__ == "__main__":
     main()
