@@ -88,6 +88,8 @@ def find_save_files(root: Path) -> tuple[Path | None, Path | None, Path | None]:
                 global_files.append(p)
             elif low.startswith("config."):
                 config_files.append(p)
+            elif low.startswith(("shared.", "achievements.")):
+                continue
             else:
                 slot_files.append(p)
 
@@ -256,38 +258,42 @@ def _decode_rpgmaker_save(raw_bytes: bytes, path: Path) -> dict[str, Any]:
     except Exception:
         pass
 
-    # 5. LZString (all standard encodings)
-    try:
-        import lzstring  # type: ignore
-
-        lz = lzstring.LZString()
-        variants = [stripped]
+    # 5. LZString (all standard encodings; supports both lz_string and lzstring)
+    for mod_name in ("lz_string", "lzstring"):
         try:
-            utf16_str = raw_bytes.decode("utf-16-le", errors="ignore")
-            if utf16_str and utf16_str not in variants:
-                variants.append(utf16_str)
+            lz_mod = __import__(mod_name)
+            lz_cls = getattr(lz_mod, "LZString", lz_mod)
+            lz = lz_cls() if callable(lz_cls) else lz_cls
+            variants = [stripped]
+            try:
+                utf16_str = raw_bytes.decode("utf-16-le", errors="ignore")
+                if utf16_str and utf16_str not in variants:
+                    variants.append(utf16_str)
+            except Exception:
+                pass
+
+            methods = (
+                "decompress_from_base64",
+                "decompressFromBase64",
+                "decompress_from_utf16",
+                "decompressFromUTF16",
+                "decompress_from_encoded_uri_component",
+                "decompressFromEncodedURIComponent",
+                "decompress",
+            )
+            for text_var in variants:
+                for method_name in methods:
+                    fn = getattr(lz, method_name, None)
+                    if callable(fn):
+                        try:
+                            out = fn(text_var)
+                            parsed = _try_parse_json_text(out)
+                            if parsed is not None:
+                                return parsed
+                        except Exception:
+                            pass
         except Exception:
             pass
-
-        methods = (
-            "decompressFromBase64",
-            "decompressFromUTF16",
-            "decompressFromEncodedURIComponent",
-            "decompress",
-        )
-        for text_var in variants:
-            for method_name in methods:
-                fn = getattr(lz, method_name, None)
-                if callable(fn):
-                    try:
-                        out = fn(text_var)
-                        parsed = _try_parse_json_text(out)
-                        if parsed is not None:
-                            return parsed
-                    except Exception:
-                        pass
-    except Exception:
-        pass
 
     preview_hex = raw_bytes[:24].hex(" ")
     preview_ascii = "".join(chr(b) if 32 <= b < 127 else "." for b in raw_bytes[:32])
