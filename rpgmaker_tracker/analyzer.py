@@ -76,10 +76,33 @@ class RPGMakerAnalyzer:
         6: "Saturday",
         7: "Sunday",
     }
+    _H_STAT_RE = re.compile(
+        r"(エロ|Ｈステ|Hステ|Hステータス|淫乱|絶頂|射精|潮吹き|処女|童貞|経験|回数|感度|欲情|堕落|精液|フェラ|セックス|中出し|"
+        r"lewd|erotic|h_?stat|hentai|orgasm|climax|cum|creampie|virgin|lust|arousal|corruption|anal|oral)",
+        re.IGNORECASE,
+    )
+    _ACHIEVEMENT_RE = re.compile(
+        r"(実績|トロフィー|称号|達成|アチーブ|achievement|trophy|title|medal|unlock)",
+        re.IGNORECASE,
+    )
+    _OBJECTIVE_CE_RE = re.compile(
+        r"(目的|目的地|次の目的|次やる|目標|攻略|クエスト|objective|destination|next_?step|next_?mission|goal|quest|journal)",
+        re.IGNORECASE,
+    )
+    _H_STAT_CE_RE = re.compile(
+        r"(エロステ|Ｈステ|Hステ|エロステータス|汎用エロ|実績・エロ|lewd|erotic|h_?stat|hentai|lust|corruption)",
+        re.IGNORECASE,
+    )
 
-    def __init__(self, game_data: dict[str, Any], save: SaveState | None) -> None:
+    def __init__(
+        self,
+        game_data: dict[str, Any],
+        save: SaveState | None,
+        translations: dict[str, str] | None = None,
+    ) -> None:
         self.game_data = game_data
         self.save = save
+        self.translations: dict[str, str] = translations or {}
         self.map_names: dict[int, str] = game_data["map_names"]
         self.maps: dict[int, dict[str, Any]] = game_data["maps"]
         self.common_events: list[Any] = game_data["common_events"]
@@ -123,6 +146,325 @@ class RPGMakerAnalyzer:
         if 0 <= skid < len(self.skills) and isinstance(self.skills[skid], dict):
             return self.skills[skid].get("name") or f"Skill #{skid}"
         return f"Skill #{skid}"
+
+    def _weapon_name(self, wid: int) -> str:
+        weapons = self.game_data.get("weapons")
+        if isinstance(weapons, list) and 0 <= wid < len(weapons) and isinstance(weapons[wid], dict):
+            return weapons[wid].get("name") or f"Weapon #{wid}"
+        return f"Weapon #{wid}"
+
+    def _armor_name(self, aid: int) -> str:
+        armors = self.game_data.get("armors")
+        if isinstance(armors, list) and 0 <= aid < len(armors) and isinstance(armors[aid], dict):
+            return armors[aid].get("name") or f"Armor #{aid}"
+        return f"Armor #{aid}"
+
+    def _actor_name(self, aid: int) -> str:
+        actors = self.game_data.get("actors")
+        if isinstance(actors, list) and 0 <= aid < len(actors) and isinstance(actors[aid], dict):
+            return actors[aid].get("name") or f"Actor #{aid}"
+        return f"Actor #{aid}"
+
+    def get_actor_name(self, aid: int) -> str:
+        return self._actor_name(aid)
+
+    def _tr(self, text: str) -> str:
+        if not text or not self.translations:
+            return text
+        if text in self.translations:
+            return self.translations[text]
+        stripped = text.strip()
+        if stripped in self.translations:
+            return self.translations[stripped]
+        return text
+
+    def resolve_equipped_items(self) -> list[dict[str, Any]]:
+        """Return equipped items enriched with resolved database names."""
+        if not self.save:
+            return []
+        resolved: list[dict[str, Any]] = []
+        for eq in getattr(self.save, "equipped_items", []) or []:
+            if eq.kind == "weapon":
+                name = self._weapon_name(eq.item_id)
+            elif eq.kind == "armor":
+                name = self._armor_name(eq.item_id)
+            elif eq.kind == "item":
+                name = self._item_name(eq.item_id)
+            else:
+                name = self._weapon_name(eq.item_id) if eq.slot_index == 0 else self._armor_name(eq.item_id)
+            resolved.append(
+                {
+                    "actor_id": eq.actor_id,
+                    "slot_index": eq.slot_index,
+                    "kind": eq.kind,
+                    "item_id": eq.item_id,
+                    "name": name,
+                }
+            )
+        return resolved
+
+    def _find_matching_common_event_ids(self, pattern: re.Pattern[str]) -> list[int]:
+        """Find common event indices whose names match a generic regex pattern."""
+        matched_ids: list[int] = []
+        for ce_id, ce in enumerate(self.common_events):
+            if not isinstance(ce, dict):
+                continue
+            ce_name = str(ce.get("name") or "").strip()
+            if ce_name and pattern.search(ce_name):
+                matched_ids.append(ce_id)
+        return matched_ids
+
+    def _collect_ce_signals(self, ce_ids: list[int]) -> dict[str, Any]:
+        """Inspect common events for referenced switches, variables, and displayed text."""
+        switches_seen: dict[int, dict[str, Any]] = {}
+        variables_seen: dict[int, dict[str, Any]] = {}
+        text_lines: list[dict[str, Any]] = []
+        events_found: list[dict[str, Any]] = []
+
+        def _touch_switch(sid: int, src_tag: str) -> None:
+            switches_seen.setdefault(
+                sid,
+                {
+                    "id": sid,
+                    "name": self.switch_names[sid] if 0 <= sid < len(self.switch_names) else "",
+                    "label": self._switch_label(sid),
+                    "value": self.save.switches.get(sid, False) if self.save else None,
+                    "sources": [],
+                },
+            )["sources"].append(src_tag)
+
+        def _touch_var(vid: int, src_tag: str) -> None:
+            variables_seen.setdefault(
+                vid,
+                {
+                    "id": vid,
+                    "name": self.variable_names[vid] if 0 <= vid < len(self.variable_names) else "",
+                    "label": self._var_label(vid),
+                    "value": self.save.variables.get(vid, 0) if self.save else None,
+                    "sources": [],
+                },
+            )["sources"].append(src_tag)
+
+        for ce_id in ce_ids:
+            if not (0 <= ce_id < len(self.common_events)):
+                continue
+            ce = self.common_events[ce_id]
+            if not isinstance(ce, dict):
+                continue
+            ce_name = str(ce.get("name") or f"CommonEvent #{ce_id}").strip()
+            events_found.append({"id": ce_id, "name": ce_name})
+
+            cmds = ce.get("list") or []
+            for idx, cmd in enumerate(cmds):
+                if not isinstance(cmd, dict):
+                    continue
+                code = cmd.get("code", 0)
+                params = cmd.get("parameters") or []
+                tag = f"CE[{ce_id}]@{idx}"
+
+                if code == 111 and params:
+                    btype = params[0]
+                    if btype == 0 and len(params) >= 2:
+                        _touch_switch(int(params[1]), tag)
+                    elif btype == 1 and len(params) >= 2:
+                        _touch_var(int(params[1]), tag)
+                elif code == 121 and len(params) >= 2:
+                    for sid in range(int(params[0]), int(params[1]) + 1):
+                        _touch_switch(sid, tag)
+                elif code == 122 and len(params) >= 2:
+                    for vid in range(int(params[0]), int(params[1]) + 1):
+                        _touch_var(vid, tag)
+                elif code == 401 and params:
+                    line = str(params[0]).strip()
+                    if line:
+                        text_lines.append({"ce_id": ce_id, "ce_name": ce_name, "line": line})
+
+        return {
+            "events": events_found,
+            "switches": sorted(switches_seen.values(), key=lambda x: x["id"]),
+            "variables": sorted(variables_seen.values(), key=lambda x: x["id"]),
+            "text_lines": text_lines,
+        }
+
+    def get_objective_status(self) -> dict[str, Any]:
+        """Generic current objective / next mission detection across games and quest plugins."""
+        matched_ce_ids = self._find_matching_common_event_ids(self._OBJECTIVE_CE_RE)
+        signals = self._collect_ce_signals(matched_ce_ids)
+
+        active_vars = [v for v in signals["variables"] if v["value"] not in (None, 0, "", False)]
+        active_switches = [s for s in signals["switches"] if bool(s["value"]) is True]
+
+        objective_text: str | None = None
+        for v in active_vars:
+            if isinstance(v["value"], str) and v["value"].strip():
+                objective_text = v["value"].strip()
+                break
+        if not objective_text and signals["text_lines"]:
+            objective_text = " / ".join(t["line"] for t in signals["text_lines"][:4])
+        if not objective_text and active_vars:
+            objective_text = ", ".join(f"{v['label']}={v['value']!r}" for v in active_vars[:4])
+        if not objective_text and active_switches:
+            objective_text = ", ".join(s["label"] for s in active_switches[:4])
+
+        next_mission: str | None = objective_text
+        if not next_mission:
+            journal = self.get_journal_quests(include_templates=False)
+            active_jq = [q for q in journal if q.get("status") == "active"]
+            if active_jq:
+                q0 = active_jq[0]
+                active_objs = [o["text"] for o in (q0.get("objectives") or []) if o.get("state") == "active"]
+                if active_objs:
+                    objective_text = f"{q0['title']}: {active_objs[0]}"
+                    next_mission = objective_text
+                else:
+                    objective_text = q0["title"]
+                    next_mission = q0["title"]
+
+        if not next_mission:
+            quests = self.detect_quests()
+            active_quests = [q for q in quests if not q.current_summary.startswith("Tracked states:")]
+            if active_quests:
+                step = self.simplify_quest_step(active_quests[0])
+                next_mission = f"{active_quests[0].title}: {step.get('next_step')}"
+
+        return {
+            "current_objective": objective_text,
+            "next_mission": next_mission,
+            "source_common_events": signals["events"],
+            "active_variables": active_vars,
+            "active_switches": active_switches,
+            "text_lines": signals["text_lines"],
+        }
+
+    def get_h_stats(self) -> dict[str, Any]:
+        """Generic H-stat extraction using common event name matching + variable/switch name matching."""
+        matched_ce_ids = self._find_matching_common_event_ids(self._H_STAT_CE_RE)
+        signals = self._collect_ce_signals(matched_ce_ids)
+
+        entries: list[dict[str, Any]] = []
+        seen: set[tuple[str, int]] = set()
+
+        for v in signals["variables"]:
+            key = ("variable", v["id"])
+            if key not in seen:
+                seen.add(key)
+                entries.append({"kind": "variable", **v})
+
+        for s in signals["switches"]:
+            key = ("switch", s["id"])
+            if key not in seen:
+                seen.add(key)
+                entries.append({"kind": "switch", **s})
+
+        for idx, name in enumerate(self.variable_names):
+            if name and self._H_STAT_RE.search(name) and ("variable", idx) not in seen:
+                seen.add(("variable", idx))
+                entries.append(
+                    {
+                        "kind": "variable",
+                        "id": idx,
+                        "name": name,
+                        "label": self._var_label(idx),
+                        "value": self.save.variables.get(idx, 0) if self.save else None,
+                        "sources": ["var_name_match"],
+                    }
+                )
+
+        for idx, name in enumerate(self.switch_names):
+            if name and self._H_STAT_RE.search(name) and ("switch", idx) not in seen:
+                seen.add(("switch", idx))
+                entries.append(
+                    {
+                        "kind": "switch",
+                        "id": idx,
+                        "name": name,
+                        "label": self._switch_label(idx),
+                        "value": self.save.switches.get(idx, False) if self.save else None,
+                        "sources": ["switch_name_match"],
+                    }
+                )
+
+        return {
+            "source_common_events": signals["events"],
+            "entries": entries,
+            "text_lines": signals["text_lines"],
+        }
+
+    def get_achievements(self) -> dict[str, Any]:
+        """Generic achievement/unlock extraction using common event names + switch/variable names."""
+        matched_ce_ids = self._find_matching_common_event_ids(self._ACHIEVEMENT_RE)
+        signals = self._collect_ce_signals(matched_ce_ids)
+
+        items: list[dict[str, Any]] = []
+        seen: set[tuple[str, int]] = set()
+
+        for s in signals["switches"]:
+            key = ("switch", s["id"])
+            if key not in seen:
+                seen.add(key)
+                items.append(
+                    {
+                        "kind": "switch",
+                        "unlocked": bool(s["value"]) if s["value"] is not None else False,
+                        **s,
+                    }
+                )
+
+        for v in signals["variables"]:
+            key = ("variable", v["id"])
+            if key not in seen:
+                seen.add(key)
+                val = v["value"]
+                unlocked = isinstance(val, (int, float)) and val > 0
+                items.append(
+                    {
+                        "kind": "variable",
+                        "unlocked": unlocked,
+                        **v,
+                    }
+                )
+
+        for idx, name in enumerate(self.switch_names):
+            if name and self._ACHIEVEMENT_RE.search(name) and ("switch", idx) not in seen:
+                seen.add(("switch", idx))
+                cur = self.save.switches.get(idx, False) if self.save else False
+                items.append(
+                    {
+                        "kind": "switch",
+                        "id": idx,
+                        "name": name,
+                        "label": self._switch_label(idx),
+                        "value": cur,
+                        "unlocked": bool(cur),
+                        "sources": ["switch_name_match"],
+                    }
+                )
+
+        for idx, name in enumerate(self.variable_names):
+            if name and self._ACHIEVEMENT_RE.search(name) and ("variable", idx) not in seen:
+                seen.add(("variable", idx))
+                cur_v = self.save.variables.get(idx, 0) if self.save else 0
+                unlocked = isinstance(cur_v, (int, float)) and cur_v > 0
+                items.append(
+                    {
+                        "kind": "variable",
+                        "id": idx,
+                        "name": name,
+                        "label": self._var_label(idx),
+                        "value": cur_v,
+                        "unlocked": unlocked,
+                        "sources": ["var_name_match"],
+                    }
+                )
+
+        unlocked_count = sum(1 for it in items if it.get("unlocked"))
+        return {
+            "source_common_events": signals["events"],
+            "unlocked_count": unlocked_count,
+            "total_count": len(items),
+            "achievements": items,
+            "text_lines": signals["text_lines"],
+        }
 
     def _page_conditions(self, map_id: int | None, page: dict[str, Any]) -> list[Condition]:
         cond = page.get("conditions") or {}
@@ -1425,11 +1767,17 @@ class RPGMakerAnalyzer:
                         else str(self._unwrap_json_string(subtexts) or "").strip()
                     )
 
+                    for obj_item in objectives:
+                        if obj_item.get("text"):
+                            obj_item["text"] = self._tr(obj_item["text"])
+                    raw_title = str(self._unwrap_json_string(qobj.get("Title") or "") or qkey).strip()
+                    raw_sub = subtext_str or cat_name
+                    raw_diff = str(self._unwrap_json_string(qobj.get("Difficulty") or "") or "").strip()
                     defs[qkey] = {
                         "key": qkey,
-                        "title": str(self._unwrap_json_string(qobj.get("Title") or "") or qkey).strip(),
-                        "subtext": subtext_str or cat_name,
-                        "difficulty": str(self._unwrap_json_string(qobj.get("Difficulty") or "") or "").strip(),
+                        "title": self._tr(raw_title),
+                        "subtext": self._tr(raw_sub),
+                        "difficulty": self._tr(raw_diff),
                         "objectives": objectives,
                     }
         return defs

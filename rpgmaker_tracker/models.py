@@ -61,6 +61,17 @@ class QuestInfo:
 
 
 @dataclass
+class EquippedItem:
+    """Resolved equipment entry for an actor slot."""
+
+    actor_id: int
+    slot_index: int
+    kind: str  # "weapon" | "armor" | "item" | "unknown"
+    item_id: int
+    name: str = ""
+
+
+@dataclass
 class SaveState:
     """Snapshot of relevant state from the most recent save file + global/config files."""
 
@@ -79,4 +90,6 @@ class SaveState:
     party_weapons: dict[int, int] = field(default_factory=dict)
     party_armors: dict[int, int] = field(default_factory=dict)
     equipped_count: int = 0
+    equipped_items: list[EquippedItem] = field(default_factory=list)
+    active_party_ids: list[int] = field(default_factory=list)
     quest_save_data: dict[str, Any] = field(default_factory=dict)

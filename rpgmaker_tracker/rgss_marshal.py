@@ -162,6 +162,7 @@ def decode_rgss_file(path: Path) -> Any:
     except zlib.error:
         pass
 
+    # 1. Pure-Python rubymarshal
     try:
         dumps = _load_all_streams_rubymarshal(raw)
         if dumps:
@@ -169,6 +170,7 @@ def decode_rgss_file(path: Path) -> Any:
     except Exception:
         pass
 
+    # 2. Fallback: native Ruby Marshal with dynamic class/module stubbing
     ruby_script = r"""
 require 'json'
 require 'stringio'

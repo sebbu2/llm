@@ -9,7 +9,7 @@ from pathlib import Path
 import zlib
 from typing import Any
 
-from .models import SaveState
+from .models import EquippedItem, SaveState
 
 try:
     from .rgss_marshal import decode_rgss_file
@@ -154,6 +154,39 @@ def _unwrap_rgss_obj(obj: Any, active_stack: set[int] | None = None) -> Any:
         return out if out else obj
     finally:
         active_stack.discard(oid)
+
+
+def _deref_graph(val: Any, ref_table: dict[int, Any] | None = None, seen: set[int] | None = None) -> Any:
+    """Resolve @c / @a / @ serialized references and normalize plain dicts/lists."""
+    if seen is None:
+        seen = set()
+
+    if isinstance(val, dict):
+        if "@c" in val and len(val) <= 3:
+            cid = val.get("@c")
+            if isinstance(cid, int) and ref_table and cid in ref_table and cid not in seen:
+                seen.add(cid)
+                try:
+                    return _deref_graph(ref_table[cid], ref_table, seen)
+                finally:
+                    seen.discard(cid)
+
+        if "@a" in val and isinstance(val["@a"], list):
+            return [_deref_graph(x, ref_table, seen) for x in val["@a"]]
+
+        out: dict[str, Any] = {}
+        if "@" in val:
+            out["__class__"] = val["@"]
+        for k, v in val.items():
+            if k in ("@c", "@a", "@"):
+                continue
+            out[str(k)] = _deref_graph(v, ref_table, seen)
+        return out
+
+    if isinstance(val, list):
+        return [_deref_graph(x, ref_table, seen) for x in val]
+
+    return val
 
 
 def _try_parse_json_text(text: str | None) -> dict[str, Any] | None:
@@ -389,6 +422,7 @@ def load_save_state(root: Path) -> SaveState | None:
             party_weapons={},
             party_armors={},
             equipped_count=0,
+            equipped_items=[],
             quest_save_data={},
             global_data=global_data,
             config_data=config_data,
@@ -406,6 +440,13 @@ def load_save_state(root: Path) -> SaveState | None:
                 continue
             if dk not in data or data[dk] in (None, {}, []):
                 data[dk] = dv
+
+    ref_table: dict[int, Any] = {}
+    for container in (raw_decoded, state_dump, header_dump):
+        if isinstance(container, dict):
+            for rk, rv in container.items():
+                if str(rk).isdigit():
+                    ref_table[int(rk)] = rv
 
     sys_obj = (
         state_dump.get("system")
@@ -502,31 +543,103 @@ def load_save_state(root: Path) -> SaveState | None:
     party_weapons = _parse_item_bag(party.get("_weapons") if party.get("_weapons") is not None else party.get("weapons"))
     party_armors = _parse_item_bag(party.get("_armors") if party.get("_armors") is not None else party.get("armors"))
 
+    raw_party_actors = _deref_graph(
+        party.get("_actors") if party.get("_actors") is not None else party.get("actors"),
+        ref_table,
+    )
+    if isinstance(raw_party_actors, dict):
+        raw_party_actors = raw_party_actors.get("_data") or raw_party_actors.get("data") or list(raw_party_actors.values())
+    active_party_ids: list[int] = []
+    if isinstance(raw_party_actors, list):
+        for entry in raw_party_actors:
+            if isinstance(entry, (int, float)) and int(entry) > 0:
+                aid_val = int(entry)
+                if aid_val not in active_party_ids:
+                    active_party_ids.append(aid_val)
+            elif isinstance(entry, dict):
+                aid_raw = entry.get("_actorId") or entry.get("actorId") or entry.get("actor_id") or entry.get("id")
+                if aid_raw is not None and str(aid_raw).isdigit() and int(aid_raw) > 0:
+                    aid_val = int(aid_raw)
+                    if aid_val not in active_party_ids:
+                        active_party_ids.append(aid_val)
+
     actor_skills: dict[int, set[int]] = {}
-    actors = data.get("actors") or data.get("game_actors") or {}
+    actors = _deref_graph(data.get("actors") or data.get("game_actors") or {}, ref_table)
     actor_list = actors.get("_data") or actors.get("data") if isinstance(actors, dict) else actors
     if isinstance(actor_list, dict):
         actor_list = list(actor_list.values())
+    if isinstance(actor_list, list):
+        actor_list = [_deref_graph(a, ref_table) for a in actor_list]
 
+    equipped_items: list[EquippedItem] = []
     equipped_count = 0
     if isinstance(actor_list, list):
         for actor in actor_list:
             if not isinstance(actor, dict):
                 continue
-            aid = int(actor.get("_actorId") or actor.get("actorId") or actor.get("actor_id") or actor.get("id") or 0)
-            skills_arr = actor.get("_skills") if actor.get("_skills") is not None else actor.get("skills")
+            aid = int(
+                actor.get("_actorId")
+                or actor.get("actorId")
+                or actor.get("actor_id")
+                or actor.get("id")
+                or 0
+            )
+            skills_arr = _deref_graph(
+                actor.get("_skills") if actor.get("_skills") is not None else actor.get("skills"),
+                ref_table,
+            )
             if aid and isinstance(skills_arr, list):
-                actor_skills[aid] = {int(s) for s in skills_arr if isinstance(s, (int, float)) or str(s).isdigit()}
+                actor_skills[aid] = {
+                    int(s) for s in skills_arr if isinstance(s, (int, float)) or str(s).isdigit()
+                }
 
-            equips = actor.get("_equips") if actor.get("_equips") is not None else actor.get("equips")
+            equips = _deref_graph(
+                actor.get("_equips") if actor.get("_equips") is not None else actor.get("equips"),
+                ref_table,
+            )
             if isinstance(equips, list):
-                for eq in equips:
+                for slot_idx, raw_eq in enumerate(equips):
+                    eq = _deref_graph(raw_eq, ref_table)
                     if isinstance(eq, dict):
-                        eq_id = eq.get("_itemId") or eq.get("itemId") or eq.get("item_id") or eq.get("id") or 0
+                        data_cls = str(
+                            eq.get("_dataClass") or eq.get("dataClass") or eq.get("kind") or ""
+                        ).lower()
+                        eq_id = (
+                            eq.get("_itemId")
+                            or eq.get("itemId")
+                            or eq.get("item_id")
+                            or eq.get("id")
+                            or 0
+                        )
                         if isinstance(eq_id, (int, float)) and int(eq_id) > 0:
                             equipped_count += 1
+                            kind = (
+                                "weapon"
+                                if "weapon" in data_cls
+                                else "armor"
+                                if "armor" in data_cls
+                                else "item"
+                                if "item" in data_cls
+                                else ("weapon" if slot_idx == 0 else "armor")
+                            )
+                            equipped_items.append(
+                                EquippedItem(
+                                    actor_id=aid,
+                                    slot_index=slot_idx,
+                                    kind=kind,
+                                    item_id=int(eq_id),
+                                )
+                            )
                     elif isinstance(eq, (int, float)) and int(eq) > 0:
                         equipped_count += 1
+                        equipped_items.append(
+                            EquippedItem(
+                                actor_id=aid,
+                                slot_index=slot_idx,
+                                kind="weapon" if slot_idx == 0 else "armor",
+                                item_id=int(eq),
+                            )
+                        )
 
     # VisuMZ_2_QuestSystem / custom quest structures
     quest_save_data: dict[str, Any] = {}
@@ -554,6 +667,8 @@ def load_save_state(root: Path) -> SaveState | None:
         party_weapons=party_weapons,
         party_armors=party_armors,
         equipped_count=equipped_count,
+        equipped_items=equipped_items,
+        active_party_ids=active_party_ids,
         quest_save_data=quest_save_data,
         global_data=global_data,
         config_data=config_data,
@@ -662,3 +777,191 @@ def load_game_data(data_dir: Path) -> dict[str, Any]:
         "animations": animations,
         "tilesets": tilesets,
     }
+
+
+def find_manual_trans_file(root: Path, data_dir: Path | None = None) -> Path | None:
+    """Locate ManualTransFile.json in standard RPG Maker / MTool / Translator++ locations."""
+    candidates: list[Path] = [
+        root / "ManualTransFile.json",
+        root / "www" / "ManualTransFile.json",
+        root / "translation" / "ManualTransFile.json",
+        root / "Translations" / "ManualTransFile.json",
+    ]
+    if data_dir is not None:
+        candidates.extend([
+            data_dir / "ManualTransFile.json",
+            data_dir.parent / "ManualTransFile.json",
+        ])
+    seen: set[Path] = set()
+    for c in candidates:
+        rc = c.resolve()
+        if rc in seen:
+            continue
+        seen.add(rc)
+        if c.is_file():
+            return c
+    return None
+
+
+def load_manual_translations(root: Path, data_dir: Path | None = None) -> tuple[dict[str, str], Path | None]:
+    """Load non-empty string translations from ManualTransFile.json."""
+    path = find_manual_trans_file(root, data_dir)
+    if path is None:
+        return {}, None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except Exception:
+        return {}, path
+    if not isinstance(raw, dict):
+        return {}, path
+    mapping: dict[str, str] = {}
+    for k, v in raw.items():
+        if isinstance(k, str) and isinstance(v, str) and v.strip() and v != k:
+            mapping[k] = v
+    return mapping, path
+
+
+def _tr_str(val: Any, trans: dict[str, str]) -> Any:
+    if not isinstance(val, str) or not val or not trans:
+        return val
+    if val in trans:
+        return trans[val]
+    stripped = val.strip()
+    if stripped in trans:
+        lead = val[: len(val) - len(val.lstrip())]
+        trail = val[len(val.rstrip()) :]
+        return f"{lead}{trans[stripped]}{trail}"
+    return val
+
+
+def _translate_command_list(cmds: Any, trans: dict[str, str]) -> Any:
+    if not isinstance(cmds, list) or not trans:
+        return cmds
+    for cmd in cmds:
+        if not isinstance(cmd, dict):
+            continue
+        code = cmd.get("code", 0)
+        params = cmd.get("parameters")
+        if not isinstance(params, list):
+            continue
+        # 101: Show Text header (speaker name in MZ at index 4)
+        if code == 101 and len(params) >= 5 and isinstance(params[4], str):
+            params[4] = _tr_str(params[4], trans)
+        # 401: Show Text line, 405: Scrolling Text line, 108/408: Comment lines
+        elif code in (401, 405, 108, 408) and len(params) >= 1 and isinstance(params[0], str):
+            params[0] = _tr_str(params[0], trans)
+        # 102: Show Choices ([choices_list, ...])
+        elif code == 102 and len(params) >= 1 and isinstance(params[0], list):
+            params[0] = [_tr_str(ch, trans) if isinstance(ch, str) else ch for ch in params[0]]
+        # 402: When [choice_idx, choice_text]
+        elif code == 402 and len(params) >= 2 and isinstance(params[1], str):
+            params[1] = _tr_str(params[1], trans)
+        # 320: Change Name, 324: Change Nickname, 325: Change Profile
+        elif code in (320, 324, 325) and len(params) >= 2 and isinstance(params[1], str):
+            params[1] = _tr_str(params[1], trans)
+        # 356: MV Plugin Command string
+        elif code == 356 and len(params) >= 1 and isinstance(params[0], str):
+            params[0] = _tr_str(params[0], trans)
+        # 357: MZ Plugin Command args dict
+        elif code == 357 and len(params) >= 4 and isinstance(params[3], dict):
+            for ak, av in list(params[3].items()):
+                if isinstance(av, str):
+                    params[3][ak] = _tr_str(av, trans)
+    return cmds
+
+
+def _translate_db_table(entries: Any, trans: dict[str, str]) -> Any:
+    if not isinstance(entries, list) or not trans:
+        return entries
+    text_fields = ("name", "description", "nickname", "profile", "message1", "message2", "message3", "message4")
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        for f in text_fields:
+            if isinstance(entry.get(f), str):
+                entry[f] = _tr_str(entry[f], trans)
+        if isinstance(entry.get("pages"), list):
+            for page in entry["pages"]:
+                if isinstance(page, dict) and isinstance(page.get("list"), list):
+                    _translate_command_list(page["list"], trans)
+    return entries
+
+
+def apply_manual_translations(game_data: dict[str, Any], trans: dict[str, str]) -> dict[str, Any]:
+    """Translate items, armors, weapons, switches, variables, common events, actors, maps, comments, and other DB entries in-place."""
+    if not trans:
+        return game_data
+
+    system = game_data.get("system")
+    if isinstance(system, dict):
+        if isinstance(system.get("gameTitle"), str):
+            system["gameTitle"] = _tr_str(system["gameTitle"], trans)
+        if isinstance(system.get("switches"), list):
+            system["switches"] = [_tr_str(s, trans) for s in system["switches"]]
+        if isinstance(system.get("variables"), list):
+            system["variables"] = [_tr_str(v, trans) for v in system["variables"]]
+        for arr_key in ("elements", "skillTypes", "weaponTypes", "armorTypes", "equipTypes"):
+            if isinstance(system.get(arr_key), list):
+                system[arr_key] = [_tr_str(x, trans) for x in system[arr_key]]
+        terms = system.get("terms")
+        if isinstance(terms, dict):
+            for tk, tv in list(terms.items()):
+                if isinstance(tv, list):
+                    terms[tk] = [_tr_str(x, trans) for x in tv]
+                elif isinstance(tv, dict):
+                    for mk, mv in list(tv.items()):
+                        if isinstance(mv, str):
+                            tv[mk] = _tr_str(mv, trans)
+
+    map_names = game_data.get("map_names")
+    if isinstance(map_names, dict):
+        for mid, mname in list(map_names.items()):
+            if isinstance(mname, str):
+                map_names[mid] = _tr_str(mname, trans)
+
+    maps = game_data.get("maps")
+    if isinstance(maps, dict):
+        for mid, mobj in maps.items():
+            if not isinstance(mobj, dict):
+                continue
+            for dk in ("displayName", "display_name", "name"):
+                if isinstance(mobj.get(dk), str):
+                    mobj[dk] = _tr_str(mobj[dk], trans)
+            events = mobj.get("events")
+            if isinstance(events, list):
+                for ev in events:
+                    if not isinstance(ev, dict):
+                        continue
+                    if isinstance(ev.get("name"), str):
+                        ev["name"] = _tr_str(ev["name"], trans)
+                    pages = ev.get("pages")
+                    if isinstance(pages, list):
+                        for page in pages:
+                            if isinstance(page, dict) and isinstance(page.get("list"), list):
+                                _translate_command_list(page["list"], trans)
+
+    common_events = game_data.get("common_events")
+    if isinstance(common_events, list):
+        for ce in common_events:
+            if isinstance(ce, dict):
+                if isinstance(ce.get("name"), str):
+                    ce["name"] = _tr_str(ce["name"], trans)
+                if isinstance(ce.get("list"), list):
+                    _translate_command_list(ce["list"], trans)
+
+    for stem in (
+        "items",
+        "armors",
+        "weapons",
+        "skills",
+        "actors",
+        "classes",
+        "enemies",
+        "states",
+        "troops",
+        "animations",
+        "tilesets",
+    ):
+        _translate_db_table(game_data.get(stem), trans)
+
+    return game_data

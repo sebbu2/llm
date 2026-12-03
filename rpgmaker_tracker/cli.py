@@ -7,7 +7,13 @@ import re
 from typing import Any
 
 from .analyzer import RPGMakerAnalyzer
-from .loader import find_data_dir, load_game_data, load_save_state
+from .loader import (
+    apply_manual_translations,
+    find_data_dir,
+    load_game_data,
+    load_manual_translations,
+    load_save_state,
+)
 from .models import StateKey
 
 
@@ -178,6 +184,12 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Output raw JSON instead of formatted text",
     )
+    parser.add_argument(
+        "-t",
+        "--translate",
+        action="store_true",
+        help="Translate items, armors, weapons, switches, variables, common events, actors, maps, comments, and other text via ManualTransFile.json",
+    )
 
     sub = parser.add_subparsers(
         dest="command",
@@ -188,8 +200,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     status_p = sub.add_parser(
         "status",
-        help="Show save location, inventory/equipment counts, and quest status summary",
-        description="Show latest save location, inventory/equipment counts, and active/finished/not-started quest counts.",
+        help="Show save location, inventory/equipment counts, objective, and quest status summary",
+        description="Show latest save location, inventory/equipment counts, current objective/next mission, and quest counts.",
         formatter_class=fmt,
     )
     status_p.add_argument(
@@ -254,6 +266,30 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Include Plugin_Tutorial_* and Challenge_Plugin_* template keys",
     )
 
+    hstats_p = sub.add_parser(
+        "hstats",
+        help="Show H-stats inferred from common events, variables, and switches",
+        description="Display H-stat variables and switches inferred generically from common events, variables, and switches.",
+        formatter_class=fmt,
+    )
+    hstats_p.add_argument(
+        "--all",
+        action="store_true",
+        help="Include zero/untriggered H-stat variables and switches",
+    )
+
+    ach_p = sub.add_parser(
+        "achievements",
+        help="List achievements and unlock status inferred from common events, switches, and variables",
+        description="Display achievements and unlock states inferred generically across RPG Maker projects.",
+        formatter_class=fmt,
+    )
+    ach_p.add_argument(
+        "--all",
+        action="store_true",
+        help="Include locked/zero achievement entries",
+    )
+
     trace_p = sub.add_parser(
         "trace",
         help="Recursively trace a switch, variable, self_switch, quest, or plugin command",
@@ -309,8 +345,13 @@ def main() -> None:
     root = Path(args.root).resolve()
     data_dir = find_data_dir(root)
     game_data = load_game_data(data_dir)
+    translations: dict[str, str] = {}
+    if args.translate:
+        translations, _ = load_manual_translations(root, data_dir)
+        if translations:
+            apply_manual_translations(game_data, translations)
     save = load_save_state(root)
-    analyzer = RPGMakerAnalyzer(game_data, save)
+    analyzer = RPGMakerAnalyzer(game_data, save, translations=translations)
 
     if args.command == "list-quests":
         status_filter = _norm_status_filter(args.status)
@@ -367,8 +408,38 @@ def main() -> None:
         item_total = sum(save.party_items.values()) if save else 0
         weapon_total = sum(getattr(save, "party_weapons", {}).values()) if save else 0
         armor_total = sum(getattr(save, "party_armors", {}).values()) if save else 0
-        equipped_total = getattr(save, "equipped_count", 0) if save else 0
+        all_equipped_list = analyzer.resolve_equipped_items()
+        active_party_ids = list(getattr(save, "active_party_ids", []) or []) if save else []
+        active_party_set = set(active_party_ids)
+        equipped_list = (
+            [e for e in all_equipped_list if e["actor_id"] in active_party_set]
+            if active_party_set
+            else all_equipped_list
+        )
+        for e in equipped_list:
+            e["actor_name"] = analyzer.get_actor_name(e["actor_id"])
+        equipped_total = len(equipped_list)
         equip_total = weapon_total + armor_total + equipped_total
+        obj_info = analyzer.get_objective_status()
+
+        equipped_by_actor: list[dict[str, Any]] = []
+        if equipped_list:
+            grouped_eq: dict[int, list[dict[str, Any]]] = {}
+            for e in equipped_list:
+                grouped_eq.setdefault(int(e["actor_id"]), []).append(e)
+            ordered_actor_ids = (
+                [aid for aid in active_party_ids if aid in grouped_eq]
+                if active_party_ids
+                else sorted(grouped_eq.keys())
+            )
+            for aid in ordered_actor_ids:
+                equipped_by_actor.append(
+                    {
+                        "actor_id": aid,
+                        "actor_name": analyzer.get_actor_name(aid),
+                        "items": grouped_eq[aid],
+                    }
+                )
 
         if args.json:
             payload = {
@@ -380,6 +451,7 @@ def main() -> None:
                     "map_id": save.map_id,
                     "map_name": analyzer.map_names.get(save.map_id, f"Map {save.map_id}"),
                     "position": [save.player_x, save.player_y],
+                    "active_party_ids": active_party_ids,
                 },
                 "inventory": {
                     "unique_items": item_kinds,
@@ -388,7 +460,10 @@ def main() -> None:
                     "bag_armors": armor_total,
                     "equipped_items": equipped_total,
                     "total_equipment": equip_total,
+                    "equipped_by_actor": equipped_by_actor,
+                    "equipped_details": equipped_list,
                 },
+                "objective": obj_info,
                 "quests_summary": counts,
                 "quests": [
                     {"key": q["key"], "title": q["title"], "status": q["status"]}
@@ -406,8 +481,18 @@ def main() -> None:
                 f"Inventory: {item_total} item(s) ({item_kinds} unique) | "
                 f"Equipment: {equip_total} total ({equipped_total} equipped, {weapon_total} weapons, {armor_total} armors)"
             )
+            if equipped_by_actor:
+                print("Equipped:")
+                for actor_entry in equipped_by_actor:
+                    eq_names = ", ".join(
+                        f"{e['name']} ({e['kind']} slot {e['slot_index']})" for e in actor_entry["items"]
+                    )
+                    print(f"  {actor_entry['actor_name']}: {eq_names}")
         else:
             print("Latest Save: None found (analyzing static game data only)")
+
+        if obj_info.get("current_objective") or obj_info.get("next_mission"):
+            print(f"Current Objective / Next Mission: {obj_info.get('next_mission') or obj_info.get('current_objective')}")
 
         print(
             f"Quests ({len(filtered_journal)}/{len(journal)}): "
@@ -418,6 +503,37 @@ def main() -> None:
         for q in filtered_journal:
             label = f"{q['key']} ({q['title']})" if q["title"] != q["key"] else q["key"]
             print(f"  * {label}: {q['status']}")
+
+    elif args.command == "hstats":
+        hdata = analyzer.get_h_stats()
+        entries = hdata.get("entries", [])
+        if not args.all:
+            entries = [e for e in entries if e.get("value") not in (None, 0, False, "")]
+        if args.json:
+            print(json.dumps({**hdata, "entries": entries}, indent=2, default=str))
+            return
+        print(f"=== H-Stats ({len(entries)} shown) ===")
+        for e in entries:
+            srcs = ", ".join(e.get("sources") or [])
+            print(f"  {e['label']} = {e['value']!r} [{srcs}]")
+        for tl in hdata.get("text_lines", []):
+            print(f"  [CE[{tl['ce_id']}] {tl['ce_name']}] {tl['line']}")
+
+    elif args.command == "achievements":
+        adata = analyzer.get_achievements()
+        ach_list = adata.get("achievements", [])
+        if not args.all:
+            ach_list = [a for a in ach_list if a.get("unlocked")]
+        if args.json:
+            print(json.dumps({**adata, "achievements": ach_list}, indent=2, default=str))
+            return
+        print(f"=== Achievements ({adata.get('unlocked_count', 0)}/{adata.get('total_count', 0)} unlocked) ===")
+        for a in ach_list:
+            mark = "[UNLOCKED]" if a.get("unlocked") else "[LOCKED]"
+            srcs = ", ".join(a.get("sources") or [])
+            print(f"  {mark} {a['label']} = {a['value']!r} [{srcs}]")
+        for tl in adata.get("text_lines", []):
+            print(f"  [CE[{tl['ce_id']}] {tl['ce_name']}] {tl['line']}")
 
     elif args.command == "quests":
         status_filter = _norm_status_filter(args.status)
