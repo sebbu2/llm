@@ -79,6 +79,7 @@ typedef struct {
     dirrec_t *d; size_t cnt, cap;
     char **mounts; size_t nmounts;   /* roots covered by this database */
     int require_visibility;
+    int flat;                        /* read from a flat format (GNU/plocate): one pseudo-record per path */
 } db_t;
 
 dirrec_t *db_add(db_t *db);
@@ -94,6 +95,17 @@ void db_counts(const db_t *db, size_t *dirs, size_t *files);
 int mlocate_read(const char *file, db_t *db);     /* 0 ok, 1 not mlocate, -2 no file */
 int mlocate_write(const char *file, db_t *db);    /* 0 ok */
 int gnu_write(const char *file, db_t *db);        /* LOCATE02, 0 ok */
+int gnu_read(const char *file, db_t *db);         /* 0 ok, 1 not LOCATE02, -2 no file */
+
+/* plocate.db (needs libzstd; otherwise both return -3) */
+int plocate_available(void);
+int plocate_write(const char *file, db_t *db, int block_size);
+int plocate_read(const char *file, db_t *db);     /* 0 ok, 1 not plocate, -1 damaged, -2 no file, -3 no zstd */
+
+enum { FMT_MLOCATE = 0, FMT_GNU = 1, FMT_PLOCATE = 2 };
+int db_read_any(const char *file, db_t *db, int *fmt);  /* detects the format; 0 ok, else as above */
+FILE *fsl_open_tmp(const char *file, char **tmpname);
+int   fsl_commit_tmp(FILE *f, const char *tmp, const char *file, int err);
 
 void scan_emit(scan_t *s, const char *mount, db_t *out);
 

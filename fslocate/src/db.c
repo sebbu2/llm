@@ -177,7 +177,7 @@ int mlocate_read(const char *file, db_t *db) {
     return 0;
 }
 
-static FILE *open_tmp(const char *file, char **tmpname) {
+FILE *fsl_open_tmp(const char *file, char **tmpname) {
     size_t n = strlen(file);
     char *t = xmalloc(n + 8);
     memcpy(t, file, n); memcpy(t + n, ".tmp", 5);
@@ -190,7 +190,7 @@ static FILE *open_tmp(const char *file, char **tmpname) {
 #endif
 }
 
-static int commit_tmp(FILE *f, const char *tmp, const char *file, int err) {
+int fsl_commit_tmp(FILE *f, const char *tmp, const char *file, int err) {
     if (ferror(f)) err = 1;
     if (fclose(f)) err = 1;
     if (!err) {
@@ -211,7 +211,7 @@ static void w32(FILE *f, uint32_t v) {
 
 int mlocate_write(const char *file, db_t *db) {
     char *tmp;
-    FILE *f = open_tmp(file, &tmp);
+    FILE *f = fsl_open_tmp(file, &tmp);
     if (!f) { free(tmp); return -1; }
     setvbuf(f, NULL, _IOFBF, 1 << 20);
 
@@ -235,7 +235,7 @@ int mlocate_write(const char *file, db_t *db) {
         fwrite(r->ents, 1, r->len, f);
         fputc(2, f);
     }
-    int rc = commit_tmp(f, tmp, file, 0);
+    int rc = fsl_commit_tmp(f, tmp, file, 0);
     free(tmp);
     return rc;
 }
@@ -259,7 +259,7 @@ static void gnu_cb(const char *path, void *ud) {
 
 int gnu_write(const char *file, db_t *db) {
     char *tmp;
-    FILE *f = open_tmp(file, &tmp);
+    FILE *f = fsl_open_tmp(file, &tmp);
     if (!f) { free(tmp); return -1; }
     setvbuf(f, NULL, _IOFBF, 1 << 20);
     fwrite("\0LOCATE02", 1, 9, f);
@@ -268,7 +268,59 @@ int gnu_write(const char *file, db_t *db) {
     g.prev[0] = 0;
     db_foreach(db, gnu_cb, &g);
     free(g.prev);
-    int rc = commit_tmp(f, tmp, file, 0);
+    int rc = fsl_commit_tmp(f, tmp, file, 0);
     free(tmp);
     return rc;
+}
+
+/* ----------------------------------------------- GNU locate reader + detection */
+static void flat_add(db_t *db, const char *path) {
+    dirrec_t *r = db_add(db);
+    r->path = xstrdup(path);
+}
+
+int gnu_read(const char *file, db_t *db) {
+    FILE *f = fopen(file, "rb");
+    if (!f) return -2;
+    buf_t b = {0};
+    static uint8_t tmp[1 << 16];
+    size_t n;
+    while ((n = fread(tmp, 1, sizeof tmp, f)) > 0) buf_put(&b, tmp, n);
+    fclose(f);
+    if (b.len < 10 || memcmp(b.p, "\0LOCATE02\0", 10)) { free(b.p); return 1; }
+    size_t p = 10;
+    char *cur = xmalloc(1); size_t cap = 1; cur[0] = 0;
+    long pre = 0;
+    while (p < b.len) {
+        int diff = (int8_t)b.p[p++];
+        if (diff == -128) {                                   /* 0x80: 16-bit big-endian offset follows */
+            if (p + 2 > b.len) break;
+            diff = (int16_t)((b.p[p] << 8) | b.p[p + 1]);
+            p += 2;
+        }
+        pre += diff;
+        const uint8_t *e = memchr(b.p + p, 0, b.len - p);
+        if (!e || pre < 0 || (size_t)pre > strlen(cur)) break;
+        size_t sl = (size_t)(e - (b.p + p));
+        if ((size_t)pre + sl + 1 > cap) { cap = ((size_t)pre + sl + 1) * 2; cur = xrealloc(cur, cap); }
+        memcpy(cur + pre, b.p + p, sl);
+        cur[pre + sl] = 0;
+        flat_add(db, cur);
+        p = (size_t)(e - b.p) + 1;
+    }
+    free(cur); free(b.p);
+    db->flat = 1;
+    return 0;
+}
+
+int db_read_any(const char *file, db_t *db, int *fmt) {
+    FILE *f = fopen(file, "rb");
+    if (!f) return -2;
+    uint8_t m[10] = {0};
+    size_t n = fread(m, 1, sizeof m, f);
+    fclose(f);
+    if (n >= 8 && !memcmp(m, "\0mlocate", 8)) { *fmt = FMT_MLOCATE; return mlocate_read(file, db); }
+    if (n >= 10 && !memcmp(m, "\0LOCATE02\0", 10)) { *fmt = FMT_GNU; return gnu_read(file, db); }
+    if (n >= 8 && !memcmp(m, "\0plocate", 8)) { *fmt = FMT_PLOCATE; return plocate_read(file, db); }
+    return 1;
 }

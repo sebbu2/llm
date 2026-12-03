@@ -22,7 +22,7 @@ static void usage(FILE *o) {
 "Usage:\n"
 "  fslocate [options] -d DEVICE[:MOUNTPOINT] ...    scan volumes / images\n"
 "  fslocate [options] -a [-t]                       scan every mounted local volume\n"
-"  fslocate -o DB -l | -S                           list all paths / print statistics\n"
+"  fslocate -o DB -l | -S                           list all paths / print statistics (any format)\n"
 "  fslocate -o DB [-s] [-i] [-A] [-W|-E|-F|-G|-P] [--] PATTERNS...   search\n"
 "\n"
 "Sources (read-only; NTFS, FAT/exFAT, ext2/3/4, Btrfs, XFS, HFS/HFS+ are parsed directly):\n"
@@ -34,12 +34,14 @@ static void usage(FILE *o) {
 "\n"
 "Database:\n"
 "  -o, --output FILE       database to create/update (default: fslocate.db)\n"
-"  -f, --format FMT        mlocate (default; plocate-build can convert it) or gnu (LOCATE02)\n"
+"  -f, --format FMT        mlocate (default), plocate (native plocate.db, needs a build with libzstd)\n"
+"                          or gnu (LOCATE02, cannot be updated in place)\n"
+"  -b, --block-size N      plocate format: paths per compressed block (default 32)\n"
 "  -n, --fresh             ignore the existing database instead of updating it\n"
 "  -x, --exclude PATH      leave PATH and everything below it out (repeatable)\n"
 "      --visibility        set mlocate's require-visibility flag\n"
-"  -S, --stats             print statistics of the database given with -o, in the format shown\n"
-"                          at the end of a scan (mlocate format only)\n"
+"  -S, --stats             print statistics of the database given with -o, in the format shown at the\n"
+"                          end of a scan; GNU/plocate files only know the number of entries\n"
 "\n"
 "Search (patterns are positional; they imply -s; several patterns are ORed):\n"
 "  -s, --search            search mode (without PATTERNS: list everything, like -l)\n"
@@ -145,7 +147,7 @@ static char **expand_bundles(int *argc, char **argv) {
 int main(int argc, char **argv) {
     argv = expand_bundles(&argc, argv);
     const char *out = "fslocate.db";
-    int gnu = 0, fresh = 0, autoscan = 0, list = 0, search = 0, stats = 0, icase = 0, all = 0, vis = 0;
+    int fmt = FMT_MLOCATE, block_size = 32, fresh = 0, autoscan = 0, list = 0, search = 0, stats = 0, icase = 0, all = 0, vis = 0;
     int pmode = PM_FIXED;
     char **excl = NULL; size_t nexcl = 0;
     char **pats = NULL; size_t npats = 0;
@@ -163,10 +165,12 @@ int main(int argc, char **argv) {
         else if (IS("-o", "--output")) out = ARG();
         else if (IS("-f", "--format")) {
             const char *f = ARG();
-            if (!strcmp(f, "gnu")) gnu = 1;
-            else if (!strcmp(f, "mlocate") || !strcmp(f, "plocate")) gnu = 0;
-            else die("unknown format '%s' (mlocate|gnu)", f);
+            if (!strcmp(f, "gnu")) fmt = FMT_GNU;
+            else if (!strcmp(f, "mlocate")) fmt = FMT_MLOCATE;
+            else if (!strcmp(f, "plocate")) fmt = FMT_PLOCATE;
+            else die("unknown format '%s' (mlocate|plocate|gnu)", f);
         }
+        else if (IS("-b", "--block-size")) { block_size = atoi(ARG()); if (block_size < 1) die("invalid block size"); }
         else if (IS("-n", "--fresh")) fresh = 1;
         else if (IS("-a", "--auto")) autoscan = 1;
         else if (IS("-t", "--walk-fallback")) g_fallback = 1;
@@ -190,16 +194,22 @@ int main(int argc, char **argv) {
     if (npats) search = 1;
     if (list || search || stats) {
         db_t db = {0};
-        int r = mlocate_read(out, &db);
+        int dfmt = FMT_MLOCATE;
+        int r = db_read_any(out, &db, &dfmt);
         if (r == -2) die("cannot open %s: %s", out, strerror(errno));
-        if (r) die("%s is not an mlocate-format database", out);
+        if (r == -3) die("%s is a plocate database but this build has no libzstd (see README)", out);
+        if (r == -1) die("%s is damaged", out);
+        if (r) die("%s is not a recognized database (mlocate, plocate or GNU locate)", out);
         if (stats) {
-            size_t dirs, files;
-            db_counts(&db, &dirs, &files);
-            printf("%s: %zu directories, %zu files (mlocate format)\n", out, dirs, files);
+            if (db.flat) printf("%s: %zu entries (%s format)\n", out, db.cnt, dfmt == FMT_GNU ? "GNU locate" : "plocate");
+            else {
+                size_t dirs, files;
+                db_counts(&db, &dirs, &files);
+                printf("%s: %zu directories, %zu files (mlocate format)\n", out, dirs, files);
+            }
             if (!list && !search) return 0;
         }
-        db_finalize(&db);
+        if (!db.flat) db_finalize(&db);
         pats_t *pt = search ? pats_new(pats, npats, pmode, icase, all) : NULL;
         search_t s = { pt, 0 };
         db_foreach(&db, print_cb, &s);
@@ -223,22 +233,27 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < nsrc; i++) (scan_one(&srcs[i], &db) == 0 ? ok++ : bad++);
     if (!ok) die("nothing could be scanned");
 
-    if (!fresh && !gnu) {
+    if (fmt == FMT_PLOCATE && !plocate_available()) die("this build has no libzstd, so -f plocate is unavailable (use -f mlocate and plocate-build)");
+    if (!fresh && fmt != FMT_GNU) {
         db_t old = {0};
-        int r = mlocate_read(out, &old);
-        if (r == 0) { VLOG("merging with existing %s (%zu directories)\n", out, old.cnt); db_merge_old(&db, &old); }
-        else if (r == 1) fsl_warn("%s exists but is not an mlocate database; it will be replaced", out);
+        int ofmt = FMT_MLOCATE;
+        int r = db_read_any(out, &old, &ofmt);
+        if (r == 0 && ofmt == FMT_GNU) fsl_warn("%s is in GNU format, which cannot be updated in place; it will be replaced", out);
+        else if (r == 0) { VLOG("merging with existing %s (%zu records)\n", out, old.cnt); db_merge_old(&db, &old); }
+        else if (r == 1 || r == -1) fsl_warn("%s exists but is not a readable database; it will be replaced", out);
+        else if (r == -3) fsl_warn("%s is a plocate database and this build has no libzstd; it will be replaced", out);
         db_free(&old);
     }
     if (nexcl) db_prune(&db, excl, nexcl);
     if (vis) db.require_visibility = 1;
     db_finalize(&db);
 
-    int rc = gnu ? gnu_write(out, &db) : mlocate_write(out, &db);
+    int rc = fmt == FMT_GNU ? gnu_write(out, &db) : fmt == FMT_PLOCATE ? plocate_write(out, &db, block_size) : mlocate_write(out, &db);
     if (rc) die("cannot write %s: %s", out, strerror(errno));
     size_t dirs, files;
     db_counts(&db, &dirs, &files);
-    fprintf(stderr, "%s: %zu directories, %zu files (%s format)%s\n", out, dirs, files,
-            gnu ? "GNU locate" : "mlocate", bad ? ", some sources failed" : "");
+    /* same line that -S prints for the finished file */
+    if (fmt == FMT_MLOCATE) fprintf(stderr, "%s: %zu directories, %zu files (mlocate format)%s\n", out, dirs, files, bad ? ", some sources failed" : "");
+    else fprintf(stderr, "%s: %zu entries (%s format)%s\n", out, dirs + files, fmt == FMT_GNU ? "GNU locate" : "plocate", bad ? ", some sources failed" : "");
     return bad ? 2 : 0;
 }
