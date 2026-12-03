@@ -2,17 +2,17 @@ import os
 import plistlib
 import shutil
 import sqlite3
+import tempfile
 import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-# Optional libraries for encrypted backups and iCloud access
 try:
-    from iOSbackup import iOSbackup
-    HAS_IOSBACKUP = True
+    from iphone_backup_decrypt import EncryptedBackup
+    HAS_DECRYPT_LIB = True
 except ImportError:
-    HAS_IOSBACKUP = False
+    HAS_DECRYPT_LIB = False
 
 try:
     from pyicloud import PyiCloudService
@@ -21,19 +21,79 @@ except ImportError:
     HAS_PYICLOUD = False
 
 
+class PasswordDialog(tk.Toplevel):
+    """Modal password prompt with show/hide toggle."""
+
+    def __init__(self, parent, title: str, prompt: str):
+        super().__init__(parent)
+        self.title(title)
+        self.resizable(False, False)
+        self.transient(parent)
+        self.grab_set()
+
+        self.password = None
+
+        ttk.Label(self, text=prompt, wraplength=380).pack(padx=15, pady=(15, 8), anchor="w")
+
+        self.pw_var = tk.StringVar()
+        entry = ttk.Entry(self, textvariable=self.pw_var, show="*", width=42)
+        entry.pack(padx=15, pady=4)
+        entry.focus_set()
+
+        self.show_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            self,
+            text="Show password",
+            variable=self.show_var,
+            command=lambda: entry.configure(show="" if self.show_var.get() else "*"),
+        ).pack(padx=15, pady=(2, 10), anchor="w")
+
+        btn_frame = ttk.Frame(self)
+        btn_frame.pack(padx=15, pady=(0, 15), fill=tk.X)
+
+        ttk.Button(btn_frame, text="Cancel", command=self._cancel).pack(side=tk.RIGHT, padx=(5, 0))
+        ttk.Button(btn_frame, text="Unlock Backup", command=self._submit).pack(side=tk.RIGHT)
+
+        self.bind("<Return>", lambda _e: self._submit())
+        self.bind("<Escape>", lambda _e: self._cancel())
+        self.wait_window(self)
+
+    def _submit(self):
+        self.password = self.pw_var.get()
+        self.destroy()
+
+    def _cancel(self):
+        self.password = None
+        self.destroy()
+
+
 class AppleBackupExplorer(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Windows Apple Devices & iTunes Backup Explorer")
-        self.geometry("1050x680")
+        self.geometry("1080x700")
 
         self.backups = []
         self.current_backup = None
-        self.encrypted_handler = None
-        self.file_records = []  # List of dicts: {fileID, domain, relativePath, size}
+        self.decrypted_backup = None
+        self.temp_dir = None
+        self.active_manifest_db = None
+        self.file_records = []
 
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
         self._build_ui()
         self.scan_local_backups()
+
+    def _cleanup_temp_session(self):
+        self.decrypted_backup = None
+        self.active_manifest_db = None
+        if self.temp_dir and os.path.exists(self.temp_dir):
+            shutil.rmtree(self.temp_dir, ignore_errors=True)
+        self.temp_dir = None
+
+    def _on_close(self):
+        self._cleanup_temp_session()
+        self.destroy()
 
     def _build_ui(self):
         notebook = ttk.Notebook(self)
@@ -43,7 +103,6 @@ class AppleBackupExplorer(tk.Tk):
         local_tab = ttk.Frame(notebook)
         notebook.add(local_tab, text="Local Backups (Apple Devices / iTunes)")
 
-        # Top bar: Detected paths & refresh
         top_frame = ttk.LabelFrame(local_tab, text="Detected Storage Locations & Backups")
         top_frame.pack(fill=tk.X, padx=5, pady=5)
 
@@ -57,7 +116,6 @@ class AppleBackupExplorer(tk.Tk):
         self.path_status_var = tk.StringVar(value="Scanning...")
         ttk.Label(btn_bar, textvariable=self.path_status_var, foreground="gray").pack(side=tk.RIGHT, padx=5)
 
-        # Backups list table
         cols = ("device", "ios", "date", "encrypted", "source", "udid")
         self.backup_tree = ttk.Treeview(top_frame, columns=cols, show="headings", height=5)
         self.backup_tree.heading("device", text="Device Name")
@@ -69,14 +127,13 @@ class AppleBackupExplorer(tk.Tk):
 
         self.backup_tree.column("device", width=180)
         self.backup_tree.column("ios", width=90)
-        self.backup_tree.column("date", width=150)
-        self.backup_tree.column("encrypted", width=80)
-        self.backup_tree.column("source", width=180)
-        self.backup_tree.column("udid", width=260)
+        self.backup_tree.column("date", width=155)
+        self.backup_tree.column("encrypted", width=85)
+        self.backup_tree.column("source", width=190)
+        self.backup_tree.column("udid", width=270)
         self.backup_tree.pack(fill=tk.X, padx=5, pady=5)
         self.backup_tree.bind("<<TreeviewSelect>>", self.on_backup_selected)
 
-        # Bottom section: File browser & extraction
         browser_frame = ttk.LabelFrame(local_tab, text="Backup Contents Browser")
         browser_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
 
@@ -98,8 +155,8 @@ class AppleBackupExplorer(tk.Tk):
         self.file_tree.heading("path", text="Relative File Path")
         self.file_tree.heading("file_id", text="Hashed Storage ID")
 
-        self.file_tree.column("domain", width=240)
-        self.file_tree.column("path", width=500)
+        self.file_tree.column("domain", width=250)
+        self.file_tree.column("path", width=520)
         self.file_tree.column("file_id", width=240)
 
         scrollbar = ttk.Scrollbar(browser_frame, orient=tk.VERTICAL, command=self.file_tree.yview)
@@ -119,8 +176,8 @@ class AppleBackupExplorer(tk.Tk):
                 "Note: Apple does not expose raw iOS device backup archives via iCloud Web APIs, "
                 "but you can sign in to view your iCloud-backed devices and browse/download iCloud Drive files."
             ),
-            wraplength=950,
-            foreground="#333"
+            wraplength=980,
+            foreground="#333",
         )
         info.pack(fill=tk.X, padx=10, pady=8)
 
@@ -150,17 +207,13 @@ class AppleBackupExplorer(tk.Tk):
 
     def scan_local_backups(self):
         self.backups.clear()
-        for item in self.backup_tree.get_children():
-            self.backup_tree.delete(item)
-
         found_dirs = []
         for source_label, base_path in self.get_default_windows_paths():
             if base_path.exists():
                 found_dirs.append(str(base_path))
                 for entry in base_path.iterdir():
                     if entry.is_dir() and (entry / "Info.plist").exists():
-                        meta = self._parse_backup_metadata(entry, source_label)
-                        self.backups.append(meta)
+                        self.backups.append(self._parse_backup_metadata(entry, source_label))
 
         self.path_status_var.set(
             f"Active paths: {', '.join(found_dirs)}" if found_dirs else "No default backup folders found."
@@ -180,6 +233,16 @@ class AppleBackupExplorer(tk.Tk):
                     self.backups.append(self._parse_backup_metadata(entry, "Custom Folder"))
         self._populate_backup_table()
 
+    def _is_sqlite_encrypted(self, manifest_db_path: Path) -> bool:
+        if not manifest_db_path.exists():
+            return False
+        try:
+            with open(manifest_db_path, "rb") as f:
+                header = f.read(16)
+            return header != b"SQLite format 3\x00"
+        except Exception:
+            return False
+
     def _parse_backup_metadata(self, folder_path: Path, source_label: str) -> dict:
         info_data = {}
         manifest_data = {}
@@ -197,14 +260,22 @@ class AppleBackupExplorer(tk.Tk):
             except Exception:
                 pass
 
+        is_encrypted = bool(manifest_data.get("IsEncrypted", False)) or self._is_sqlite_encrypted(
+            folder_path / "Manifest.db"
+        )
+
         last_date = info_data.get("Last Backup Date")
-        date_str = last_date.strftime("%Y-%m-%d %H:%M:%S") if hasattr(last_date, "strftime") else str(last_date or "Unknown")
+        date_str = (
+            last_date.strftime("%Y-%m-%d %H:%M:%S")
+            if hasattr(last_date, "strftime")
+            else str(last_date or "Unknown")
+        )
 
         return {
             "device": info_data.get("Device Name", "Unknown Device"),
             "ios": info_data.get("Product Version", "Unknown"),
             "date": date_str,
-            "encrypted": bool(manifest_data.get("IsEncrypted", False)),
+            "encrypted": is_encrypted,
             "source": source_label,
             "udid": folder_path.name,
             "path": folder_path,
@@ -222,7 +293,7 @@ class AppleBackupExplorer(tk.Tk):
                     b["device"],
                     b["ios"],
                     b["date"],
-                    "Yes" if b["encrypted"] else "No",
+                    "Yes (Locked)" if b["encrypted"] else "No",
                     b["source"],
                     b["udid"],
                 ),
@@ -236,63 +307,88 @@ class AppleBackupExplorer(tk.Tk):
         backup = self.backups[int(sel[0])]
         os.startfile(str(backup["path"]))
 
+    def _unlock_encrypted_backup(self, backup: dict) -> bool:
+        if not HAS_DECRYPT_LIB:
+            messagebox.showwarning(
+                "Missing Library",
+                "This backup is encrypted.\nInstall 'iphone-backup-decrypt' first:\n\npip install iphone-backup-decrypt",
+            )
+            return False
+
+        self.temp_dir = tempfile.mkdtemp(prefix="ios_backup_")
+        decrypted_manifest_path = Path(self.temp_dir) / "Manifest.db"
+
+        while True:
+            dlg = PasswordDialog(
+                self,
+                title="Encrypted Backup Password",
+                prompt=(
+                    f"Backup for '{backup['device']}' (iOS {backup['ios']}) is encrypted.\n"
+                    "Enter your backup password to decrypt Manifest.db and files:"
+                ),
+            )
+            if dlg.password is None:
+                self._cleanup_temp_session()
+                return False
+
+            if not dlg.password:
+                messagebox.showwarning("Password Required", "Please enter a non-empty backup password.")
+                continue
+
+            try:
+                enc = EncryptedBackup(backup_directory=str(backup["path"]), passphrase=dlg.password)
+                enc.save_manifest_file(str(decrypted_manifest_path))
+                if not decrypted_manifest_path.exists():
+                    raise RuntimeError("Failed to write decrypted Manifest.db.")
+                self.decrypted_backup = enc
+                self.active_manifest_db = decrypted_manifest_path
+                return True
+            except Exception as e:
+                retry = messagebox.askretrycancel(
+                    "Unlock Failed",
+                    f"Could not decrypt backup (incorrect password or unsupported format):\n{e}",
+                )
+                if not retry:
+                    self._cleanup_temp_session()
+                    return False
+
     def on_backup_selected(self, _event):
         sel = self.backup_tree.selection()
         if not sel:
             return
         backup = self.backups[int(sel[0])]
-        self.current_backup = backup
-        self.encrypted_handler = None
+
+        self._cleanup_temp_session()
+        self.current_backup = None
         self.file_records.clear()
+        self.filter_files()
 
         if backup["encrypted"]:
-            if not HAS_IOSBACKUP:
-                messagebox.showwarning(
-                    "Encrypted Backup",
-                    "This backup is encrypted. Install 'iOSbackup' (`pip install iOSbackup`) to decrypt and browse it."
-                )
-                return
-            pw = simpledialog.askstring("Backup Password", f"Enter encryption password for {backup['device']}:", show="*")
-            if not pw:
-                return
-            try:
-                self.encrypted_handler = iOSbackup(
-                    udid=backup["udid"],
-                    cleartextpassword=pw,
-                    backuproot=str(backup["path"].parent),
-                )
-                raw_files = self.encrypted_handler.getBackupFilesList()
-                for f in raw_files:
-                    self.file_records.append({
-                        "fileID": f.get("fileID", ""),
-                        "domain": f.get("domain", ""),
-                        "relativePath": f.get("relativePath", ""),
-                    })
-            except Exception as e:
-                messagebox.showerror("Decryption Error", f"Failed to unlock backup:\n{e}")
+            if not self._unlock_encrypted_backup(backup):
                 return
         else:
             manifest_db = backup["path"] / "Manifest.db"
             if not manifest_db.exists():
                 messagebox.showerror("Missing Manifest", "Manifest.db not found in this backup folder.")
                 return
-            try:
-                conn = sqlite3.connect(str(manifest_db))
-                cur = conn.cursor()
-                # flags == 1 denotes actual files (2 = directories, 4 = symlinks)
-                cur.execute("SELECT fileID, domain, relativePath FROM Files WHERE flags = 1")
-                for file_id, domain, rel_path in cur.fetchall():
-                    self.file_records.append({
-                        "fileID": file_id,
-                        "domain": domain,
-                        "relativePath": rel_path,
-                    })
-                conn.close()
-            except Exception as e:
-                messagebox.showerror("SQLite Error", f"Could not read Manifest.db:\n{e}")
-                return
+            self.active_manifest_db = manifest_db
 
-        self.filter_files()
+        try:
+            conn = sqlite3.connect(str(self.active_manifest_db))
+            cur = conn.cursor()
+            cur.execute("SELECT fileID, domain, relativePath FROM Files WHERE flags = 1")
+            for file_id, domain, rel_path in cur.fetchall():
+                self.file_records.append({
+                    "fileID": file_id,
+                    "domain": domain or "",
+                    "relativePath": rel_path or "",
+                })
+            conn.close()
+            self.current_backup = backup
+            self.filter_files()
+        except Exception as e:
+            self._cleanup_temp_session()
+            messagebox.showerror("Manifest Error", f"Could not read Manifest.db:\n{e}")
 
     def filter_files(self):
         query = self.search_var.get().lower().strip()
@@ -309,7 +405,7 @@ class AppleBackupExplorer(tk.Tk):
                     values=(rec["domain"], rec["relativePath"], rec["fileID"]),
                 )
                 matched += 1
-                if matched >= 5000:  # Cap UI rows for responsiveness; search narrows further
+                if matched >= 5000:
                     break
 
         total = len(self.file_records)
@@ -333,21 +429,18 @@ class AppleBackupExplorer(tk.Tk):
             return
 
         try:
-            if self.current_backup["encrypted"] and self.encrypted_handler:
-                res = self.encrypted_handler.getFileDecryptedCopy(
-                    relativePath=rec["relativePath"],
-                    domain=rec["domain"],
-                    targetFolder=str(Path(dest_path).parent),
-                    targetName=Path(dest_path).name,
+            if self.current_backup["encrypted"] and self.decrypted_backup:
+                self.decrypted_backup.extract_file(
+                    relative_path=rec["relativePath"],
+                    domain=rec["domain"] or None,
+                    output_filename=dest_path,
                 )
-                if not res:
-                    raise RuntimeError("Decryption returned empty result.")
+                if not Path(dest_path).exists():
+                    raise RuntimeError("Decrypted output file was not created.")
             else:
                 file_id = rec["fileID"]
-                # Modern iOS backups shard files into 2-char hex subdirectories
                 src_file = self.current_backup["path"] / file_id[:2] / file_id
                 if not src_file.exists():
-                    # Fallback for flat backup structures
                     src_file = self.current_backup["path"] / file_id
                 if not src_file.exists():
                     raise FileNotFoundError(f"Physical backup blob missing: {src_file}")
@@ -392,7 +485,9 @@ class AppleBackupExplorer(tk.Tk):
                 self._log_icloud("\n=== Linked iCloud Devices ===")
                 for dev in api.devices:
                     status = dev.status()
-                    self._log_icloud(f"- {status.get('name')} ({status.get('deviceDisplayName')}) | Battery: {status.get('batteryLevel')}")
+                    self._log_icloud(
+                        f"- {status.get('name')} ({status.get('deviceDisplayName')}) | Battery: {status.get('batteryLevel')}"
+                    )
 
                 self._log_icloud("\n=== iCloud Drive Root Items ===")
                 for item in api.drive.dir():
