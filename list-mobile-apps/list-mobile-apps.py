@@ -718,7 +718,7 @@ def parse_pymobiledevice3_apps(text: str) -> list[dict[str, Any]]:
 def lookup_itunes_batch(
     bundle_ids: list[str],
     country: str = "fr",
-    batch_size: int = 100,
+    batch_size: int = 50,
     verbosity: int = 0,
 ) -> dict[str, dict[str, Any]]:
     """Query Apple iTunes Lookup API in batches by bundleId."""
@@ -728,21 +728,25 @@ def lookup_itunes_batch(
         query = urllib.parse.urlencode({"id": ",".join(chunk), "country": country})
         url = f"https://itunes.apple.com/lookup?{query}"
         log_verbose(verbosity, f"[HTTP GET] {url}", min_level=1)
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+        )
         try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with urllib.request.urlopen(req, timeout=20) as resp:
                 raw_body = resp.read()
                 decoded = decode_bytes(raw_body)
                 if verbosity >= 2:
                     log_verbose(verbosity, f"[HTTP {resp.status}] {decoded[:2000]}", min_level=2)
                 payload = json.loads(decoded)
-                for item in payload.get("results", []):
+                items = payload.get("results", [])
+                log_verbose(verbosity, f"[ITUNES] batch={len(chunk)} matched={len(items)}", min_level=1)
+                for item in items:
                     bid = item.get("bundleId")
                     if bid:
-                        results_by_bid[bid] = item
+                        results_by_bid[str(bid).lower()] = item
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-            if verbosity >= 2:
-                log_verbose(verbosity, f"[HTTP ERR] {exc}", min_level=2)
+            log_verbose(verbosity, f"[HTTP ERR] {exc}", min_level=1)
             continue
     return results_by_bid
 
@@ -794,7 +798,7 @@ def collect_ios(
     records: list[AppRecord] = []
     for item in raw_items:
         bid = item["bundle_id"]
-        store = itunes_map.get(bid, {})
+        store = itunes_map.get(bid.lower(), {})
         track_id = store.get("trackId")
         file_size = store.get("fileSizeBytes")
         size_bytes = int(file_size) if str(file_size).isdigit() else None
