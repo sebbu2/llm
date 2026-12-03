@@ -828,90 +828,207 @@ def find_manual_trans_file(root: Path, data_dir: Path | None = None) -> Path | N
     return None
 
 
+import unicodedata
+
+_CHARSET_FALLBACKS: tuple[str, ...] = (
+    "utf-8-sig",
+    "utf-8",
+    "utf-16",
+    "utf-16-le",
+    "utf-16-be",
+    "cp932",
+    "shift_jis",
+    "euc-jp",
+    "cp1252",
+    "latin-1",
+)
+
+
+def _repair_mojibake(text: str) -> list[str]:
+    """Generate candidate strings if text suffered encoding/charset drift or replacement chars."""
+    candidates: list[str] = [text]
+    if "\ufffd" in text or "\u00c3" in text or "\u00e3" in text:
+        for src_enc in ("cp932", "shift_jis", "cp1252", "latin-1"):
+            try:
+                raw_b = text.encode(src_enc)
+                for dst_enc in ("utf-8", "cp932", "shift_jis", "utf-16-le"):
+                    try:
+                        decoded = raw_b.decode(dst_enc)
+                        if decoded and decoded not in candidates:
+                            candidates.append(decoded)
+                    except Exception:
+                        continue
+            except Exception:
+                continue
+    return candidates
+
+
 def _norm_trans_key(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+    s = text.replace("\r\n", "\n").replace("\r", "\n")
+    return unicodedata.normalize("NFC", s)
+
+
+def _norm_compat_key(text: str) -> str:
+    s = text.replace("\r\n", "\n").replace("\r", "\n")
+    return unicodedata.normalize("NFKC", s)
+
+
+def _decode_translation_file(path: Path) -> tuple[Any | None, str | None]:
+    raw_bytes = path.read_bytes()
+    for enc in _CHARSET_FALLBACKS:
+        try:
+            text = raw_bytes.decode(enc)
+            parsed = json.loads(text)
+            if isinstance(parsed, (dict, list)):
+                return parsed, enc
+        except Exception:
+            continue
+
+    # Last-resort lossy UTF-8 decode so non-standard or partially corrupted files still load
+    try:
+        lossy_text = raw_bytes.decode("utf-8", errors="replace")
+        parsed = json.loads(lossy_text)
+        if isinstance(parsed, (dict, list)):
+            return parsed, "utf-8(replace)"
+    except Exception:
+        pass
+    return None, None
 
 
 def load_manual_translations(root: Path, data_dir: Path | None = None) -> tuple[dict[str, str], Path | None]:
-    """Load non-empty string translations from ManualTransFile.json (handles UTF-8 BOM, CRLF/LF, and multi-line splits)."""
+    """Load non-empty string translations from ManualTransFile.json with charset detection and Unicode normalization."""
     path = find_manual_trans_file(root, data_dir)
     if path is None:
         return {}, None
-    raw = None
-    for enc in ("utf-8-sig", "utf-8", "utf-16"):
-        try:
-            raw = json.loads(path.read_text(encoding=enc))
-            break
-        except Exception:
-            continue
-    if not isinstance(raw, dict):
+
+    raw, detected_enc = _decode_translation_file(path)
+    if raw is None:
         return {}, path
 
+    # Optionally re-normalize file to clean UTF-8 without BOM if it came from a non-UTF-8/BOM encoding
+    if detected_enc and detected_enc not in ("utf-8",) and not detected_enc.endswith("(replace)"):
+        try:
+            normalized_json = json.dumps(raw, ensure_ascii=False, indent=2)
+            path.write_text(normalized_json + "\n", encoding="utf-8")
+        except Exception:
+            pass
+
     mapping: dict[str, str] = {}
-    for k, v in raw.items():
+
+    def _index_pair(src_key: str, dst_val: str) -> None:
+        for k_var in _repair_mojibake(src_key):
+            nk = _norm_trans_key(k_var)
+            ck = _norm_compat_key(k_var)
+            nv = _norm_trans_key(dst_val)
+            mapping.setdefault(k_var, dst_val)
+            mapping.setdefault(nk, nv)
+            mapping.setdefault(ck, nv)
+            mapping.setdefault(nk.strip(), nv.strip())
+            mapping.setdefault(ck.strip(), nv.strip())
+
+            if "\n" in nk and "\n" in nv:
+                k_lines = nk.split("\n")
+                v_lines = nv.split("\n")
+                if len(k_lines) == len(v_lines):
+                    for kl, vl in zip(k_lines, v_lines):
+                        kl_s = kl.strip()
+                        vl_s = vl.strip()
+                        if kl_s and vl_s and kl_s != vl_s:
+                            mapping.setdefault(kl, vl)
+                            mapping.setdefault(kl_s, vl_s)
+                            mapping.setdefault(_norm_compat_key(kl), vl)
+                            mapping.setdefault(_norm_compat_key(kl_s), vl_s)
+
+    def _extract_val_str(v: Any) -> str | None:
+        if isinstance(v, str):
+            return v
+        if isinstance(v, list) and v:
+            for elem in v:
+                s = _extract_val_str(elem)
+                if s and s.strip():
+                    return s
+            return None
+        if isinstance(v, dict):
+            for subk in ("translation", "text", "en", "target", "value", "trans", "dst"):
+                if isinstance(v.get(subk), str) and v[subk].strip():
+                    return v[subk]
+        return None
+
+    if isinstance(raw, dict):
+        items_iter = list(raw.items())
+    elif isinstance(raw, list):
+        items_iter = []
+        for entry in raw:
+            if isinstance(entry, dict):
+                k_cand = entry.get("key") or entry.get("source") or entry.get("src") or entry.get("original") or entry.get("jp")
+                v_cand = _extract_val_str(entry)
+                if isinstance(k_cand, str) and isinstance(v_cand, str):
+                    items_iter.append((k_cand, v_cand))
+            elif isinstance(entry, (list, tuple)) and len(entry) >= 2 and isinstance(entry[0], str):
+                items_iter.append((entry[0], entry[1]))
+    else:
+        items_iter = []
+
+    for k, v in items_iter:
         if not isinstance(k, str):
             continue
-        val_str: str | None = None
-        if isinstance(v, str):
-            val_str = v
-        elif isinstance(v, dict):
-            # Support Translator++ / structured entries if present
-            for subk in ("translation", "text", "en", "target", "value"):
-                if isinstance(v.get(subk), str) and v[subk].strip():
-                    val_str = v[subk]
-                    break
+        val_str = _extract_val_str(v)
         if not val_str or not val_str.strip() or val_str == k:
             continue
+        _index_pair(k, val_str)
 
-        nk = _norm_trans_key(k)
-        nv = _norm_trans_key(val_str)
-        mapping[k] = val_str
-        mapping.setdefault(nk, nv)
-
-        # Also index line-by-line pairs when a multi-line block has matching line counts
-        if "\n" in nk and "\n" in nv:
-            k_lines = nk.split("\n")
-            v_lines = nv.split("\n")
-            if len(k_lines) == len(v_lines):
-                for kl, vl in zip(k_lines, v_lines):
-                    kl_s = kl.strip()
-                    vl_s = vl.strip()
-                    if kl_s and vl_s and kl_s != vl_s:
-                        mapping.setdefault(kl, vl)
-                        mapping.setdefault(kl_s, vl_s)
     return mapping, path
 
 
 def _tr_str(val: Any, trans: dict[str, str]) -> Any:
     if not isinstance(val, str) or not val or not trans:
         return val
-    if val in trans:
-        return trans[val]
-    norm = _norm_trans_key(val)
-    if norm in trans:
-        return trans[norm]
-    stripped = norm.strip()
-    if stripped in trans:
-        lead = val[: len(val) - len(val.lstrip())]
-        trail = val[len(val.rstrip()) :]
-        return f"{lead}{trans[stripped]}{trail}"
-    if "\n" in norm:
-        lines = norm.split("\n")
-        changed = False
-        out_lines: list[str] = []
-        for line in lines:
-            if line in trans:
-                out_lines.append(trans[line])
-                changed = True
-            elif line.strip() in trans:
-                lead = line[: len(line) - len(line.lstrip())]
-                trail = line[len(line.rstrip()) :]
-                out_lines.append(f"{lead}{trans[line.strip()]}{trail}")
-                changed = True
-            else:
-                out_lines.append(line)
-        if changed:
-            return "\n".join(out_lines)
+
+    for candidate in _repair_mojibake(val):
+        if candidate in trans:
+            return trans[candidate]
+        norm = _norm_trans_key(candidate)
+        if norm in trans:
+            return trans[norm]
+        compat = _norm_compat_key(candidate)
+        if compat in trans:
+            return trans[compat]
+        stripped = norm.strip()
+        if stripped in trans:
+            lead = candidate[: len(candidate) - len(candidate.lstrip())]
+            trail = candidate[len(candidate.rstrip()) :]
+            return f"{lead}{trans[stripped]}{trail}"
+        c_stripped = compat.strip()
+        if c_stripped in trans:
+            lead = candidate[: len(candidate) - len(candidate.lstrip())]
+            trail = candidate[len(candidate.rstrip()) :]
+            return f"{lead}{trans[c_stripped]}{trail}"
+        if "\n" in norm:
+            lines = norm.split("\n")
+            changed = False
+            out_lines: list[str] = []
+            for line in lines:
+                line_c = _norm_compat_key(line)
+                if line in trans:
+                    out_lines.append(trans[line])
+                    changed = True
+                elif line_c in trans:
+                    out_lines.append(trans[line_c])
+                    changed = True
+                elif line.strip() in trans:
+                    lead = line[: len(line) - len(line.lstrip())]
+                    trail = line[len(line.rstrip()) :]
+                    out_lines.append(f"{lead}{trans[line.strip()]}{trail}")
+                    changed = True
+                elif line_c.strip() in trans:
+                    lead = line[: len(line) - len(line.lstrip())]
+                    trail = line[len(line.rstrip()) :]
+                    out_lines.append(f"{lead}{trans[line_c.strip()]}{trail}")
+                    changed = True
+                else:
+                    out_lines.append(line)
+            if changed:
+                return "\n".join(out_lines)
     return val
 
 

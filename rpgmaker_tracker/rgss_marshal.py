@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
+import unicodedata
 import zlib
 
 
@@ -36,7 +37,7 @@ def _normalize_py_marshal(obj: Any, active_stack: set[int] | None = None) -> Any
     if obj is None or isinstance(obj, (bool, int, float, str)):
         return obj
     if isinstance(obj, bytes):
-        return obj.decode("utf-8", errors="replace")
+        return unicodedata.normalize("NFC", obj.decode("utf-8", errors="replace"))
     if isinstance(obj, (list, tuple)):
         return [_normalize_py_marshal(x, active_stack) for x in obj]
     if isinstance(obj, dict):
@@ -57,7 +58,6 @@ def _normalize_py_marshal(obj: Any, active_stack: set[int] | None = None) -> Any
     active_stack.add(oid)
     try:
         cls_name = str(getattr(obj, "ruby_class_name", None) or getattr(obj, "class_name", None) or "")
-        # Handle rubymarshal UserDefined (e.g., Table, Tone, Color)
         raw_ud = getattr(obj, "data", None)
         if cls_name and isinstance(raw_ud, (bytes, bytearray)):
             return _decode_user_defined(cls_name, bytes(raw_ud))
@@ -115,8 +115,6 @@ def _merge_marshal_dumps(dumps: list[Any]) -> Any:
 def _load_all_streams_rubymarshal(raw: bytes) -> list[Any]:
     import rubymarshal.reader as rm_reader  # type: ignore
 
-    # Count top-level/candidate Marshal 4.8 headers; if rubymarshal fails mid-way,
-    # fall back to Ruby so partial dumps do not mask complete multi-dump decoding.
     hdr = bytes([4, 8])
     hdr_offsets: list[int] = []
     search_from = 0
