@@ -132,7 +132,7 @@ def cache_key(platform: str, app_identifier: str) -> str:
 
 
 def load_names_cache(path: Path) -> dict[str, dict[str, Any]]:
-    """Load cached platform/original_name/localized_name/app_id/app_identifier entries."""
+    """Load cached app metadata including store_link and size_bytes."""
     if not path.exists():
         return {}
     try:
@@ -153,12 +153,16 @@ def load_names_cache(path: Path) -> dict[str, dict[str, Any]]:
             continue
         plat = item.get("platform")
         ident = item.get("app_identifier")
+        raw_size = item.get("size_bytes")
+        size_val = int(raw_size) if raw_size is not None and str(raw_size).isdigit() else None
         if plat and ident:
             entries[cache_key(str(plat), str(ident))] = {
                 "platform": str(plat),
                 "original_name": item.get("original_name"),
                 "localized_name": item.get("localized_name"),
                 "app_id": item.get("app_id"),
+                "store_link": item.get("store_link"),
+                "size_bytes": size_val,
                 "app_identifier": str(ident),
                 "locale": item.get("locale"),
             }
@@ -166,7 +170,7 @@ def load_names_cache(path: Path) -> dict[str, dict[str, Any]]:
 
 
 def save_names_cache(path: Path, cache: dict[str, dict[str, Any]]) -> None:
-    """Write cached name/ID entries sorted by key."""
+    """Write cached entries sorted by key."""
     ordered = [cache[k] for k in sorted(cache.keys())]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(ordered, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -178,7 +182,7 @@ def update_names_cache_from_records(
     locale: str,
     force_names: bool,
 ) -> None:
-    """Update cache from collected records without clobbering existing names unless forced."""
+    """Update cache from collected records while preserving known fields."""
     for r in records:
         key = cache_key(r.platform, r.app_identifier)
         existing = cache.get(key)
@@ -188,6 +192,8 @@ def update_names_cache_from_records(
                 "original_name": existing.get("original_name") or r.original_name,
                 "localized_name": existing.get("localized_name") or r.localized_name,
                 "app_id": existing.get("app_id") or r.app_id,
+                "store_link": existing.get("store_link") or r.store_link,
+                "size_bytes": existing.get("size_bytes") if existing.get("size_bytes") is not None else r.size_bytes,
                 "app_identifier": r.app_identifier,
                 "locale": existing.get("locale") or locale,
             }
@@ -197,6 +203,8 @@ def update_names_cache_from_records(
                 "original_name": r.original_name,
                 "localized_name": r.localized_name,
                 "app_id": r.app_id,
+                "store_link": r.store_link,
+                "size_bytes": r.size_bytes,
                 "app_identifier": r.app_identifier,
                 "locale": locale,
             }
@@ -206,7 +214,7 @@ def apply_names_cache_to_records(
     records: list[AppRecord],
     cache: dict[str, dict[str, Any]],
 ) -> None:
-    """Populate original_name, localized_name, and app_id from cache when available."""
+    """Populate fields from cache when available."""
     for r in records:
         entry = cache.get(cache_key(r.platform, r.app_identifier))
         if not entry:
@@ -217,6 +225,10 @@ def apply_names_cache_to_records(
             r.localized_name = entry.get("localized_name")
         if entry.get("app_id") is not None and r.app_id is None:
             r.app_id = entry.get("app_id")
+        if entry.get("store_link") is not None and r.store_link is None:
+            r.store_link = entry.get("store_link")
+        if entry.get("size_bytes") is not None and r.size_bytes is None:
+            r.size_bytes = entry.get("size_bytes")
 
 
 # ---------------------------------------------------------------------------
@@ -715,39 +727,73 @@ def parse_pymobiledevice3_apps(text: str) -> list[dict[str, Any]]:
     return parse_ideviceinstaller_list(stripped)
 
 
+def _query_itunes_lookup(params: dict[str, str], verbosity: int = 0) -> list[dict[str, Any]]:
+    query = urllib.parse.urlencode(params)
+    url = f"https://itunes.apple.com/lookup?{query}"
+    log_verbose(verbosity, f"[HTTP GET] {url}", min_level=1)
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        raw_body = resp.read()
+        decoded = decode_bytes(raw_body)
+        if verbosity >= 2:
+            log_verbose(verbosity, f"[HTTP {resp.status}] {decoded[:2000]}", min_level=2)
+        payload = json.loads(decoded)
+        items = payload.get("results", [])
+        return [item for item in items if isinstance(item, dict)]
+
+
 def lookup_itunes_batch(
     bundle_ids: list[str],
     country: str = "fr",
-    batch_size: int = 50,
+    batch_size: int = 25,
     verbosity: int = 0,
 ) -> dict[str, dict[str, Any]]:
-    """Query Apple iTunes Lookup API in batches by bundleId."""
+    """Query Apple iTunes Lookup API by bundleId (with fallback without country)."""
     results_by_bid: dict[str, dict[str, Any]] = {}
+    remaining: list[str] = []
+
     for i in range(0, len(bundle_ids), batch_size):
         chunk = bundle_ids[i : i + batch_size]
-        query = urllib.parse.urlencode({"id": ",".join(chunk), "country": country})
-        url = f"https://itunes.apple.com/lookup?{query}"
-        log_verbose(verbosity, f"[HTTP GET] {url}", min_level=1)
-        req = urllib.request.Request(
-            url,
-            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
-        )
         try:
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                raw_body = resp.read()
-                decoded = decode_bytes(raw_body)
-                if verbosity >= 2:
-                    log_verbose(verbosity, f"[HTTP {resp.status}] {decoded[:2000]}", min_level=2)
-                payload = json.loads(decoded)
-                items = payload.get("results", [])
-                log_verbose(verbosity, f"[ITUNES] batch={len(chunk)} matched={len(items)}", min_level=1)
-                for item in items:
-                    bid = item.get("bundleId")
-                    if bid:
-                        results_by_bid[str(bid).lower()] = item
+            items = _query_itunes_lookup(
+                {"bundleId": ",".join(chunk), "country": country, "entity": "software"},
+                verbosity=verbosity,
+            )
+            log_verbose(verbosity, f"[ITUNES] batch={len(chunk)} country={country} matched={len(items)}", min_level=1)
+            matched_in_chunk: set[str] = set()
+            for item in items:
+                bid = item.get("bundleId")
+                if bid:
+                    key = str(bid).lower()
+                    results_by_bid[key] = item
+                    matched_in_chunk.add(key)
+            for bid in chunk:
+                if bid.lower() not in matched_in_chunk:
+                    remaining.append(bid)
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
             log_verbose(verbosity, f"[HTTP ERR] {exc}", min_level=1)
+            remaining.extend(chunk)
+
+    # Fallback lookup without country for unmatched or errored bundle IDs
+    for bid in remaining:
+        if bid.lower() in results_by_bid:
             continue
+        try:
+            items = _query_itunes_lookup(
+                {"bundleId": bid, "entity": "software"},
+                verbosity=verbosity,
+            )
+            for item in items:
+                item_bid = item.get("bundleId")
+                if item_bid and str(item_bid).lower() == bid.lower():
+                    results_by_bid[bid.lower()] = item
+                    break
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            log_verbose(verbosity, f"[HTTP ERR fallback {bid}] {exc}", min_level=1)
+
     return results_by_bid
 
 
@@ -770,7 +816,7 @@ def collect_ios(
     elif pymobile_out is not None:
         raw_items.extend(parse_pymobiledevice3_apps(read_text_file(pymobile_out)))
     else:
-        rc, out, _ = run_cmd([ideviceinstaller_path, "-l"], verbosity=verbosity)
+        rc, out, _ = run_cmd([ideviceinstaller_path, "list"], verbosity=verbosity)
         if rc == 0 and out.strip():
             raw_items.extend(parse_ideviceinstaller_list(out))
         else:
@@ -785,7 +831,17 @@ def collect_ios(
         if not bid:
             continue
         cached = cache_ref.get(cache_key("ios", bid))
-        if force_names or not cached or not cached.get("app_id") or not cached.get("original_name"):
+        missing_store_fields = (
+            bool(cached and cached.get("app_id"))
+            and (not cached.get("store_link") or cached.get("size_bytes") is None)
+        )
+        if (
+            force_names
+            or not cached
+            or not cached.get("app_id")
+            or not cached.get("original_name")
+            or missing_store_fields
+        ):
             bundle_ids_to_lookup.append(bid)
 
     unique_lookup_ids = sorted(set(bundle_ids_to_lookup))
@@ -798,24 +854,34 @@ def collect_ios(
     records: list[AppRecord] = []
     for item in raw_items:
         bid = item["bundle_id"]
+        cached = cache_ref.get(cache_key("ios", bid), {})
         store = itunes_map.get(bid.lower(), {})
-        track_id = store.get("trackId")
+
+        raw_track_id = store.get("trackId")
+        app_id = str(raw_track_id) if raw_track_id is not None else cached.get("app_id")
+
         file_size = store.get("fileSizeBytes")
-        size_bytes = int(file_size) if str(file_size).isdigit() else None
+        if str(file_size).isdigit():
+            size_bytes: int | None = int(file_size)
+        else:
+            cached_size = cached.get("size_bytes")
+            size_bytes = int(cached_size) if str(cached_size).isdigit() else None
+
+        store_link = store.get("trackViewUrl") or cached.get("store_link")
         store_name = store.get("trackName")
-        localized_name = item.get("display_name") or store_name
-        original_name = store_name or item.get("display_name")
+        localized_name = item.get("display_name") or store_name or cached.get("localized_name")
+        original_name = store_name or item.get("display_name") or cached.get("original_name")
 
         records.append(
             AppRecord(
                 platform="ios",
                 app_identifier=bid,
-                app_id=str(track_id) if track_id is not None else None,
+                app_id=app_id,
                 original_name=original_name,
                 localized_name=localized_name,
                 version=item.get("version") or store.get("version"),
                 size_bytes=size_bytes,
-                store_link=store.get("trackViewUrl"),
+                store_link=store_link,
                 installer="com.apple.AppStore",
                 install_source=classify_installer(None, platform="ios"),
                 extra={"artist_name": store.get("artistName")},

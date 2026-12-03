@@ -35,3 +35,27 @@ Verification: application-label: lines print directly in the shell without pulli
 
 
 
+python "D:\\Share\\htdocs\\llm\\list-mobile-apps\\list-mobile-apps.py" --run-android --remote-aapt2 /data/local/tmp/aapt2 --locale fr
+
+
+
+ios:
+
+
+
+get-StartApps | Where-Object {$\_.Name -like "*Appareils Apple*"}
+Start-Process "shell:AppsFolder\\AppleInc.AppleDevices\_nzyj5cx40ttqa!App" -WindowStyle Minimized
+idevice\_id
+python /d/Share/htdocs/llm/list-mobile-apps/list-mobile-apps.py --run-ios
+Stop-Process -Name "AppleDevices" -Force
+
+
+
+both:
+
+
+
+python "D:\\Share\\htdocs\\llm\\list-mobile-apps\\list-mobile-apps.py" --run-android --run-ios --remote-aapt2 /data/local/tmp/aapt2 --locale fr
+
+
+
