@@ -347,9 +347,15 @@ def main() -> None:
     game_data = load_game_data(data_dir)
     translations: dict[str, str] = {}
     if args.translate:
-        translations, _ = load_manual_translations(root, data_dir)
+        translations, trans_path = load_manual_translations(root, data_dir)
         if translations:
             apply_manual_translations(game_data, translations)
+        elif not args.json:
+            import sys
+            print(
+                f"Warning: -t/--translate enabled, but no translations loaded (file: {trans_path or 'ManualTransFile.json not found'})",
+                file=sys.stderr,
+            )
     save = load_save_state(root)
     analyzer = RPGMakerAnalyzer(game_data, save, translations=translations)
 
@@ -698,7 +704,16 @@ def main() -> None:
         for i, name in enumerate(analyzer.variable_names):
             if name and name.strip():
                 val = save.variables.get(i) if save else None
+                if isinstance(val, str):
+                    val = analyzer._tr(val)
                 print(f"  Variable[{i}] {name!r} = {val!r}")
+
+        print("\n=== Named Common Events ===")
+        for ce_id, ce in enumerate(analyzer.common_events):
+            if isinstance(ce, dict):
+                ce_name = str(ce.get("name") or "").strip()
+                if ce_name:
+                    print(f"  CommonEvent[{ce_id}] {ce_name!r}")
 
         if save and save.map_id in analyzer.maps:
             mdata = analyzer.maps[save.map_id]
@@ -706,9 +721,19 @@ def main() -> None:
             print(f"\n=== Events on Current Map: {save.map_id} ({mname}) ===")
             for ev in mdata.get("events") or []:
                 if isinstance(ev, dict):
+                    comments: list[str] = []
+                    for page in ev.get("pages") or []:
+                        if not isinstance(page, dict):
+                            continue
+                        for cmd in page.get("list") or []:
+                            if isinstance(cmd, dict) and cmd.get("code") in (108, 408):
+                                params = cmd.get("parameters") or []
+                                if params and isinstance(params[0], str) and params[0].strip():
+                                    comments.append(params[0].strip())
+                    comment_suffix = f" // {' | '.join(comments[:3])}" if comments else ""
                     print(
                         f"  Event[{ev.get('id')}] {ev.get('name')!r} @ ({ev.get('x')}, {ev.get('y')}) "
-                        f"({len(ev.get('pages') or [])} pages)"
+                        f"({len(ev.get('pages') or [])} pages){comment_suffix}"
                     )
 
     elif args.command == "databases":

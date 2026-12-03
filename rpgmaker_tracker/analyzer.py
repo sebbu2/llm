@@ -173,9 +173,27 @@ class RPGMakerAnalyzer:
             return text
         if text in self.translations:
             return self.translations[text]
-        stripped = text.strip()
+        norm = text.replace("\r\n", "\n").replace("\r", "\n")
+        if norm in self.translations:
+            return self.translations[norm]
+        stripped = norm.strip()
         if stripped in self.translations:
             return self.translations[stripped]
+        if "\n" in norm:
+            lines = norm.split("\n")
+            changed = False
+            out_lines: list[str] = []
+            for line in lines:
+                if line in self.translations:
+                    out_lines.append(self.translations[line])
+                    changed = True
+                elif line.strip() in self.translations:
+                    out_lines.append(self.translations[line.strip()])
+                    changed = True
+                else:
+                    out_lines.append(line)
+            if changed:
+                return "\n".join(out_lines)
         return text
 
     def resolve_equipped_items(self) -> list[dict[str, Any]]:
@@ -204,13 +222,15 @@ class RPGMakerAnalyzer:
         return resolved
 
     def _find_matching_common_event_ids(self, pattern: re.Pattern[str]) -> list[int]:
-        """Find common event indices whose names match a generic regex pattern."""
+        """Find common event indices whose current or pre-translation names match a generic regex pattern."""
+        orig_names = self.game_data.get("_orig_common_event_names") or []
         matched_ids: list[int] = []
         for ce_id, ce in enumerate(self.common_events):
             if not isinstance(ce, dict):
                 continue
             ce_name = str(ce.get("name") or "").strip()
-            if ce_name and pattern.search(ce_name):
+            orig_name = str(orig_names[ce_id] or "").strip() if ce_id < len(orig_names) else ""
+            if (ce_name and pattern.search(ce_name)) or (orig_name and pattern.search(orig_name)):
                 matched_ids.append(ce_id)
         return matched_ids
 
@@ -234,13 +254,16 @@ class RPGMakerAnalyzer:
             )["sources"].append(src_tag)
 
         def _touch_var(vid: int, src_tag: str) -> None:
+            raw_val = self.save.variables.get(vid, 0) if self.save else None
+            if isinstance(raw_val, str):
+                raw_val = self._tr(raw_val)
             variables_seen.setdefault(
                 vid,
                 {
                     "id": vid,
                     "name": self.variable_names[vid] if 0 <= vid < len(self.variable_names) else "",
                     "label": self._var_label(vid),
-                    "value": self.save.variables.get(vid, 0) if self.save else None,
+                    "value": raw_val,
                     "sources": [],
                 },
             )["sources"].append(src_tag)
@@ -274,8 +297,8 @@ class RPGMakerAnalyzer:
                 elif code == 122 and len(params) >= 2:
                     for vid in range(int(params[0]), int(params[1]) + 1):
                         _touch_var(vid, tag)
-                elif code == 401 and params:
-                    line = str(params[0]).strip()
+                elif code in (401, 405, 108, 408) and params:
+                    line = self._tr(str(params[0]).strip())
                     if line:
                         text_lines.append({"ce_id": ce_id, "ce_name": ce_name, "line": line})
 
@@ -356,22 +379,29 @@ class RPGMakerAnalyzer:
                 seen.add(key)
                 entries.append({"kind": "switch", **s})
 
+        orig_vars = self.game_data.get("_orig_variables") or []
         for idx, name in enumerate(self.variable_names):
-            if name and self._H_STAT_RE.search(name) and ("variable", idx) not in seen:
+            orig_vname = str(orig_vars[idx] or "") if idx < len(orig_vars) else ""
+            if ((name and self._H_STAT_RE.search(name)) or (orig_vname and self._H_STAT_RE.search(orig_vname))) and ("variable", idx) not in seen:
                 seen.add(("variable", idx))
+                raw_v = self.save.variables.get(idx, 0) if self.save else None
+                if isinstance(raw_v, str):
+                    raw_v = self._tr(raw_v)
                 entries.append(
                     {
                         "kind": "variable",
                         "id": idx,
                         "name": name,
                         "label": self._var_label(idx),
-                        "value": self.save.variables.get(idx, 0) if self.save else None,
+                        "value": raw_v,
                         "sources": ["var_name_match"],
                     }
                 )
 
+        orig_sws = self.game_data.get("_orig_switches") or []
         for idx, name in enumerate(self.switch_names):
-            if name and self._H_STAT_RE.search(name) and ("switch", idx) not in seen:
+            orig_sname = str(orig_sws[idx] or "") if idx < len(orig_sws) else ""
+            if ((name and self._H_STAT_RE.search(name)) or (orig_sname and self._H_STAT_RE.search(orig_sname))) and ("switch", idx) not in seen:
                 seen.add(("switch", idx))
                 entries.append(
                     {
@@ -424,8 +454,10 @@ class RPGMakerAnalyzer:
                     }
                 )
 
+        orig_sws = self.game_data.get("_orig_switches") or []
         for idx, name in enumerate(self.switch_names):
-            if name and self._ACHIEVEMENT_RE.search(name) and ("switch", idx) not in seen:
+            orig_sname = str(orig_sws[idx] or "") if idx < len(orig_sws) else ""
+            if ((name and self._ACHIEVEMENT_RE.search(name)) or (orig_sname and self._ACHIEVEMENT_RE.search(orig_sname))) and ("switch", idx) not in seen:
                 seen.add(("switch", idx))
                 cur = self.save.switches.get(idx, False) if self.save else False
                 items.append(
@@ -440,11 +472,15 @@ class RPGMakerAnalyzer:
                     }
                 )
 
+        orig_vars = self.game_data.get("_orig_variables") or []
         for idx, name in enumerate(self.variable_names):
-            if name and self._ACHIEVEMENT_RE.search(name) and ("variable", idx) not in seen:
+            orig_vname = str(orig_vars[idx] or "") if idx < len(orig_vars) else ""
+            if ((name and self._ACHIEVEMENT_RE.search(name)) or (orig_vname and self._ACHIEVEMENT_RE.search(orig_vname))) and ("variable", idx) not in seen:
                 seen.add(("variable", idx))
                 cur_v = self.save.variables.get(idx, 0) if self.save else 0
-                unlocked = isinstance(cur_v, (int, float)) and cur_v > 0
+                if isinstance(cur_v, str):
+                    cur_v = self._tr(cur_v)
+                unlocked = (isinstance(cur_v, (int, float)) and cur_v > 0) or (isinstance(cur_v, str) and bool(cur_v.strip()))
                 items.append(
                     {
                         "kind": "variable",

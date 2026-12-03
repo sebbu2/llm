@@ -781,43 +781,104 @@ def load_game_data(data_dir: Path) -> dict[str, Any]:
 
 def find_manual_trans_file(root: Path, data_dir: Path | None = None) -> Path | None:
     """Locate ManualTransFile.json in standard RPG Maker / MTool / Translator++ locations."""
-    candidates: list[Path] = [
-        root / "ManualTransFile.json",
-        root / "www" / "ManualTransFile.json",
-        root / "translation" / "ManualTransFile.json",
-        root / "Translations" / "ManualTransFile.json",
+    search_dirs: list[Path] = [
+        root,
+        root.parent,
+        root / "www",
+        root / "translation",
+        root / "Translations",
+        root / "www" / "translation",
+        root / "www" / "Translations",
     ]
     if data_dir is not None:
-        candidates.extend([
-            data_dir / "ManualTransFile.json",
-            data_dir.parent / "ManualTransFile.json",
+        search_dirs.extend([
+            data_dir,
+            data_dir.parent,
+            data_dir.parent.parent,
+            data_dir.parent / "translation",
+            data_dir.parent / "Translations",
         ])
+
+    candidates: list[Path] = []
+    for d in search_dirs:
+        candidates.append(d / "ManualTransFile.json")
+
     seen: set[Path] = set()
     for c in candidates:
-        rc = c.resolve()
+        try:
+            rc = c.resolve()
+        except Exception:
+            rc = c
         if rc in seen:
             continue
         seen.add(rc)
         if c.is_file():
             return c
+
+    # Case-insensitive or variant fallback (e.g. manualtransfile.json, ManualTransFile_en.json)
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        try:
+            for p in sorted(d.iterdir()):
+                if p.is_file() and p.suffix.lower() == ".json" and "manualtransfile" in p.name.lower():
+                    return p
+        except Exception:
+            continue
     return None
 
 
+def _norm_trans_key(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def load_manual_translations(root: Path, data_dir: Path | None = None) -> tuple[dict[str, str], Path | None]:
-    """Load non-empty string translations from ManualTransFile.json."""
+    """Load non-empty string translations from ManualTransFile.json (handles UTF-8 BOM, CRLF/LF, and multi-line splits)."""
     path = find_manual_trans_file(root, data_dir)
     if path is None:
         return {}, None
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-    except Exception:
-        return {}, path
+    raw = None
+    for enc in ("utf-8-sig", "utf-8", "utf-16"):
+        try:
+            raw = json.loads(path.read_text(encoding=enc))
+            break
+        except Exception:
+            continue
     if not isinstance(raw, dict):
         return {}, path
+
     mapping: dict[str, str] = {}
     for k, v in raw.items():
-        if isinstance(k, str) and isinstance(v, str) and v.strip() and v != k:
-            mapping[k] = v
+        if not isinstance(k, str):
+            continue
+        val_str: str | None = None
+        if isinstance(v, str):
+            val_str = v
+        elif isinstance(v, dict):
+            # Support Translator++ / structured entries if present
+            for subk in ("translation", "text", "en", "target", "value"):
+                if isinstance(v.get(subk), str) and v[subk].strip():
+                    val_str = v[subk]
+                    break
+        if not val_str or not val_str.strip() or val_str == k:
+            continue
+
+        nk = _norm_trans_key(k)
+        nv = _norm_trans_key(val_str)
+        mapping[k] = val_str
+        mapping.setdefault(nk, nv)
+
+        # Also index line-by-line pairs when a multi-line block has matching line counts
+        if "\n" in nk and "\n" in nv:
+            k_lines = nk.split("\n")
+            v_lines = nv.split("\n")
+            if len(k_lines) == len(v_lines):
+                for kl, vl in zip(k_lines, v_lines):
+                    kl_s = kl.strip()
+                    vl_s = vl.strip()
+                    if kl_s and vl_s and kl_s != vl_s:
+                        mapping.setdefault(kl, vl)
+                        mapping.setdefault(kl_s, vl_s)
     return mapping, path
 
 
@@ -826,12 +887,49 @@ def _tr_str(val: Any, trans: dict[str, str]) -> Any:
         return val
     if val in trans:
         return trans[val]
-    stripped = val.strip()
+    norm = _norm_trans_key(val)
+    if norm in trans:
+        return trans[norm]
+    stripped = norm.strip()
     if stripped in trans:
         lead = val[: len(val) - len(val.lstrip())]
         trail = val[len(val.rstrip()) :]
         return f"{lead}{trans[stripped]}{trail}"
+    if "\n" in norm:
+        lines = norm.split("\n")
+        changed = False
+        out_lines: list[str] = []
+        for line in lines:
+            if line in trans:
+                out_lines.append(trans[line])
+                changed = True
+            elif line.strip() in trans:
+                lead = line[: len(line) - len(line.lstrip())]
+                trail = line[len(line.rstrip()) :]
+                out_lines.append(f"{lead}{trans[line.strip()]}{trail}")
+                changed = True
+            else:
+                out_lines.append(line)
+        if changed:
+            return "\n".join(out_lines)
     return val
+
+
+def _translate_script_literals(script: str, trans: dict[str, str]) -> str:
+    """Translate double/single-quoted string literals inside RPG Maker script commands/operands."""
+    if not script or not trans:
+        return script
+    import re
+
+    def _repl(m: re.Match[str]) -> str:
+        quote = m.group(1)
+        inner = m.group(2)
+        tr_inner = _tr_str(inner, trans)
+        if tr_inner != inner:
+            return f"{quote}{tr_inner}{quote}"
+        return m.group(0)
+
+    return re.sub(r"([\"'])([^\"'\r\n]+)\1", _repl, script)
 
 
 def _translate_command_list(cmds: Any, trans: dict[str, str]) -> Any:
@@ -856,9 +954,15 @@ def _translate_command_list(cmds: Any, trans: dict[str, str]) -> Any:
         # 402: When [choice_idx, choice_text]
         elif code == 402 and len(params) >= 2 and isinstance(params[1], str):
             params[1] = _tr_str(params[1], trans)
+        # 122: Control Variables (op_type == 4 is Script expression/string literal)
+        elif code == 122 and len(params) >= 5 and params[3] == 4 and isinstance(params[4], str):
+            params[4] = _translate_script_literals(params[4], trans)
         # 320: Change Name, 324: Change Nickname, 325: Change Profile
         elif code in (320, 324, 325) and len(params) >= 2 and isinstance(params[1], str):
             params[1] = _tr_str(params[1], trans)
+        # 355/655: Script / Script continuation
+        elif code in (355, 655) and len(params) >= 1 and isinstance(params[0], str):
+            params[0] = _translate_script_literals(params[0], trans)
         # 356: MV Plugin Command string
         elif code == 356 and len(params) >= 1 and isinstance(params[0], str):
             params[0] = _tr_str(params[0], trans)
@@ -873,7 +977,7 @@ def _translate_command_list(cmds: Any, trans: dict[str, str]) -> Any:
 def _translate_db_table(entries: Any, trans: dict[str, str]) -> Any:
     if not isinstance(entries, list) or not trans:
         return entries
-    text_fields = ("name", "description", "nickname", "profile", "message1", "message2", "message3", "message4")
+    text_fields = ("name", "description", "nickname", "profile", "note", "message1", "message2", "message3", "message4")
     for entry in entries:
         if not isinstance(entry, dict):
             continue
@@ -891,6 +995,18 @@ def apply_manual_translations(game_data: dict[str, Any], trans: dict[str, str]) 
     """Translate items, armors, weapons, switches, variables, common events, actors, maps, comments, and other DB entries in-place."""
     if not trans:
         return game_data
+
+    # Snapshot untranslated names so regex detectors (achievements, hstats, quests) still match original JP keywords
+    sys_orig = game_data.get("system")
+    if isinstance(sys_orig, dict):
+        game_data.setdefault("_orig_switches", list(sys_orig.get("switches") or []))
+        game_data.setdefault("_orig_variables", list(sys_orig.get("variables") or []))
+    ce_orig = game_data.get("common_events")
+    if isinstance(ce_orig, list):
+        game_data.setdefault(
+            "_orig_common_event_names",
+            [ce.get("name", "") if isinstance(ce, dict) else "" for ce in ce_orig],
+        )
 
     system = game_data.get("system")
     if isinstance(system, dict):
@@ -924,7 +1040,7 @@ def apply_manual_translations(game_data: dict[str, Any], trans: dict[str, str]) 
         for mid, mobj in maps.items():
             if not isinstance(mobj, dict):
                 continue
-            for dk in ("displayName", "display_name", "name"):
+            for dk in ("displayName", "display_name", "name", "note"):
                 if isinstance(mobj.get(dk), str):
                     mobj[dk] = _tr_str(mobj[dk], trans)
             events = mobj.get("events")
@@ -932,8 +1048,9 @@ def apply_manual_translations(game_data: dict[str, Any], trans: dict[str, str]) 
                 for ev in events:
                     if not isinstance(ev, dict):
                         continue
-                    if isinstance(ev.get("name"), str):
-                        ev["name"] = _tr_str(ev["name"], trans)
+                    for ek in ("name", "note"):
+                        if isinstance(ev.get(ek), str):
+                            ev[ek] = _tr_str(ev[ek], trans)
                     pages = ev.get("pages")
                     if isinstance(pages, list):
                         for page in pages:
