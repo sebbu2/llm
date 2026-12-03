@@ -118,7 +118,10 @@ def _unwrap_rgss_obj(obj: Any, active_stack: set[int] | None = None) -> Any:
     if isinstance(obj, (list, tuple)):
         return [_unwrap_rgss_obj(x, active_stack) for x in obj]
     if isinstance(obj, dict):
-        return {_key_to_str(k): _unwrap_rgss_obj(v, active_stack) for k, v in obj.items()}
+        unwrapped = {_key_to_str(k): _unwrap_rgss_obj(v, active_stack) for k, v in obj.items()}
+        if str(unwrapped.get("__class__") or "").lower() == "str" and isinstance(unwrapped.get("text"), str):
+            return unwrapped["text"]
+        return unwrapped
 
     if active_stack is None:
         active_stack = set()
@@ -385,8 +388,28 @@ def load_save_state(root: Path) -> SaveState | None:
             config_data=config_data,
         )
 
-    data = _decode_rpgmaker_save(save_path.read_bytes(), save_path)
-    sys_obj = data.get("system") if isinstance(data.get("system"), dict) else {}
+    raw_decoded = _decode_rpgmaker_save(save_path.read_bytes(), save_path)
+    dumps = raw_decoded.get("__dumps__") if isinstance(raw_decoded, dict) and isinstance(raw_decoded.get("__dumps__"), list) else None
+    header_dump = dumps[0] if dumps and len(dumps) > 0 and isinstance(dumps[0], dict) else {}
+    state_dump = dumps[1] if dumps and len(dumps) > 1 and isinstance(dumps[1], dict) else {}
+
+    data: dict[str, Any] = {}
+    for src_d in (header_dump, state_dump, raw_decoded if isinstance(raw_decoded, dict) else {}):
+        for dk, dv in src_d.items():
+            if dk == "__dumps__":
+                continue
+            if dk not in data or data[dk] in (None, {}, []):
+                data[dk] = dv
+
+    sys_obj = (
+        state_dump.get("system")
+        if isinstance(state_dump.get("system"), dict)
+        else data.get("system")
+        if isinstance(data.get("system"), dict)
+        else header_dump.get("system")
+        if isinstance(header_dump.get("system"), dict)
+        else {}
+    )
 
     switches_raw = (
         _unwrap_data_array(data.get("switches"))
