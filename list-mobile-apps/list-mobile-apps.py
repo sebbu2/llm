@@ -863,6 +863,8 @@ def main() -> int:
     parser.add_argument("--run-ios", action="store_true", help="Invoke ideviceinstaller / pymobiledevice3 live")
     parser.add_argument("--adb-path", default="adb")
     parser.add_argument("--aapt2-path", default="aapt2")
+    parser.add_argument("--ideviceinstaller-path", default="ideviceinstaller")
+    parser.add_argument("--pymobiledevice3-path", default="pymobiledevice3")
     parser.add_argument(
         "--remote-aapt2",
         help="Path to an Android ARM64 aapt2/aapt binary on device (e.g. /data/local/tmp/aapt2) to avoid pulling APKs",
