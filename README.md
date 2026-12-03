@@ -13,7 +13,7 @@ Contains all my llm-generated projects
 | [fltk-sfml](fltk-sfml/) | c++ | small project that uses fltk to make a window and sfml for graphisms |
 | fltk-sfml-live2d-spine2d | c++ | project that uses fltk, sfml, live2d and spine2d, and switch between the two |
 | [fslocate](fslocate/) | c | locate implementation that reads a disk filesystem header / FAT instead of browsing directories so it's very fast |
-| list-mobile-apps | python | from a desktop, list apps installed on android / ios |
+| [list-mobile-apps](list-mobile-apps/) | python | from a desktop, list apps installed on android / ios |
 | list-mobile-backups | python | list mobile backups (android adb, apple icloud, apple itunes, google one, helium backup) |
 | [php-infos](php-infos/) | php | php script that lists extensions and their metadata, dependencies, version, constant, ini entries, classes and functions. Uses reflection for it. can also compare it to the official documentation |
 | [rpgmaker_tracker](rpgmaker_tracker/) | python | read a rpg maker game's data and save, detects quests and tells where/how to continue them. doesn't modify anything |

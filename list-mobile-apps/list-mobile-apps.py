@@ -19,7 +19,16 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-__version__ = "1.3.0"
+__version__ = "1.4.1"
+
+KNOWN_INSTALLERS: dict[str, str] = {
+    "com.android.vending": "google_play",
+    "com.sec.android.app.samsungapps": "samsung_store",
+    "com.amazon.venezia": "amazon_appstore",
+    "org.fdroid.fdroid": "fdroid",
+    "org.fdroid.fdroid.privileged": "fdroid",
+    "dev.imranr.obtainium": "obtainium",
+}
 
 
 @dataclass
@@ -32,7 +41,20 @@ class AppRecord:
     version: str | None = None
     size_bytes: int | None = None
     store_link: str | None = None
+    installer: str | None = None
+    install_source: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+
+
+def classify_installer(installer: str | None, platform: str = "android") -> str:
+    """Map an installer package identifier to a readable source label."""
+    if platform != "android":
+        return "app_store"
+    if not installer or installer.lower() == "null":
+        return "direct_or_sideload"
+    if installer in KNOWN_INSTALLERS:
+        return KNOWN_INSTALLERS[installer]
+    return f"app:{installer}"
 
 
 def configure_utf8_console() -> None:
@@ -201,26 +223,38 @@ def apply_names_cache_to_records(
 # Android: adb + stat/ls + dumpsys + aapt2 (local or remote on device)
 # ---------------------------------------------------------------------------
 
-def parse_adb_packages(text: str) -> dict[str, dict[str, Any]]:
-    """Parse `adb shell pm list packages -f` and `adb shell cmd package list packages -i`."""
+def parse_adb_packages(text: str, mode: str | None = None) -> dict[str, dict[str, Any]]:
+    """Parse `adb shell pm list packages -f` (`mode='f'`) and `-i` (`mode='i'`)."""
     apps: dict[str, dict[str, Any]] = {}
-    for line in text.splitlines():
-        line = line.strip()
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
         if not line.startswith("package:"):
             continue
-        payload = line.removeprefix("package:")
-        if "=" in payload and payload.rsplit("=", 1)[1].count(".") >= 1:
+        payload = line.removeprefix("package:").strip()
+
+        is_f = (mode == "f") or (
+            mode is None
+            and "installer=" not in payload
+            and "=" in payload
+            and payload.rsplit("=", 1)[1].strip().lower() != "null"
+        )
+
+        if is_f and "=" in payload:
             apk_path, pkg = payload.rsplit("=", 1)
-            entry = apps.setdefault(pkg.strip(), {"apk_paths": []})
-            if apk_path.strip() not in entry["apk_paths"]:
-                entry["apk_paths"].append(apk_path.strip())
-        else:
-            parts = payload.split()
-            pkg = parts[0].strip()
+            pkg = pkg.strip()
             entry = apps.setdefault(pkg, {"apk_paths": []})
-            for part in parts[1:]:
-                if part.startswith("installer="):
-                    entry["installer"] = part.split("=", 1)[1].strip()
+            clean_path = apk_path.strip()
+            if clean_path and clean_path not in entry["apk_paths"]:
+                entry["apk_paths"].append(clean_path)
+        else:
+            m_inst = re.search(r"\binstaller=([^\s]+)", payload)
+            pkg = re.split(r"\s+", payload, maxsplit=1)[0].strip()
+            if not pkg:
+                continue
+            entry = apps.setdefault(pkg, {"apk_paths": []})
+            if m_inst:
+                val = m_inst.group(1).strip()
+                entry["installer"] = None if val.lower() == "null" else val
     return apps
 
 
@@ -500,7 +534,18 @@ def collect_android(
             raise RuntimeError(f"adb pm list failed ({rc}): {err.strip()}")
         adb_text = out
 
-    pkg_map = parse_adb_packages(adb_text)
+    pkg_map = parse_adb_packages(adb_text, mode="f")
+
+    if adb_out is None:
+        cmd_i = [adb_path, "shell", "pm", "list", "packages", "-i"]
+        if third_party_only:
+            cmd_i.append("-3")
+        rc_i, out_i, _ = run_cmd(cmd_i, verbosity=verbosity)
+        if rc_i == 0 and out_i.strip():
+            inst_map = parse_adb_packages(out_i, mode="i")
+            for pkg, imeta in inst_map.items():
+                if "installer" in imeta and pkg in pkg_map:
+                    pkg_map[pkg]["installer"] = imeta["installer"]
 
     badging_by_pkg: dict[str, dict[str, Any]] = {}
     if aapt2_out is not None:
@@ -565,6 +610,7 @@ def collect_android(
     records: list[AppRecord] = []
     for pkg, meta in sorted(pkg_map.items()):
         apk_paths: list[str] = meta.get("apk_paths", [])
+        installer = meta.get("installer")
 
         if remote_sizes:
             matched_sizes = [remote_sizes[p] for p in apk_paths if p in remote_sizes]
@@ -587,9 +633,11 @@ def collect_android(
                 version=version,
                 size_bytes=size_bytes,
                 store_link=f"https://play.google.com/store/apps/details?id={urllib.parse.quote(pkg)}",
+                installer=installer,
+                install_source=classify_installer(installer, platform="android"),
                 extra={
                     "apk_paths": apk_paths,
-                    "installer": meta.get("installer"),
+                    "installer": installer,
                 },
             )
         )
@@ -764,6 +812,8 @@ def collect_ios(
                 version=item.get("version") or store.get("version"),
                 size_bytes=size_bytes,
                 store_link=store.get("trackViewUrl"),
+                installer="com.apple.AppStore",
+                install_source=classify_installer(None, platform="ios"),
                 extra={"artist_name": store.get("artistName")},
             )
         )
@@ -786,6 +836,8 @@ def write_csv(records: list[AppRecord], path: Path) -> None:
         "store_link",
         "app_id",
         "app_identifier",
+        "installer",
+        "install_source",
     ]
     with path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
