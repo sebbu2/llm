@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
 from typing import Any
 
 from .analyzer import RPGMakerAnalyzer
@@ -125,6 +126,7 @@ def _print_trace(node: dict[str, Any], indent: int = 0) -> None:
             for sub in c.get("state_dependencies", []):
                 _print_trace(sub, indent + 4)
 
+
 def _norm_status_filter(raw: str | None) -> str:
     val = (raw or "all").strip().lower()
     if val == "completed":
@@ -133,11 +135,13 @@ def _norm_status_filter(raw: str | None) -> str:
         return "not-started"
     return val
 
+
 def _is_daily_quest(q: dict[str, Any]) -> bool:
     hay = " ".join(
         str(q.get(k) or "") for k in ("key", "title", "subtext", "difficulty")
     ).lower()
     return bool(re.search(r"\b(daily|dailies|repeatable|repeat)\b", hay))
+
 
 def _format_journal_quest_line(q: dict[str, Any]) -> str:
     header = f"{q['key']}"
@@ -358,7 +362,7 @@ def main() -> None:
             if status_filter != "all"
             else journal
         )
-        
+
         item_kinds = len(save.party_items) if save else 0
         item_total = sum(save.party_items.values()) if save else 0
         weapon_total = sum(getattr(save, "party_weapons", {}).values()) if save else 0

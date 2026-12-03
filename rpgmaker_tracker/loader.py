@@ -32,6 +32,7 @@ NON_SAVE_JSON_NAMES = {
     "jsconfig.json",
 }
 
+
 def _looks_like_save_json(path: Path) -> bool:
     if path.name.lower() in NON_SAVE_JSON_NAMES:
         return False
@@ -42,6 +43,7 @@ def _looks_like_save_json(path: Path) -> bool:
         return False
     save_markers = {"system", "switches", "variables", "party", "actors", "mapId", "_mapId"}
     return any(k in parsed for k in save_markers)
+
 
 def detect_engine(data_dir: Path) -> str:
     """Detect whether data_dir is MV/MZ (.json) or XP/VX/VX Ace (RGSS Marshal)."""
@@ -98,6 +100,7 @@ def find_save_files(root: Path) -> tuple[Path | None, Path | None, Path | None]:
     latest_config = max(config_files, key=lambda p: p.stat().st_mtime) if config_files else None
     return latest_slot, latest_global, latest_config
 
+
 def _key_to_str(k: Any) -> str:
     if isinstance(k, bytes):
         s = k.decode("utf-8", errors="ignore")
@@ -105,45 +108,48 @@ def _key_to_str(k: Any) -> str:
         s = str(getattr(k, "name", k))
     return s.lstrip("@")
 
-def _unwrap_rgss_obj(obj: Any, seen: set[int] | None = None) -> Any:
+
+def _unwrap_rgss_obj(obj: Any, active_stack: set[int] | None = None) -> Any:
     """Convert RubyObject / RGSS Marshal structures into plain dicts, lists, and primitives."""
-    if obj is None or isinstance(obj, (bool, int, float, str, bytes)):
+    if obj is None or isinstance(obj, (bool, int, float, str)):
         return obj
-    if isinstance(obj, list):
-        return [_unwrap_rgss_obj(x, seen) for x in obj]
-    if isinstance(obj, tuple):
-        return [_unwrap_rgss_obj(x, seen) for x in obj]
+    if isinstance(obj, bytes):
+        return obj.decode("utf-8", errors="replace")
+    if isinstance(obj, (list, tuple)):
+        return [_unwrap_rgss_obj(x, active_stack) for x in obj]
     if isinstance(obj, dict):
-        return {str(k).lstrip("@"): _unwrap_rgss_obj(v, seen) for k, v in obj.items()}
+        return {_key_to_str(k): _unwrap_rgss_obj(v, active_stack) for k, v in obj.items()}
 
-    if seen is None:
-        seen = set()
+    if active_stack is None:
+        active_stack = set()
     oid = id(obj)
-    if oid in seen:
+    if oid in active_stack:
         return None
-    seen.add(oid)
+    active_stack.add(oid)
+    try:
+        out: dict[str, Any] = {}
+        cls_name = getattr(obj, "ruby_class_name", None) or getattr(obj, "class_name", None)
+        if cls_name:
+            out["__class__"] = str(cls_name)
 
-    out: dict[str, Any] = {}
-    cls_name = getattr(obj, "ruby_class_name", None) or getattr(obj, "class_name", None)
-    if cls_name:
-        out["__class__"] = str(cls_name)
+        attrs = getattr(obj, "attributes", None)
+        if isinstance(attrs, dict):
+            for k, v in attrs.items():
+                out[_key_to_str(k)] = _unwrap_rgss_obj(v, active_stack)
 
-    attrs = getattr(obj, "attributes", None)
-    if isinstance(attrs, dict):
-        for k, v in attrs.items():
-            key = k.decode("utf-8", errors="ignore") if isinstance(k, bytes) else str(k)
-            out[key.lstrip("@")] = _unwrap_rgss_obj(v, seen)
+        inst_dict = getattr(obj, "__dict__", None)
+        if isinstance(inst_dict, dict):
+            for k, v in inst_dict.items():
+                if k in ("attributes", "ruby_class_name", "class_name"):
+                    continue
+                out[_key_to_str(k)] = _unwrap_rgss_obj(v, active_stack)
 
-    inst_dict = getattr(obj, "__dict__", None)
-    if isinstance(inst_dict, dict):
-        for k, v in inst_dict.items():
-            if k in ("attributes", "ruby_class_name", "class_name"):
-                continue
-            out[str(k).lstrip("@")] = _unwrap_rgss_obj(v, seen)
+        if out.get("__class__") == "str" and isinstance(out.get("text"), str):
+            return out["text"]
+        return out if out else obj
+    finally:
+        active_stack.discard(oid)
 
-    if out.get("__class__") == "str" and isinstance(out.get("text"), str):
-        return out["text"]
-    return out if out else obj
 
 def _try_parse_json_text(text: str | None) -> dict[str, Any] | None:
     if not text:
@@ -151,7 +157,6 @@ def _try_parse_json_text(text: str | None) -> dict[str, Any] | None:
     s = text.strip()
     if not s:
         return None
-    # Strip any leading/trailing garbage before/after outer braces if present
     start = s.find("{")
     end = s.rfind("}")
     if start != -1 and end != -1 and end > start:
@@ -166,9 +171,19 @@ def _try_parse_json_text(text: str | None) -> dict[str, Any] | None:
 
 
 def _decode_rpgmaker_save(raw_bytes: bytes, path: Path) -> dict[str, Any]:
-    """Decode MV (.rpgsave), MZ (.rmmzsave), or RGSS (.rvsave) save payload."""
+    """Decode MV (.rpgsave), MZ (.rmmzsave), or RGSS (.rvsave, .rvdata2, .rvdata, .rxdata) save payload."""
     if path.suffix.lower() in RGSS_SAVE_EXTS and decode_rgss_file is not None:
         obj = _unwrap_rgss_obj(decode_rgss_file(path))
+        if isinstance(obj, list):
+            merged: dict[str, Any] = {}
+            for idx, entry in enumerate(obj):
+                if isinstance(entry, dict):
+                    for k, v in entry.items():
+                        if k not in merged:
+                            merged[k] = v
+                        else:
+                            merged[f"{k}__dump{idx}"] = v
+            return merged
         return obj if isinstance(obj, dict) else {"raw": obj}
 
     # 1. Direct JSON bytes
@@ -243,7 +258,6 @@ def _decode_rpgmaker_save(raw_bytes: bytes, path: Path) -> dict[str, Any]:
         import lzstring  # type: ignore
 
         lz = lzstring.LZString()
-        # Try UTF-16 string interpretation as well as UTF-8
         variants = [stripped]
         try:
             utf16_str = raw_bytes.decode("utf-16-le", errors="ignore")
@@ -297,7 +311,7 @@ def _extract_rgss_switch_var_list(raw_obj: Any) -> dict[int, Any]:
 
 
 def _unwrap_data_array(container: Any) -> list[Any] | dict[Any, Any] | None:
-    """Unwrap RPG Maker MV/MZ/RGSS wrapper objects like {'@': 'Game_Switches', '_data': [...]}."""
+    """Unwrap RPG Maker MV/MZ/RGSS wrapper objects like {'__class__': 'Game_Switches', 'data': [...]}."""
     if isinstance(container, list):
         return container
     if isinstance(container, dict):
@@ -307,6 +321,25 @@ def _unwrap_data_array(container: Any) -> list[Any] | dict[Any, Any] | None:
             return _unwrap_data_array(container["data"])
         return container
     return None
+
+
+def _parse_item_bag(raw_bag: Any) -> dict[int, int]:
+    """Normalize MV/MZ (_items) and RGSS (@items) dicts or arrays into {id: count}."""
+    out: dict[int, int] = {}
+    if isinstance(raw_bag, dict):
+        for k, v in raw_bag.items():
+            if str(k).isdigit() and isinstance(v, (int, float)) and int(v) > 0:
+                out[int(k)] = int(v)
+    elif isinstance(raw_bag, list):
+        for idx, entry in enumerate(raw_bag):
+            if isinstance(entry, (int, float)) and int(entry) > 0:
+                out[idx] = int(entry)
+            elif isinstance(entry, dict):
+                eid = entry.get("id") or entry.get("item_id") or entry.get("_itemId")
+                cnt = entry.get("count") or entry.get("quantity") or entry.get("amount") or 1
+                if eid is not None and str(eid).isdigit() and int(cnt) > 0:
+                    out[int(eid)] = int(cnt)
+    return out
 
 
 def load_save_state(root: Path) -> SaveState | None:
@@ -330,7 +363,6 @@ def load_save_state(root: Path) -> SaveState | None:
             config_data = {}
 
     if save_path is None:
-        # No slot save yet, but global/config exist
         ref_path = global_path or config_path
         assert ref_path is not None
         ts = datetime.fromtimestamp(os.path.getmtime(ref_path)).strftime("%Y-%m-%d %H:%M:%S")
@@ -398,75 +430,76 @@ def load_save_state(root: Path) -> SaveState | None:
             else ss_container
         )
         for k, v in inner.items():
+            if str(k) == "__class__":
+                continue
             norm_k = str(k).replace(",", ":").replace("[", "").replace("]", "").replace(" ", "")
             self_switches[norm_k] = bool(v)
 
     map_data = data.get("map") or data.get("game_map") or {}
     player_data = data.get("player") or data.get("game_player") or {}
 
-    raw_map_id = (
-        map_data.get("_mapId")
-        if isinstance(map_data, dict) and map_data.get("_mapId") is not None
-        else map_data.get("mapId")
-        if isinstance(map_data, dict) and map_data.get("mapId") is not None
-        else player_data.get("_newMapId")
-        if isinstance(player_data, dict) and player_data.get("_newMapId") not in (None, 0)
-        else player_data.get("_mapId")
-        or player_data.get("mapId")
-        or player_data.get("map_id")
-        or data.get("mapId")
-        or 1
-    )
-    map_id = int(raw_map_id)
-    player_x = int(player_data.get("_x") or player_data.get("x") or 0)
-    player_y = int(player_data.get("_y") or player_data.get("y") or 0)
+    raw_map_id = None
+    if isinstance(map_data, dict):
+        for mk in ("_mapId", "mapId", "map_id"):
+            if map_data.get(mk) not in (None, 0):
+                raw_map_id = map_data.get(mk)
+                break
+    if raw_map_id is None and isinstance(player_data, dict):
+        for pk in ("_newMapId", "new_map_id", "_mapId", "mapId", "map_id"):
+            if player_data.get(pk) not in (None, 0):
+                raw_map_id = player_data.get(pk)
+                break
+    if raw_map_id is None:
+        raw_map_id = data.get("mapId") or data.get("map_id") or 1
 
-    party_items: dict[int, int] = {}
+    map_id = int(raw_map_id)
+    player_x = 0
+    player_y = 0
+    if isinstance(player_data, dict):
+        for xk in ("_x", "x", "_realX", "real_x"):
+            if player_data.get(xk) is not None:
+                player_x = int(player_data[xk])
+                break
+        for yk in ("_y", "y", "_realY", "real_y"):
+            if player_data.get(yk) is not None:
+                player_y = int(player_data[yk])
+                break
+
     party = data.get("party") or data.get("game_party") or {}
-    items_obj = party.get("_items") or party.get("items") or {}
-    if isinstance(items_obj, dict):
-        for item_id, qty in items_obj.items():
-            if str(item_id).isdigit() and int(qty) > 0:
-                party_items[int(item_id)] = int(qty)
+    if not isinstance(party, dict):
+        party = {}
+
+    party_items = _parse_item_bag(party.get("_items") if party.get("_items") is not None else party.get("items"))
+    party_weapons = _parse_item_bag(party.get("_weapons") if party.get("_weapons") is not None else party.get("weapons"))
+    party_armors = _parse_item_bag(party.get("_armors") if party.get("_armors") is not None else party.get("armors"))
 
     actor_skills: dict[int, set[int]] = {}
     actors = data.get("actors") or data.get("game_actors") or {}
     actor_list = actors.get("_data") or actors.get("data") if isinstance(actors, dict) else actors
-    if isinstance(actor_list, list):
-        for actor in actor_list:
-            if not isinstance(actor, dict):
-                continue
-            aid = int(actor.get("_actorId") or actor.get("actorId") or actor.get("id") or 0)
-            skills_arr = actor.get("_skills") or actor.get("skills") or []
-            if aid:
-                actor_skills[aid] = {int(s) for s in skills_arr if s is not None}
-
-    party_weapons: dict[int, int] = {}
-    weapons_obj = party.get("_weapons") or party.get("weapons") or {}
-    if isinstance(weapons_obj, dict):
-        for wid, qty in weapons_obj.items():
-            if str(wid).isdigit() and int(qty) > 0:
-                party_weapons[int(wid)] = int(qty)
-
-    party_armors: dict[int, int] = {}
-    armors_obj = party.get("_armors") or party.get("armors") or {}
-    if isinstance(armors_obj, dict):
-        for aid_str, qty in armors_obj.items():
-            if str(aid_str).isdigit() and int(qty) > 0:
-                party_armors[int(aid_str)] = int(qty)
+    if isinstance(actor_list, dict):
+        actor_list = list(actor_list.values())
 
     equipped_count = 0
     if isinstance(actor_list, list):
         for actor in actor_list:
             if not isinstance(actor, dict):
                 continue
-            equips = actor.get("_equips") or actor.get("equips") or []
+            aid = int(actor.get("_actorId") or actor.get("actorId") or actor.get("actor_id") or actor.get("id") or 0)
+            skills_arr = actor.get("_skills") if actor.get("_skills") is not None else actor.get("skills")
+            if aid and isinstance(skills_arr, list):
+                actor_skills[aid] = {int(s) for s in skills_arr if isinstance(s, (int, float)) or str(s).isdigit()}
+
+            equips = actor.get("_equips") if actor.get("_equips") is not None else actor.get("equips")
             if isinstance(equips, list):
                 for eq in equips:
-                    if isinstance(eq, dict) and int(eq.get("_itemId") or eq.get("itemId") or 0) > 0:
+                    if isinstance(eq, dict):
+                        eq_id = eq.get("_itemId") or eq.get("itemId") or eq.get("item_id") or eq.get("id") or 0
+                        if isinstance(eq_id, (int, float)) and int(eq_id) > 0:
+                            equipped_count += 1
+                    elif isinstance(eq, (int, float)) and int(eq) > 0:
                         equipped_count += 1
 
-    # VisuMZ_2_QuestSystem stores quest arrays on $gameSystem (_questData / _questsKnown / etc.)
+    # VisuMZ_2_QuestSystem / custom quest structures
     quest_save_data: dict[str, Any] = {}
     if isinstance(sys_obj, dict):
         for k, v in sys_obj.items():

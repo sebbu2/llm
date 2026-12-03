@@ -142,7 +142,6 @@ class RPGMakerAnalyzer:
             out.append(Condition(f"Page Variable >= {val}: {self._var_label(vid)}", [(sk, (">=", val))]))
         if cond.get("selfSwitchValid") and map_id is not None:
             ch = cond.get("selfSwitchCh", "A")
-            # eventId attached by caller
             out.append(Condition(f"Page Self-Switch [{ch}] ON", []))
         if cond.get("itemValid"):
             iid = int(cond.get("itemId", 0))
@@ -164,7 +163,6 @@ class RPGMakerAnalyzer:
         active_conditions: list[Condition],
     ) -> None:
         """Walk RPG Maker event command list, tracking nested branch conditions."""
-        # Track active branch conditions by indent level
         branch_stack: list[tuple[int, Condition]] = []
 
         for idx, cmd in enumerate(commands):
@@ -174,18 +172,15 @@ class RPGMakerAnalyzer:
             indent = cmd.get("indent", 0)
             params = cmd.get("parameters") or []
 
-            # Pop conditions for indents >= current indent
             while branch_stack and branch_stack[-1][0] >= indent:
                 branch_stack.pop()
 
             current_conds = list(active_conditions) + [c for _, c in branch_stack]
 
-            # Conditional Branch (code 111)
             if code == 111 and params:
                 btype = params[0]
                 cond: Condition | None = None
                 if btype == 0 and len(params) >= 3:
-                    # Switch: [0, switchId, 0=ON / 1=OFF]
                     sid = int(params[1])
                     want = params[2] == 0
                     sk = StateKey("switch", str(sid))
@@ -194,7 +189,6 @@ class RPGMakerAnalyzer:
                         [(sk, want)],
                     )
                 elif btype == 1 and len(params) >= 5:
-                    # Variable: [1, varId, 0=const/1=var, valueOrVarId, op]
                     vid = int(params[1])
                     rhs = params[3] if params[2] == 0 else f"Var[{params[3]}]"
                     op_map = {0: "==", 1: ">=", 2: "<=", 3: ">", 4: "<", 5: "!="}
@@ -202,13 +196,11 @@ class RPGMakerAnalyzer:
                     sk = StateKey("variable", str(vid))
                     cond = Condition(f"Variable {self._var_label(vid)} {op} {rhs}", [(sk, (op, rhs))])
                 elif btype == 2 and len(params) >= 3 and map_id is not None and event_id is not None:
-                    # Self-switch: [2, ch, 0=ON / 1=OFF]
                     ch = str(params[1])
                     want = params[2] == 0
                     sk = StateKey("self_switch", f"{map_id}:{event_id}:{ch}")
                     cond = Condition(f"Self-Switch [{ch}] == {'ON' if want else 'OFF'}", [(sk, want)])
                 elif btype == 4 and len(params) >= 4 and params[2] == 2:
-                    # Actor has Skill: [4, actorId, 2, skillId]
                     aid = int(params[1])
                     skid = int(params[3])
                     cond = Condition(
@@ -218,11 +210,9 @@ class RPGMakerAnalyzer:
                         [(aid, skid)],
                     )
                 elif btype == 8 and len(params) >= 2:
-                    # Party has Item: [8, itemId]
                     iid = int(params[1])
                     cond = Condition(f"Party has Item: {self._item_name(iid)}", [], [iid], [])
                 elif btype == 12 and len(params) >= 2:
-                    # Script condition: [12, script_expr]
                     expr = str(params[1] or "").strip()
                     req_items: list[int] = []
                     for m in re.finditer(r"\$dataItems\[(\d+)\]", expr):
@@ -232,7 +222,6 @@ class RPGMakerAnalyzer:
                 if cond:
                     branch_stack.append((indent, cond))
 
-            # Control Switches (code 121): [startId, endId, 0=ON/1=OFF]
             elif code == 121 and len(params) >= 3:
                 start_id, end_id, op_flag = int(params[0]), int(params[1]), params[2]
                 state_val = op_flag == 0
@@ -256,7 +245,6 @@ class RPGMakerAnalyzer:
                     )
                     self.writers_by_state.setdefault(sk, []).append(w)
 
-            # Control Variables (code 122): [startId, endId, op, operandType, operand]
             elif code == 122 and len(params) >= 5:
                 start_id, end_id, op_code, op_type, operand = (
                     int(params[0]),
@@ -288,7 +276,6 @@ class RPGMakerAnalyzer:
                     )
                     self.writers_by_state.setdefault(sk, []).append(w)
 
-            # Control Self Switch (code 123): [ch, 0=ON/1=OFF]
             elif code == 123 and len(params) >= 2 and map_id is not None and event_id is not None:
                 ch = str(params[0])
                 state_val = params[1] == 0
@@ -311,7 +298,6 @@ class RPGMakerAnalyzer:
                 )
                 self.writers_by_state.setdefault(sk, []).append(w)
 
-            # Call Common Event (code 117): [commonEventId]
             elif code == 117 and params:
                 ce_id = int(params[0])
                 self._record_event_ref(
@@ -329,7 +315,6 @@ class RPGMakerAnalyzer:
                     current_conds,
                 )
 
-            # Script / Continued Script (code 355 / 655)
             elif code in (355, 655) and params:
                 self._record_script_quest_hooks(
                     code,
@@ -347,13 +332,11 @@ class RPGMakerAnalyzer:
                     current_conds,
                 )
 
-            # RPG Maker MZ Plugin Command (code 357)
             elif code == 357 and len(params) >= 2:
                 plugin_name = str(params[0] or "").strip()
                 cmd_name = str(params[1] or "").strip()
                 cmd_args = params[3] if len(params) >= 4 and isinstance(params[3], dict) else {}
 
-                # 1) Generic plugin command index: plugin:<name>:<cmd>
                 plugin_key = f"plugin:{plugin_name}:{cmd_name}"
                 arg_preview = ", ".join(f"{k}={v}" for k, v in cmd_args.items())
                 self._record_event_ref(
@@ -371,7 +354,6 @@ class RPGMakerAnalyzer:
                     list(current_conds),
                 )
 
-                # 2) QuestSystem key index: quest:<key>
                 if plugin_name == "VisuMZ_2_QuestSystem":
                     raw_keys = cmd_args.get("Keys:arraystr", "[]")
                     try:
@@ -433,7 +415,6 @@ class RPGMakerAnalyzer:
         )
 
     def _index_all(self) -> None:
-        # 1. Common Events
         for ce_id, ce in enumerate(self.common_events):
             if not isinstance(ce, dict):
                 continue
@@ -454,7 +435,6 @@ class RPGMakerAnalyzer:
                 active_conditions=[],
             )
 
-        # 2. Map Events (including item/skill/event command lists)
         for mid, mdata in self.maps.items():
             mname = self.map_names.get(mid, f"Map {mid}")
             events = mdata.get("events") or []
@@ -471,7 +451,6 @@ class RPGMakerAnalyzer:
                         continue
                     trig = TRIGGER_NAMES.get(page.get("trigger", 0), "Action Button")
                     pconds = self._page_conditions(mid, page)
-                    # Add self-switch condition with full key if set on page
                     p_raw = page.get("conditions") or {}
                     if p_raw.get("selfSwitchValid"):
                         ch = str(p_raw.get("selfSwitchCh", "A"))
@@ -497,13 +476,12 @@ class RPGMakerAnalyzer:
                         active_conditions=pconds,
                     )
 
-        # 3. Items & Skills with effect commands (common events)
         for iid, item in enumerate(self.items):
             if not isinstance(item, dict):
                 continue
             iname = item.get("name") or f"Item #{iid}"
             for eff in item.get("effects") or []:
-                if isinstance(eff, dict) and eff.get("code") == 44:  # Common Event effect
+                if isinstance(eff, dict) and eff.get("code") == 44:
                     ce_id = int(eff.get("dataId", 0))
                     self._record_event_ref(
                         f"common:{ce_id}",
@@ -552,16 +530,13 @@ class RPGMakerAnalyzer:
         return sk.label()
 
     def _cluster_key_for_name(self, name: str) -> str:
-        """Derive a generic group stem from a switch/variable name."""
         cleaned = re.sub(r"[^a-zA-Z0-9]+", " ", name).strip().lower()
         if not cleaned:
             return ""
-        # Strip trailing numbers
         tokens = [t for t in cleaned.split() if not t.isdigit()]
         if not tokens:
             return cleaned
         stem = "".join(tokens)
-        # Iteratively trim common progression suffixes to merge related flags/stages
         prev = None
         while prev != stem and len(stem) > 3:
             prev = stem
@@ -569,7 +544,6 @@ class RPGMakerAnalyzer:
         return stem or "".join(tokens)
 
     def _collect_conditioned_states(self) -> dict[StateKey, int]:
-        """Count how many times each StateKey is referenced in conditions."""
         counts: dict[StateKey, int] = {}
         for wlist in self.writers_by_state.values():
             for w in wlist:
@@ -596,7 +570,6 @@ class RPGMakerAnalyzer:
         elif writer_count >= 2:
             score += 1
 
-        # Penalize pure transient/UI/loop/camera-angle flags unless explicitly quest/stage named
         if re.search(r"\b(loop|temp|tmp|angle|opacity|scale|peek|cam|menu|status|autosave)\b", name, re.IGNORECASE):
             if not re.search(r"\b(quest|mission|stage|progress|challenge)\b", name, re.IGNORECASE):
                 score -= 3
@@ -649,7 +622,6 @@ class RPGMakerAnalyzer:
         return hints
 
     def _rank_writer_for_state(self, sk: StateKey, cur_val: Any, w: StateWriter) -> tuple[int, str]:
-        """Score how relevant a writer is right now given the current save state."""
         score = 0
         conds_met = all(self._is_condition_met(c) for c in w.conditions) if w.conditions else True
         if conds_met:
@@ -683,7 +655,6 @@ class RPGMakerAnalyzer:
         return score, f"[{sk.label()}] {w.trigger_hint} at {loc} -> {w.operation}{time_tag}{status_tag}"
 
     def detect_quests(self) -> list[QuestInfo]:
-        """Detect quests/progression tracks by clustering related switches/variables."""
         cond_counts = self._collect_conditioned_states()
         clusters: dict[str, list[tuple[int, StateKey]]] = {}
 
@@ -725,12 +696,9 @@ class RPGMakerAnalyzer:
                     else:
                         has_active_stage_or_progress = True
 
-            # Skip clusters that only have completion flags set and no active/ongoing stage
             if has_done_flag_set and not has_active_stage_or_progress:
                 continue
 
-            # Keep clusters that either have active progress, strong quest naming (score >= 5),
-            # or multiple related progression states
             if not has_non_default_value and max_score < 4 and len(states) < 2:
                 continue
 
@@ -782,7 +750,6 @@ class RPGMakerAnalyzer:
                 )
             )
 
-        # Sort active/progressed tracks ahead of unstarted ones
         quests.sort(
             key=lambda q: (
                 0 if "Current value:" not in q.current_summary and not q.current_summary.startswith("Tracked states:") else 1,
@@ -853,7 +820,6 @@ class RPGMakerAnalyzer:
         return {"items": items, "skills": skills, "times": times, "prereqs": prereqs}
 
     def simplify_quest_step(self, quest: QuestInfo) -> dict[str, Any]:
-        """Return the single clearest next action to advance `quest`."""
         best_score = -10**9
         best_sk: StateKey | None = None
         best_writer: StateWriter | None = None
@@ -983,7 +949,6 @@ class RPGMakerAnalyzer:
                     if not (cur != rhs_val):
                         return False
                 else:
-                    # Ordered comparisons: coerce numeric strings if possible
                     c_num = self._try_number(cur)
                     r_num = self._try_number(rhs_val)
                     if c_num is None or r_num is None:
@@ -1034,7 +999,6 @@ class RPGMakerAnalyzer:
         path: frozenset[StateKey] = frozenset(),
         expanded: set[StateKey] | None = None,
     ) -> dict[str, Any]:
-        """Recursively trace where `target` is modified and what conditions gate it."""
         if expanded is None:
             expanded = set()
 
@@ -1103,7 +1067,6 @@ class RPGMakerAnalyzer:
         return node
 
     def inspect_target(self, target_spec: str) -> dict[str, Any]:
-        """Inspect a common:<id> or map:<mapId>:<x>:<y>:<pageIndex> target."""
         parts = target_spec.split(":")
         if parts[0] == "common" and len(parts) == 2:
             ce_id = int(parts[1])
@@ -1187,7 +1150,6 @@ class RPGMakerAnalyzer:
             pconds = self._page_conditions(mid, page)
             cmds = page.get("list") or []
 
-            # Collect all branches & writers on this page
             all_conds: list[Condition] = list(pconds)
             page_writers: list[StateWriter] = []
             for wlist in self.writers_by_state.values():
@@ -1243,23 +1205,19 @@ class RPGMakerAnalyzer:
 
     @staticmethod
     def normalize_lookup_key(raw_key: str) -> list[str]:
-        """Return candidate lookup keys in priority order for a query string."""
         k = (raw_key or "").strip()
         if not k:
             return []
         if k.startswith(("quest:", "plugin:")):
             return [k]
-        # Bare key: check exact match, then quest:<key>, then plugin:<key>
         return [k, f"quest:{k}", f"plugin:{k}"]
 
     def find_refs_for_query(self, query: str) -> tuple[str | None, list]:
-        """Resolve a query against indexed event_refs (exact or plugin prefix)."""
         event_refs = getattr(self, "event_refs", {}) or {}
         for candidate in self.normalize_lookup_key(query):
             if candidate in event_refs:
                 return candidate, list(event_refs[candidate])
 
-        # Allow `plugin:VisuMZ_2_QuestSystem` to match all `plugin:VisuMZ_2_QuestSystem:<cmd>`
         q = (query or "").strip()
         if q.startswith("plugin:"):
             prefix = q if q.endswith(":") else f"{q}:"
@@ -1273,7 +1231,6 @@ class RPGMakerAnalyzer:
         return None, []
 
     def list_quest_keys(self, include_templates: bool = False) -> list[str]:
-        """Collect all VisuMZ_2_QuestSystem quest keys across common events and maps."""
         keys: set[str] = set()
         gd = getattr(self, "game_data", {}) or {}
 
@@ -1331,7 +1288,6 @@ class RPGMakerAnalyzer:
         trigger_hint: str,
         current_conds: list,
     ) -> None:
-        """Capture script calls (code 355/655) that manipulate quest objectives."""
         if code not in (355, 655) or not params:
             return
         script_line = str(params[0] or "")
@@ -1400,7 +1356,6 @@ class RPGMakerAnalyzer:
         return unwrapped
 
     def _load_visumz_quest_definitions(self) -> dict[str, dict[str, Any]]:
-        """Parse VisuMZ_2_QuestSystem categories, quests, and objective texts from js/plugins.js."""
         defs: dict[str, dict[str, Any]] = {}
         data_dir = self.game_data.get("data_dir")
         candidates: list[Path] = []
@@ -1487,7 +1442,6 @@ class RPGMakerAnalyzer:
         self,
         canonical_keys: set[str] | None = None,
     ) -> dict[str, dict[str, Any]]:
-        """Read quest status and 1-based objective states from save.quest_save_data (_quests)."""
         states: dict[str, dict[str, Any]] = {}
         if not self.save:
             return states
@@ -1532,7 +1486,6 @@ class RPGMakerAnalyzer:
             | {_resolve_key(k) for k in objs_failed.keys()}
         )
 
-        # Build uppercase lookup back to raw dicts inside qsys
         rev_map: dict[str, str] = {}
         for raw_k in list(objs_revealed.keys()) + list(objs_completed.keys()) + list(objs_failed.keys()):
             rev_map[_resolve_key(raw_k)] = str(raw_k)
@@ -1570,7 +1523,6 @@ class RPGMakerAnalyzer:
         return states
 
     def get_journal_quests(self, include_templates: bool = False) -> list[dict[str, Any]]:
-        """Return all VisuMZ_2_QuestSystem quests with plugin text, objectives, and save progress."""
         defs = self._load_visumz_quest_definitions()
         event_keys = set(self.list_quest_keys(include_templates=include_templates))
 
@@ -1668,7 +1620,6 @@ class RPGMakerAnalyzer:
         return results
 
     def summarize_static_databases(self) -> dict[str, Any]:
-        """Return structured static metadata across loaded RVDATA2/JSON database files and maps."""
         stems = [
             "actors",
             "armors",

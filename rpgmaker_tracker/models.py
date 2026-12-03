@@ -33,7 +33,7 @@ class StateWriter:
     """A command that modifies a switch, variable, or self-switch."""
 
     target: StateKey
-    operation: str  # e.g., "ON", "OFF", "SET 1", "ADD 1", "ON"
+    operation: str  # e.g., "ON", "OFF", "SET 1", "ADD 1"
     value: Any
     source_type: str  # "map_event" | "common_event"
     map_id: int | None
@@ -76,7 +76,6 @@ class SaveState:
     actor_skills: dict[int, set[int]] # actorId -> set of skillIds
     global_data: dict[str, Any] = field(default_factory=dict)
     config_data: dict[str, Any] = field(default_factory=dict)
-    # In SaveState (models.py), add optional fields with defaults so existing callers stay compatible:
     party_weapons: dict[int, int] = field(default_factory=dict)
     party_armors: dict[int, int] = field(default_factory=dict)
     equipped_count: int = 0
