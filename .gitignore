@@ -16,4 +16,6 @@ build-*/
 bin/
 obj/
 __pycache__/
+list-*/*.csv
+list-*/*.json
 
