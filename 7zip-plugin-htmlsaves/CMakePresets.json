@@ -22,6 +22,12 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     },
     {
+      "name": "linux",
+      "displayName": "Linux g++/clang (builds saves.so for p7zip-style hosts)",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
       "name": "mingw-debug",
       "displayName": "MSYS2 g++ (default generator), Debug",
       "inherits": "base",
@@ -35,6 +41,7 @@
     { "name": "msvc-release", "configurePreset": "msvc", "configuration": "Release" },
     { "name": "msvc-debug", "configurePreset": "msvc", "configuration": "Debug" },
     { "name": "mingw", "configurePreset": "mingw" },
+    { "name": "linux", "configurePreset": "linux" },
     { "name": "mingw-debug", "configurePreset": "mingw-debug" }
   ],
   "testPresets": [

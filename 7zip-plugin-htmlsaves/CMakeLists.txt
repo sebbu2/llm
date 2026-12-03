@@ -93,57 +93,89 @@ if(SAVES_BUILD_TESTS)
 endif()
 
 # ---- 7-Zip SDK discovery (same scheme as the other 7-Zip plugin) -------------------------------
+option(SAVES_BUILD_PLUGIN "Build the 7-Zip plugin (saves.dll / saves.so)" ON)
+option(SAVES_FETCH_7ZIP_SDK "Download the LZMA SDK when no SDK is found (needs network access)" ON)
+set(SEVENZIP_SDK_VERSION "2501" CACHE STRING "LZMA SDK version to download: 2501 = 25.01 (needs >= 23.01)")
 set(SEVENZIP_SDK_DIR "" CACHE PATH "Path to 7-Zip / LZMA SDK root directory")
 set(LZMA_SDK_DIR "" CACHE PATH "Alias for 7-Zip / LZMA SDK root directory")
+set(SEVENZIP_PLUGIN_DIR "" CACHE PATH "Where the install-plugin target copies the plugin (default: <7-Zip>/Formats on Windows)")
 
-if(NOT SEVENZIP_SDK_DIR AND LZMA_SDK_DIR)
-    set(SEVENZIP_SDK_DIR "${LZMA_SDK_DIR}")
-endif()
-
-if(NOT SEVENZIP_SDK_DIR)
-    if(DEFINED ENV{SEVENZIP_SDK_DIR} AND EXISTS "$ENV{SEVENZIP_SDK_DIR}")
-        set(SEVENZIP_SDK_DIR "$ENV{SEVENZIP_SDK_DIR}")
-    elseif(DEFINED ENV{LZMA_SDK_DIR} AND EXISTS "$ENV{LZMA_SDK_DIR}")
-        set(SEVENZIP_SDK_DIR "$ENV{LZMA_SDK_DIR}")
-    else()
-        set(_candidate_dirs
-            "C:/7zip-sdk"
-            "C:/lzma-sdk"
-            "C:/Program Files/7-Zip-SDK"
-            "/usr/local/include/7zip"
-            "/opt/7zip-sdk"
-        )
-        foreach(_dir IN LISTS _candidate_dirs)
-            if(EXISTS "${_dir}/CPP/7zip/Archive/IArchive.h")
-                set(SEVENZIP_SDK_DIR "${_dir}")
-                break()
-            endif()
-        endforeach()
+if(SAVES_BUILD_PLUGIN)
+    if(NOT SEVENZIP_SDK_DIR AND LZMA_SDK_DIR)
+        set(SEVENZIP_SDK_DIR "${LZMA_SDK_DIR}")
     endif()
-endif()
 
-# ---- the plugin DLL ----------------------------------------------------------------------------
-if(WIN32 AND SEVENZIP_SDK_DIR AND EXISTS "${SEVENZIP_SDK_DIR}/CPP/7zip/Archive/IArchive.h")
-    message(STATUS "Found 7-Zip SDK at: ${SEVENZIP_SDK_DIR}")
+    if(NOT SEVENZIP_SDK_DIR)
+        if(DEFINED ENV{SEVENZIP_SDK_DIR} AND EXISTS "$ENV{SEVENZIP_SDK_DIR}")
+            set(SEVENZIP_SDK_DIR "$ENV{SEVENZIP_SDK_DIR}")
+        elseif(DEFINED ENV{LZMA_SDK_DIR} AND EXISTS "$ENV{LZMA_SDK_DIR}")
+            set(SEVENZIP_SDK_DIR "$ENV{LZMA_SDK_DIR}")
+        else()
+            set(_candidate_dirs
+                "C:/7zip-sdk"
+                "C:/lzma-sdk"
+                "C:/Program Files/7-Zip-SDK"
+                "/usr/local/include/7zip"
+                "/opt/7zip-sdk"
+            )
+            foreach(_dir IN LISTS _candidate_dirs)
+                if(EXISTS "${_dir}/CPP/7zip/Archive/IArchive.h")
+                    set(SEVENZIP_SDK_DIR "${_dir}")
+                    break()
+                endif()
+            endforeach()
+        endif()
+    endif()
 
-    add_library(saves7z SHARED
-        src/DllMain.cpp
-        src/SaveHandler.h
-        src/SaveHandler.cpp
-        src/plugin.def
-    )
+    # Nothing found: download the LZMA SDK (it ships the CPP/ headers the plugin needs).
+    if((NOT SEVENZIP_SDK_DIR OR NOT EXISTS "${SEVENZIP_SDK_DIR}/CPP/7zip/Archive/IArchive.h")
+       AND SAVES_FETCH_7ZIP_SDK)
+        message(STATUS "No 7-Zip SDK found; downloading LZMA SDK ${SEVENZIP_SDK_VERSION}")
+        include(FetchContent)
+        FetchContent_Declare(lzmasdk
+            URL https://www.7-zip.org/a/lzma${SEVENZIP_SDK_VERSION}.7z
+            DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+        FetchContent_MakeAvailable(lzmasdk)   # the SDK has no CMakeLists: this only downloads/extracts
+        set(SEVENZIP_SDK_DIR "${lzmasdk_SOURCE_DIR}")
+    endif()
+
+    if(NOT SEVENZIP_SDK_DIR OR NOT EXISTS "${SEVENZIP_SDK_DIR}/CPP/7zip/Archive/IArchive.h")
+        message(FATAL_ERROR
+            "The 7-Zip plugin needs the 7-Zip/LZMA SDK (>= 23.01) but none was found.\n"
+            "  - pass -DSEVENZIP_SDK_DIR=<dir containing CPP/7zip/Archive/IArchive.h>, or\n"
+            "  - keep -DSAVES_FETCH_7ZIP_SDK=ON (default) with network access, or\n"
+            "  - configure with -DSAVES_BUILD_PLUGIN=OFF to build only the core library and tests.")
+    endif()
+    message(STATUS "Using 7-Zip SDK at: ${SEVENZIP_SDK_DIR}")
+
+    # ---- the plugin: saves.dll (Windows) / saves.so (Linux, macOS) -------------------------
+    set(_plugin_sources src/DllMain.cpp src/SaveHandler.h src/SaveHandler.cpp)
+    if(WIN32)
+        add_library(saves7z SHARED ${_plugin_sources} src/plugin.def)
+    else()
+        # BSTR helpers (SysAllocString & co) come from oleaut32 on Windows, from the SDK elsewhere
+        add_library(saves7z MODULE ${_plugin_sources} "${SEVENZIP_SDK_DIR}/CPP/Common/MyWindows.cpp")
+    endif()
     target_include_directories(saves7z PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         "${SEVENZIP_SDK_DIR}/CPP"
         "${SEVENZIP_SDK_DIR}/CPP/7zip"
     )
-    target_link_libraries(saves7z PRIVATE savefmt oleaut32 ole32 uuid)
-    target_compile_definitions(saves7z PRIVATE UNICODE _UNICODE NOMINMAX)
+    target_link_libraries(saves7z PRIVATE savefmt)
     saves_warnings(saves7z)
     set_target_properties(saves7z PROPERTIES
-        OUTPUT_NAME "saves"   # => Formats/saves.dll
+        OUTPUT_NAME "saves"   # => saves.dll / saves.so
         PREFIX ""
     )
+    if(WIN32)
+        target_link_libraries(saves7z PRIVATE oleaut32 ole32 uuid)
+        target_compile_definitions(saves7z PRIVATE UNICODE _UNICODE NOMINMAX)
+    else()
+        set_target_properties(saves7z PROPERTIES SUFFIX ".so")
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            target_link_options(saves7z PRIVATE -static-libgcc -static-libstdc++)
+        endif()
+    endif()
 
     if(MINGW)
         # Same recipe as the other plugin: no libstdc++/libgcc/winpthread DLL dependencies.
@@ -162,7 +194,26 @@ if(WIN32 AND SEVENZIP_SDK_DIR AND EXISTS "${SEVENZIP_SDK_DIR}/CPP/7zip/Archive/I
             )
         endif()
     endif()
-else()
-    message(STATUS "Plugin DLL not configured: needs Windows and a 7-Zip SDK "
-                   "(-DSEVENZIP_SDK_DIR=...). Core library and tests are still built.")
+
+    # ---- install-plugin: copy into the folder 7-Zip scans for format plugins -------------------
+    if(NOT SEVENZIP_PLUGIN_DIR)
+        if(WIN32)
+            if(DEFINED ENV{ProgramW6432})
+                set(_pf "$ENV{ProgramW6432}")
+            else()
+                set(_pf "$ENV{ProgramFiles}")
+            endif()
+            file(TO_CMAKE_PATH "${_pf}/7-Zip/Formats" SEVENZIP_PLUGIN_DIR)
+        endif()
+    endif()
+    if(SEVENZIP_PLUGIN_DIR)
+        add_custom_target(install-plugin
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${SEVENZIP_PLUGIN_DIR}"
+            COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:saves7z>" "${SEVENZIP_PLUGIN_DIR}"
+            DEPENDS saves7z
+            COMMENT "Installing $<TARGET_FILE_NAME:saves7z> into ${SEVENZIP_PLUGIN_DIR}")
+    else()
+        message(STATUS "Set -DSEVENZIP_PLUGIN_DIR=<dir> to enable the install-plugin target")
+    endif()
+    install(TARGETS saves7z RUNTIME DESTINATION Formats LIBRARY DESTINATION Formats)
 endif()

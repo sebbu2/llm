@@ -18,8 +18,11 @@ namespace NSaves {
 
 #define SV_TRY(x) do { const HRESULT _r = (x); if (_r != S_OK) return _r; } while (0)
 
+// OLECHAR/wchar_t is UTF-16 on Windows and UTF-32 on Linux/macOS: handle both.
+static const bool kWide32 = sizeof(wchar_t) > 2;
+
 static BSTR Utf8ToBstr(const std::string &s) {
-  std::wstring w;  // wchar_t is UTF-16 on Windows
+  std::wstring w;
   for (size_t i = 0; i < s.size();) {
     unsigned char c = (unsigned char)s[i];
     unsigned cp; int n;
@@ -27,7 +30,7 @@ static BSTR Utf8ToBstr(const std::string &s) {
     else if ((c >> 4) == 14) { cp = c & 0x0F; n = 3; } else { cp = c & 0x07; n = 4; }
     for (int k = 1; k < n && i + k < s.size(); k++) cp = (cp << 6) | ((unsigned char)s[i + k] & 0x3F);
     i += n;
-    if (cp >= 0x10000) { cp -= 0x10000; w.push_back((wchar_t)(0xD800 + (cp >> 10))); w.push_back((wchar_t)(0xDC00 + (cp & 0x3FF))); }
+    if (cp >= 0x10000 && !kWide32) { cp -= 0x10000; w.push_back((wchar_t)(0xD800 + (cp >> 10))); w.push_back((wchar_t)(0xDC00 + (cp & 0x3FF))); }
     else w.push_back((wchar_t)cp);
   }
   return SysAllocStringLen(w.c_str(), (UINT)w.size());
@@ -37,7 +40,7 @@ static std::string BstrToUtf8(const wchar_t *w) {
   std::string o;
   for (; *w; w++) {
     unsigned cp = (unsigned)*w;
-    if (cp >= 0xD800 && cp < 0xDC00 && w[1] >= 0xDC00 && w[1] < 0xE000) { cp = 0x10000 + ((cp - 0xD800) << 10) + ((unsigned)w[1] - 0xDC00); w++; }
+    if (!kWide32 && cp >= 0xD800 && cp < 0xDC00 && w[1] >= 0xDC00 && w[1] < 0xE000) { cp = 0x10000 + ((cp - 0xD800) << 10) + ((unsigned)w[1] - 0xDC00); w++; }
     if (cp < 0x80) o.push_back((char)cp);
     else if (cp < 0x800) { o.push_back((char)(0xC0 | (cp >> 6))); o.push_back((char)(0x80 | (cp & 63))); }
     else if (cp < 0x10000) { o.push_back((char)(0xE0 | (cp >> 12))); o.push_back((char)(0x80 | ((cp >> 6) & 63))); o.push_back((char)(0x80 | (cp & 63))); }
