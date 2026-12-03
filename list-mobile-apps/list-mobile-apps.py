@@ -7,6 +7,7 @@ import argparse
 import csv
 import json
 import re
+import shutil
 import subprocess
 import sys
 import urllib.error
@@ -30,20 +31,36 @@ class AppRecord:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
+def decode_bytes(raw: bytes) -> str:
+    """Decode command output bytes as UTF-8 with replacement fallback."""
+    return raw.decode("utf-8", errors="replace")
+
+
 def run_cmd(cmd: list[str]) -> tuple[int, str, str]:
+    """Execute a command and return (returncode, stdout_str, stderr_str) decoded as UTF-8."""
     proc = subprocess.run(
         cmd,
         capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        text=False,
         check=False,
     )
-    return proc.returncode, proc.stdout, proc.stderr
+    return proc.returncode, decode_bytes(proc.stdout), decode_bytes(proc.stderr)
+
+
+def read_text_file(path: Path) -> str:
+    """Read a text/log file as UTF-8, repairing cp1252 mojibake only if present."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if "\ufffd" in text:
+        try:
+            raw_bytes = path.read_bytes()
+            return decode_bytes(raw_bytes)
+        except OSError:
+            pass
+    return text
 
 
 # ---------------------------------------------------------------------------
-# Android: adb + aapt2
+# Android: adb + stat/ls + aapt2
 # ---------------------------------------------------------------------------
 
 def parse_adb_packages(text: str) -> dict[str, dict[str, Any]]:
@@ -58,7 +75,8 @@ def parse_adb_packages(text: str) -> dict[str, dict[str, Any]]:
         if "=" in payload and payload.rsplit("=", 1)[1].count(".") >= 1:
             apk_path, pkg = payload.rsplit("=", 1)
             entry = apps.setdefault(pkg.strip(), {"apk_paths": []})
-            entry["apk_paths"].append(apk_path.strip())
+            if apk_path.strip() not in entry["apk_paths"]:
+                entry["apk_paths"].append(apk_path.strip())
         else:
             # Format from `-i`: com.example.app  installer=com.android.vending
             parts = payload.split()
@@ -70,33 +88,62 @@ def parse_adb_packages(text: str) -> dict[str, dict[str, Any]]:
     return apps
 
 
-def parse_adb_dumpsys_version_and_size(text: str, pkg: str) -> tuple[str | None, int | None]:
-    """Extract versionName and optional APK byte sizes from `adb shell dumpsys package <pkg>`."""
-    in_target = False
-    version_name: str | None = None
-    sizes: list[int] = []
+def fetch_remote_apk_sizes(adb_path: str, apk_paths: list[str], batch_size: int = 50) -> dict[str, int]:
+    """Query byte sizes of remote APK paths in batched `adb shell stat` calls (with `ls` fallback)."""
+    sizes: dict[str, int] = {}
+    unique_paths = list(dict.fromkeys(p for p in apk_paths if p))
+    if not unique_paths:
+        return sizes
 
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("Package [") and f"[{pkg}]" in stripped:
-            in_target = True
-            continue
-        if in_target and stripped.startswith("Package [") and f"[{pkg}]" not in stripped:
-            break
-        if not in_target:
-            continue
+    for i in range(0, len(unique_paths), batch_size):
+        chunk = unique_paths[i : i + batch_size]
+        quoted = " ".join(f"'{p}'" for p in chunk)
+        rc, out, _ = run_cmd([adb_path, "shell", f"stat -c '%n|%s' {quoted} 2>/dev/null"])
+        parsed_any = False
+        if rc == 0 and out.strip():
+            for line in out.splitlines():
+                if "|" in line:
+                    path_part, size_part = line.rsplit("|", 1)
+                    if size_part.strip().isdigit():
+                        sizes[path_part.strip()] = int(size_part.strip())
+                        parsed_any = True
 
-        if stripped.startswith("versionName="):
-            version_name = stripped.split("=", 1)[1].strip()
-        else:
-            for m in re.finditer(r"(?:apkSize|size|bytes)=([0-9]+)", stripped):
-                sizes.append(int(m.group(1)))
+        if not parsed_any:
+            rc_ls, out_ls, _ = run_cmd([adb_path, "shell", f"ls -l {quoted} 2>/dev/null"])
+            if rc_ls == 0 and out_ls.strip():
+                for line in out_ls.splitlines():
+                    parts = line.split()
+                    # Typical toybox/toolbox `ls -l`: perms links owner group size date time path
+                    if len(parts) >= 8 and parts[4].isdigit():
+                        sizes[parts[-1]] = int(parts[4])
 
-    total_size = sum(sizes) if sizes else None
-    return version_name, total_size
+    return sizes
 
 
-def parse_aapt2_badging(text: str, locale: str = "en") -> dict[str, Any]:
+def select_localized_label(labels: dict[str, str], locale: str, default_label: str | None) -> str | None:
+    """Select localized label by exact locale, language prefix, split/region match, or default."""
+    lang_prefix = locale.split("-", 1)[0].lower()
+    locale_lower = locale.lower()
+
+    # Exact match (case-insensitive)
+    for k, v in labels.items():
+        if k.lower() == locale_lower:
+            return v
+
+    # Exact language prefix match (e.g. "fr")
+    for k, v in labels.items():
+        if k.lower() == lang_prefix:
+            return v
+
+    # Regional/script variant starting with "<lang>-" (e.g. "fr-FR", "fr-CA")
+    for k, v in labels.items():
+        if k.lower().startswith(f"{lang_prefix}-"):
+            return v
+
+    return default_label
+
+
+def parse_aapt2_badging(text: str, locale: str = "fr") -> dict[str, Any]:
     """Parse `aapt2 dump badging <file.apk>` for package name, version, and labels."""
     info: dict[str, Any] = {"labels": {}}
     pkg_match = re.search(
@@ -108,31 +155,65 @@ def parse_aapt2_badging(text: str, locale: str = "en") -> dict[str, Any]:
         info["version_code"] = pkg_match.group(2)
         info["version_name"] = pkg_match.group(3)
 
+    labels: dict[str, str] = {}
     default_label: str | None = None
+
     for line in text.splitlines():
         s = line.strip()
-        if s.startswith("application-label:"):
-            val = s.split(":", 1)[1].strip().strip("'")
+        m = re.match(r"^application-label(?:-([A-Za-z0-9_-]+))?:'(.*)'$", s)
+        if not m:
+            continue
+        loc_tag, val = m.group(1), m.group(2)
+        if loc_tag is None:
             default_label = val
-            info["labels"]["default"] = val
+            labels["default"] = val
         else:
-            m = re.match(r"^application-label-([A-Za-z0-9_-]+):'(.+)'$", s)
-            if m:
-                info["labels"][m.group(1)] = m.group(2)
+            labels[loc_tag] = val
 
-    # Prefer exact locale, then language prefix (e.g. "fr" from "fr-FR"), then default.
-    lang_prefix = locale.split("-", 1)[0].lower()
-    chosen_localized = (
-        info["labels"].get(locale)
-        or next(
-            (v for k, v in info["labels"].items() if k.lower().startswith(lang_prefix)),
-            None,
-        )
-        or default_label
-    )
-    info["localized_name"] = chosen_localized
+    info["labels"] = labels
     info["original_name"] = default_label
+    info["localized_name"] = select_localized_label(labels, locale=locale, default_label=default_label)
     return info
+
+
+def merge_badging_dicts(base_info: dict[str, Any], extra_info: dict[str, Any], locale: str) -> dict[str, Any]:
+    """Merge labels/metadata from a split APK badging result into a base badging dict."""
+    merged = dict(base_info)
+    merged_labels: dict[str, str] = dict(base_info.get("labels") or {})
+    extra_labels: dict[str, str] = dict(extra_info.get("labels") or {})
+
+    for k, v in extra_labels.items():
+        if k != "default":
+            merged_labels[k] = v
+        elif "default" not in merged_labels:
+            merged_labels["default"] = v
+
+    merged["labels"] = merged_labels
+    merged["version_name"] = merged.get("version_name") or extra_info.get("version_name")
+    merged["version_code"] = merged.get("version_code") or extra_info.get("version_code")
+
+    default_label = merged_labels.get("default") or merged.get("original_name") or extra_info.get("original_name")
+    merged["original_name"] = default_label
+    merged["localized_name"] = select_localized_label(merged_labels, locale=locale, default_label=default_label)
+    return merged
+
+
+def apk_paths_to_pull(apk_paths: list[str], locale: str) -> list[str]:
+    """Choose base APK plus relevant localized split APKs (e.g., split_config.fr.apk)."""
+    if not apk_paths:
+        return []
+    lang_prefix = locale.split("-", 1)[0].lower()
+    locale_lower = locale.lower()
+    selected: list[str] = []
+
+    for p in apk_paths:
+        lower = p.lower()
+        if lower.endswith("/base.apk") or lower == "base.apk":
+            selected.append(p)
+        elif f"split_config.{locale_lower}.apk" in lower or f"split_config.{lang_prefix}.apk" in lower:
+            selected.append(p)
+
+    return selected if selected else [apk_paths[0]]
 
 
 def collect_android(
@@ -140,14 +221,19 @@ def collect_android(
     aapt2_path: str | None = "aapt2",
     adb_out: Path | None = None,
     aapt2_out: Path | None = None,
-    locale: str = "en",
+    locale: str = "fr",
     pull_apks: bool = False,
+    keep_apks: bool = False,
+    third_party_only: bool = False,
     temp_dir: Path = Path("./_apk_tmp"),
 ) -> list[AppRecord]:
     if adb_out is not None:
-        adb_text = adb_out.read_text(encoding="utf-8", errors="replace")
+        adb_text = read_text_file(adb_out)
     else:
-        rc, out, err = run_cmd([adb_path, "shell", "pm", "list", "packages", "-f"])
+        cmd = [adb_path, "shell", "pm", "list", "packages", "-f"]
+        if third_party_only:
+            cmd.append("-3")
+        rc, out, err = run_cmd(cmd)
         if rc != 0:
             raise RuntimeError(f"adb pm list failed ({rc}): {err.strip()}")
         adb_text = out
@@ -156,37 +242,61 @@ def collect_android(
 
     badging_by_pkg: dict[str, dict[str, Any]] = {}
     if aapt2_out is not None:
-        aapt_text = aapt2_out.read_text(encoding="utf-8", errors="replace")
+        aapt_text = read_text_file(aapt2_out)
         parsed = parse_aapt2_badging(aapt_text, locale=locale)
         if "package" in parsed:
             badging_by_pkg[parsed["package"]] = parsed
     elif aapt2_path and pull_apks and adb_out is None:
         temp_dir.mkdir(parents=True, exist_ok=True)
-        for pkg, meta in pkg_map.items():
-            apk_paths = meta.get("apk_paths", [])
-            if not apk_paths:
-                continue
-            local_apk = temp_dir / f"{pkg}.apk"
-            rc_pull, _, _ = run_cmd([adb_path, "pull", apk_paths[0], str(local_apk)])
-            if rc_pull == 0 and local_apk.exists():
-                rc_aapt, aapt_out_str, _ = run_cmd([aapt2_path, "dump", "badging", str(local_apk)])
-                if rc_aapt == 0:
-                    badging_by_pkg[pkg] = parse_aapt2_badging(aapt_out_str, locale=locale)
-                size_val = local_apk.stat().st_size
-                meta["pulled_size_bytes"] = size_val
+        try:
+            for idx, (pkg, meta) in enumerate(sorted(pkg_map.items())):
+                targets = apk_paths_to_pull(meta.get("apk_paths", []), locale=locale)
+                if not targets:
+                    continue
+                pkg_dir = temp_dir / pkg
+                pkg_dir.mkdir(parents=True, exist_ok=True)
+                pkg_badging: dict[str, Any] = {"package": pkg, "labels": {}}
+
+                for t_idx, remote_apk in enumerate(targets):
+                    local_apk = pkg_dir / f"{t_idx}_{Path(remote_apk).name}"
+                    rc_pull, _, _ = run_cmd([adb_path, "pull", remote_apk, str(local_apk)])
+                    if rc_pull == 0 and local_apk.exists():
+                        rc_aapt, aapt_out_str, _ = run_cmd([aapt2_path, "dump", "badging", str(local_apk)])
+                        if rc_aapt == 0:
+                            parsed_part = parse_aapt2_badging(aapt_out_str, locale=locale)
+                            pkg_badging = merge_badging_dicts(pkg_badging, parsed_part, locale=locale)
+
+                if pkg_badging.get("labels"):
+                    badging_by_pkg[pkg] = pkg_badging
+
+                if not keep_apks and pkg_dir.exists():
+                    shutil.rmtree(pkg_dir, ignore_errors=True)
+        finally:
+            if not keep_apks and temp_dir.exists():
+                shutil.rmtree(temp_dir, ignore_errors=True)
+
+    all_apk_paths: list[str] = [p for meta in pkg_map.values() for p in meta.get("apk_paths", [])]
+    remote_sizes: dict[str, int] = fetch_remote_apk_sizes(adb_path, all_apk_paths) if adb_out is None else {}
 
     records: list[AppRecord] = []
     for pkg, meta in sorted(pkg_map.items()):
         version: str | None = None
-        size_bytes: int | None = meta.get("pulled_size_bytes")
+        apk_paths: list[str] = meta.get("apk_paths", [])
+
+        if remote_sizes:
+            matched_sizes = [remote_sizes[p] for p in apk_paths if p in remote_sizes]
+            size_bytes: int | None = sum(matched_sizes) if matched_sizes else None
+        else:
+            size_bytes = None
 
         if adb_out is None:
             rc_dump, dump_out, _ = run_cmd([adb_path, "shell", "dumpsys", "package", pkg])
             if rc_dump == 0:
-                v_name, d_size = parse_adb_dumpsys_version_and_size(dump_out, pkg)
-                version = v_name
-                if size_bytes is None:
-                    size_bytes = d_size
+                for line in dump_out.splitlines():
+                    s = line.strip()
+                    if s.startswith("versionName="):
+                        version = s.split("=", 1)[1].strip()
+                        break
 
         b = badging_by_pkg.get(pkg, {})
         version = b.get("version_name") or version
@@ -204,7 +314,7 @@ def collect_android(
                 size_bytes=size_bytes,
                 store_link=f"https://play.google.com/store/apps/details?id={urllib.parse.quote(pkg)}",
                 extra={
-                    "apk_paths": meta.get("apk_paths", []),
+                    "apk_paths": apk_paths,
                     "installer": meta.get("installer"),
                 },
             )
@@ -220,7 +330,6 @@ def collect_android(
 def parse_ideviceinstaller_list(text: str) -> list[dict[str, Any]]:
     """Parse `ideviceinstaller -l` output."""
     items: list[dict[str, Any]] = []
-    # Common format: cf.bundle.id, "Version", "Display Name"
     for line in text.splitlines():
         s = line.strip()
         if not s or s.startswith("CFBundleIdentifier") or s.startswith("Total:"):
@@ -235,7 +344,6 @@ def parse_ideviceinstaller_list(text: str) -> list[dict[str, Any]]:
                 }
             )
             continue
-        # Fallback tab/space separated: <bundle_id> <name>
         parts = re.split(r"\s{2,}|\t+", s, maxsplit=1)
         if len(parts) == 2 and "." in parts[0]:
             items.append(
@@ -294,7 +402,7 @@ def lookup_itunes_batch(bundle_ids: list[str], country: str = "fr", batch_size: 
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:
-                payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+                payload = json.loads(decode_bytes(resp.read()))
                 for item in payload.get("results", []):
                     bid = item.get("bundleId")
                     if bid:
@@ -315,9 +423,9 @@ def collect_ios(
     raw_items: list[dict[str, Any]] = []
 
     if idevice_out is not None:
-        raw_items.extend(parse_ideviceinstaller_list(idevice_out.read_text(encoding="utf-8", errors="replace")))
+        raw_items.extend(parse_ideviceinstaller_list(read_text_file(idevice_out)))
     elif pymobile_out is not None:
-        raw_items.extend(parse_pymobiledevice3_apps(pymobile_out.read_text(encoding="utf-8", errors="replace")))
+        raw_items.extend(parse_pymobiledevice3_apps(read_text_file(pymobile_out)))
     else:
         rc, out, _ = run_cmd([ideviceinstaller_path, "-l"])
         if rc == 0 and out.strip():
@@ -384,7 +492,7 @@ def write_csv(records: list[AppRecord], path: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Collect and merge Android & iOS app inventories.")
-    parser.add_argument("--run-android", action="store_true", help="Invoke adb / aapt2 live")
+    parser.add_argument("--run-android", action="store_true", help="Invoke adb / stat / aapt2 live")
     parser.add_argument("--run-ios", action="store_true", help="Invoke ideviceinstaller / pymobiledevice3 live")
     parser.add_argument("--adb-path", default="adb")
     parser.add_argument("--aapt2-path", default="aapt2")
@@ -395,7 +503,9 @@ def main() -> int:
     parser.add_argument("--idevice-out", type=Path, help="Path to saved `ideviceinstaller -l` output")
     parser.add_argument("--pymobile-out", type=Path, help="Path to saved `pymobiledevice3 apps list` output")
     parser.add_argument("--pull-apks", action="store_true", help="Pull APKs over adb and run aapt2 badging")
-    parser.add_argument("--locale", default="fr", help="Preferred locale tag for localized name (e.g., fr, en)")
+    parser.add_argument("--keep-apks", action="store_true", help="Keep pulled APK files in temp dir after badging")
+    parser.add_argument("--third-party-only", action="store_true", help="List only third-party Android packages (-3)")
+    parser.add_argument("--locale", default="fr", help="Preferred locale tag for localized name (e.g., fr, fr-FR, en)")
     parser.add_argument("--country", default="fr", help="App Store storefront country code for iTunes lookup")
     parser.add_argument("--no-itunes-lookup", action="store_true", help="Skip iTunes Lookup API requests")
     parser.add_argument("--json-out", type=Path, default=Path("apps_merged.json"))
@@ -413,6 +523,8 @@ def main() -> int:
                 aapt2_out=args.aapt2_out,
                 locale=args.locale,
                 pull_apks=args.pull_apks,
+                keep_apks=args.keep_apks,
+                third_party_only=args.third_party_only,
             )
         )
 
