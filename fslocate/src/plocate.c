@@ -16,12 +16,14 @@
 
 #ifndef FSL_HAVE_ZSTD
 int plocate_available(void) { return 0; }
+void plocate_describe(char *buf, size_t n) { snprintf(buf, n, "not available (built without libzstd)"); }
 int plocate_write(const char *file, db_t *db, int block_size) { (void)file; (void)db; (void)block_size; return -3; }
 int plocate_read(const char *file, db_t *db) { (void)file; (void)db; return -3; }
 #else
 #include <zstd.h>
 
 int plocate_available(void) { return 1; }
+void plocate_describe(char *buf, size_t n) { snprintf(buf, n, "native read/write (libzstd %s)", ZSTD_versionString()); }
 
 #define HDR_SIZE 112
 #define NUM_OVERFLOW 16
@@ -330,7 +332,7 @@ int plocate_read(const char *file, db_t *db) {
         while (p <= end) {
             const uint8_t *e = memchr(p, 0, (size_t)(end - p));
             if (!e) e = end;
-            if (e > p) { dirrec_t *r = db_add(db); r->path = xmalloc((size_t)(e - p) + 1); memcpy(r->path, p, (size_t)(e - p)); r->path[e - p] = 0; }
+            if (e > p) { dirrec_t *r = db_add(db); r->flat = 1; r->path = xmalloc((size_t)(e - p) + 1); memcpy(r->path, p, (size_t)(e - p)); r->path[e - p] = 0; }
             p = e + 1;
         }
     }

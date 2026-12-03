@@ -74,6 +74,7 @@ void     scan_clear(scan_t *s);
 typedef struct {
     char *path; uint64_t sec; uint32_t nsec;
     uint8_t *ents; size_t len; int fresh;
+    int flat;                        /* path-only pseudo record (from a flat format, no directory structure) */
 } dirrec_t;
 typedef struct {
     dirrec_t *d; size_t cnt, cap;
@@ -88,21 +89,23 @@ void db_free(db_t *db);
 void db_finalize(db_t *db);                       /* sort + dedupe */
 void db_prune(db_t *db, char **prefixes, size_t n);
 void db_merge_old(db_t *nw, db_t *old);           /* keep what nw did not rescan */
+void db_merge_old_all(db_t *nw, db_t *old);       /* take over everything (pure conversion) */
 typedef void (*path_cb)(const char *path, void *ud);
 void db_foreach(const db_t *db, path_cb cb, void *ud);
 void db_counts(const db_t *db, size_t *dirs, size_t *files);
 
 int mlocate_read(const char *file, db_t *db);     /* 0 ok, 1 not mlocate, -2 no file */
 int mlocate_write(const char *file, db_t *db);    /* 0 ok */
-int gnu_write(const char *file, db_t *db);        /* LOCATE02, 0 ok */
-int gnu_read(const char *file, db_t *db);         /* 0 ok, 1 not LOCATE02, -2 no file */
+int gnu_write(const char *file, db_t *db, int slocate);   /* LOCATE02, or slocate (security level = db->require_visibility) */
+int gnu_read(const char *file, db_t *db, int *fmt);       /* LOCATE02 or slocate; 0 ok, 1 neither, -2 no file */
+void db_unflatten(db_t *db);                      /* rebuild directory records from path-only records */
 
 /* plocate.db (needs libzstd; otherwise both return -3) */
 int plocate_available(void);
 int plocate_write(const char *file, db_t *db, int block_size);
 int plocate_read(const char *file, db_t *db);     /* 0 ok, 1 not plocate, -1 damaged, -2 no file, -3 no zstd */
 
-enum { FMT_MLOCATE = 0, FMT_GNU = 1, FMT_PLOCATE = 2 };
+enum { FMT_MLOCATE = 0, FMT_GNU = 1, FMT_PLOCATE = 2, FMT_SLOCATE = 3 };
 int db_read_any(const char *file, db_t *db, int *fmt);  /* detects the format; 0 ok, else as above */
 FILE *fsl_open_tmp(const char *file, char **tmpname);
 int   fsl_commit_tmp(FILE *f, const char *tmp, const char *file, int err);
@@ -131,6 +134,8 @@ enum { PM_FIXED, PM_WILD, PM_BRE, PM_ERE, PM_PERL };
 typedef struct pats pats_t;
 pats_t *pats_new(char **pat, size_t n, int mode, int icase, int all);  /* dies on a bad pattern */
 size_t  pats_count(const pats_t *p);
+void    match_describe(char *buf, size_t n);              /* which engine -P uses */
+void    plocate_describe(char *buf, size_t n);
 int     pats_match(const pats_t *p, const char *path);
 
 /* ---------------------------------------------------------------- mounts.c */

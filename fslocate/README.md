@@ -14,15 +14,24 @@ merged and atomically rewritten, so volumes that are offline keep their entries.
 | HFS+ / HFSX / HFS | raw catalog B-tree (incl. HFS+ inside an HFS wrapper; MacRoman names for classic HFS); journal not replayed, names kept in on-disk NFD |
 | anything else (APFS, ext4, UFS, ZFS...) | `--auto` falls back to a plain `readdir` walk (POSIX only) |
 
-Output formats (`-f`):
-* `mlocate` (default): the richest one; `plocate-build mlocate.db plocate.db` converts it.
-* `plocate`: native `plocate.db`, readable by the real `plocate` (checked against plocate 1.1.19, header version 1 /
-  max_version 2). Needs libzstd at build time (see Build). Written with FOR/CONSTANT posting-list blocks and no
-  zstd dictionary, so files come out roughly 5-15% larger than `plocate-build`'s. `-b N` sets paths per block
-  (default 32). The covered mount points are kept in the file's conf block, so it can be updated in place.
-* `gnu`: GNU LOCATE02. It carries no volume information, so an existing GNU file is replaced, not updated.
-Reading (`-l`, `-s`/patterns, `-S`) detects mlocate, plocate and GNU files automatically; an existing mlocate or
-plocate file is merged on update whichever output format is chosen.
+Locate database formats, **all readable and writable** (`-f` picks the output, the input is detected automatically):
+
+| Format | Notes |
+|---|---|
+| `mlocate` (default) | directory records with mtimes; the only one that keeps the directory/file distinction |
+| `plocate` | native `plocate.db`, readable by the real `plocate` (checked against 1.1.19; header version 1, max_version 2). Needs libzstd at build time. FOR/CONSTANT posting-list blocks and no zstd dictionary, so files are ~5-15% larger than `plocate-build`'s. `-b N` = paths per block (default 32). |
+| `gnu` | GNU findutils `LOCATE02` (front-coded). Checked in both directions with the real `locate` and `frcode` of findutils 4.9. The pre-4.0 bigram format is not supported. |
+| `slocate` | slocate's format, which differs from LOCATE02: the file starts with the ASCII security level (`0`/`1`) and a NUL instead of the `LOCATE02` header, and the first entry has no offset byte. Permissions are not stored. Written with level 0; `--visibility` writes level 1 (GNU locate and slocate then check that files still exist). Verified against GNU locate's slocate reader. |
+
+mlocate and plocate files remember which mount points they cover; `gnu` and `slocate` files cannot, so when one of those
+is updated, entries below the rescanned mount points are replaced and everything else is kept.
+
+### Converting and updating
+    fslocate -I old.gnu -o new.plocate -f plocate          # pure conversion, any format to any format
+    fslocate -I old.db  -o new.db -f slocate -a            # convert and update from a new scan of all volumes
+    fslocate -d /dev/sdb1:/mnt/usb -o my.db                # plain update: the -o file is read first (use -n to ignore it)
+Converting a flat format (gnu, slocate, plocate) to mlocate rebuilds directory records from the paths: a path that
+is the parent of another one is a directory, any leaf is taken for a file (empty directories cannot be told apart).
 
 ## Build
     cmake -B build -S . && cmake --build build
@@ -30,6 +39,8 @@ plocate file is merged on update whichever output format is chosen.
     # (apt install libzstd-dev, brew install zstd, vcpkg install zstd, ...). If it is not installed:
     #   cmake -B build -S . -DFSLOCATE_FETCH_ZSTD=ON      (downloads and statically links zstd 1.5.6)
     # Without libzstd everything else works; only -f plocate and reading plocate files are disabled.
+    # -P engine: PCRE2 if found, else PCRE (libpcre), else the built-in engine; force one with
+    #   cmake -B build -S . -DFSLOCATE_PCRE=auto|pcre2|pcre|builtin     ('fslocate -V' prints the engine in use)
     # macOS universal: cmake -B build -S . -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
 
 ## Use (raw devices need root / Administrator)
@@ -55,7 +66,8 @@ patterns that start with `-`. Search exit status: 0 = matches, 1 = none, 2 = inv
   without one it is a substring test, like locate.
 * `-G`/`-E` are implemented by a built-in portable engine (no `<regex.h>` needed, same behaviour on every OS),
   checked against GNU grep: classes, intervals, groups, alternation, back-references, `\w \W \s \S \b \B \< \>`.
-* `-P` is a common Perl subset, not PCRE: `\d \w \s \b` (ASCII-only like PCRE without UCP), `\A \z`, `\xHH`,
+* `-P` uses PCRE2 when the build found it, else PCRE, else the built-in engine (`fslocate -V` says which).
+  With PCRE2/PCRE you get the full library (UTF-8 mode, JIT when available). The built-in engine is a common Perl subset: `\d \w \s \b` (ASCII-only like PCRE without UCP), `\A \z`, `\xHH`,
   `\Q..\E`, `(?:)`, `(?i)`, `(?i:)`, named groups, lookahead and lookbehind, lazy/possessive suffixes
   (treated as greedy: same yes/no answer). No atomic groups, recursion or conditionals.
 * Matching is on UTF-8 characters; case folding covers ASCII and Latin-1. A pattern that blows a step
@@ -63,8 +75,8 @@ patterns that start with `-`. Search exit status: 0 = matches, 1 = none, 2 = inv
 
 ## Notes
 * FAT/exFAT timestamps have no time zone and are stored as UTC. Windows paths are stored as `C:/dir/file`.
-* `-S` prints `N directories, M files (mlocate format)` for mlocate files and `N entries (... format)` for GNU
-  and plocate files, which cannot tell directories from files. The end-of-scan line is the same line.
+* `-S` prints `N directories, M files (mlocate format)` for mlocate files and `N entries (... format)` for GNU,
+  slocate and plocate files, which cannot tell directories from files. The end-of-scan line is the same line.
 * plocate only filters out files that no longer exist (and applies access checks) when the database's visibility flag is set.
   Native files from `-f plocate` leave it off by default, so entries of unmounted volumes are still found; `--visibility` turns
   it on. Databases converted by `plocate-build` have the flag on by default.
