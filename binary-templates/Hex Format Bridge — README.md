@@ -18,9 +18,9 @@ Current state of this tree:
 | Measure | Value |
 | --- | --- |
 | Dialects parsed and emitted | 12 / 12 |
-| Upstream schemas converted, per target | 823 of 848 (25 declare no layout) |
-| Conversion rows in `report/conversions.csv` | 9876 ok, 0 error, 0 unsupported, 25 empty |
-| Reparse round trips (`report/validation.json`) | 9708 checked, 9708 ok |
+| Upstream schemas converted, per target | 2720 of 2836 (116 declare no layout) |
+| Conversion rows in `report/conversions.csv` | 32640 ok, 0 error, 0 unsupported, 116 empty |
+| Reparse round trips (`report/validation.json`) | 32640 checked, 32640 ok |
 | 12x12 cross matrix (`report/cross_matrix.csv`) | 5760 of 5760, 144 cells |
 | Formats in the catalog (`report/formats.csv`) | 2794 (1093 file formats, 1701 protocol dissectors) |
 | Sample suite (`hfb test`) | 21 samples, 252 cells ok, 101 assertions, 0 failing |
@@ -153,6 +153,32 @@ Extensions are normalised before matching (`jpeg`/`jpg`, `elf32`/`elf64`/`elf`,
 `dosdate`/`dos`, and so on), so a Kaitai file for one variant and an ImHex
 pattern for another land on the same row.
 
+### Which corpora can be read back
+
+The catalog only knows file names; `hfb/harvest.py` turns the same scan into a
+list of *sources* that `hfb batch` can parse. Nine of the twelve tools ship
+machine-readable schemas, so their files are both catalog rows and conversion
+sources:
+
+| Native reader | Corpus | Files | What it reads |
+| --- | --- | --- | --- |
+| `lang/bt.py` | 010 Editor | 343 | Binary Template source |
+| `lang/hexpat.py` | ImHex | 302 | pattern language, local `#include` inlined |
+| `lang/kaitai.py` | Kaitai Struct | 193 | YAML `.ksy` |
+| `lang/native.py` | Wireshark | 1723 | `proto_tree_add_item` / `hf_*` field tables in dissector C |
+| `lang/native.py` | Synalyze It! | 122 | `ufwb` XML grammar |
+| `lang/native.py` | GNU poke | 63 | `.pk` pickle source |
+| `lang/native.py` | Hex Fiend | 55 | Tcl template |
+| `lang/native.py` | Hex Editor Neo | 26 | C-like structure library (also reads `.ksy`) |
+| `lang/native.py` | Okteta | 9 | `.osd` XML structure definition |
+
+That is 2836 files. Binary Ninja's `binaryninja-api` and ReHex's plugin tree
+are C++/Lua *code* with no declarative layout, and UltraEdit publishes no
+template corpus at all, so those three tools stay targets only -- they gain
+every converted row but contribute none. Wireshark's `wiretap/file_access.c`
+is skipped as a source because it is a table of 98 file-format names rather
+than a field layout.
+
 ## Making the listings
 
 Three commands write the report tables. They read `report/conversions.csv` to
@@ -217,7 +243,10 @@ hfb/
   testkit.py       runs each schema of each dialect over each sample
   validate.py      reparse every emitted file and diff it against the source IR
   lint.py          finds stale or missing metadata in emitted files
-  lang/            one module per dialect family: bt, hexpat, kaitai, desc_io
+  lang/            one module per dialect family: bt, hexpat, kaitai, desc_io,
+                   native (Wireshark C, Synalyze XML, Okteta OSD, poke,
+                   Hex Editor Neo, Hex Fiend Tcl)
+  harvest.py       which catalog files are parseable sources, per tool
 tests/test_hfb.py  unit tests
 report/            generated tables (formats, support matrix, cross matrix, conversions)
 out/               generated trees and samples
@@ -227,10 +256,13 @@ REPORT.md          the long-form write-up: method, numbers, per-dialect notes, l
 
 ## Limits worth knowing
 
-- 25 of the 848 upstream schemas declare no field layout at all -- 24 of them
-  are the syntax-highlighting templates that ship with 010 Editor (`CSS.bt`,
-  `SQL.bt`, `Python.bt` and friends), plus `MongoDBWireProtocol.bt`, which
-  contains only functions. They are counted as `empty`, not as failures.
+- 116 of the 2836 harvested files declare no field layout at all: 66 Wireshark
+  dissectors that only register a protocol name and never add a field, 25 010
+  syntax-highlighting templates (`CSS.bt`, `SQL.bt`, `Python.bt` and friends,
+  plus `MongoDBWireProtocol.bt`, which contains only functions), 17 poke
+  pickles that define functions rather than a type, 6 Hex Fiend disassembler
+  templates, and 2 Synalyze grammars. They are counted as `empty`, not as
+  failures.
 - A loop whose trip count depends on a value read earlier in the same struct,
   or on a template parameter, is emitted once with a warning instead of being
   unrolled. The `s_header.SectionFileOffsets[i]` pattern in ELF templates is

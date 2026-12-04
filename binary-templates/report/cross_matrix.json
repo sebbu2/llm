@@ -16,62 +16,62 @@
  "per_lang": 40,
  "per_source": {
   "kaitai": {
-   "files": 809,
+   "files": 2720,
    "sampled": 40,
    "parsed": 40
   },
   "hexneo": {
-   "files": 809,
+   "files": 2720,
    "sampled": 40,
    "parsed": 40
   },
   "hexpat": {
-   "files": 809,
+   "files": 2720,
    "sampled": 40,
    "parsed": 40
   },
   "synalyze": {
-   "files": 809,
+   "files": 2720,
    "sampled": 40,
    "parsed": 40
   },
   "okteta": {
-   "files": 809,
+   "files": 2720,
    "sampled": 40,
    "parsed": 40
   },
   "bt": {
-   "files": 809,
+   "files": 2720,
    "sampled": 40,
    "parsed": 40
   },
   "poke": {
-   "files": 809,
+   "files": 2720,
    "sampled": 40,
    "parsed": 40
   },
   "wireshark": {
-   "files": 809,
+   "files": 2720,
    "sampled": 40,
    "parsed": 40
   },
   "binja": {
-   "files": 809,
+   "files": 2720,
    "sampled": 40,
    "parsed": 40
   },
   "hexfiend": {
-   "files": 809,
+   "files": 2720,
    "sampled": 40,
    "parsed": 40
   },
   "ultraedit": {
-   "files": 809,
+   "files": 2720,
    "sampled": 40,
    "parsed": 40
   },
   "rehex": {
-   "files": 809,
+   "files": 2720,
    "sampled": 40,
    "parsed": 40
   }

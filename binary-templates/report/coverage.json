@@ -1,60 +1,60 @@
 {
  "formats_total": 2794,
- "formats_gained_any": 698,
+ "formats_gained_any": 2504,
  "impls_before": 3023,
- "impls_after": 10481,
+ "impls_after": 30338,
  "formats_multi_before": 133,
- "formats_multi_after": 706,
+ "formats_multi_after": 2504,
  "formats_single_before": 2661,
- "formats_single_after": 2088,
+ "formats_single_after": 290,
  "per_tool": {
   "010": {
    "native": 343,
-   "converted": 380
-  },
-  "kaitai": {
-   "native": 193,
-   "converted": 505
-  },
-  "wireshark": {
-   "native": 1799,
-   "converted": 678
-  },
-  "okteta": {
-   "native": 9,
-   "converted": 696
-  },
-  "rehex": {
-   "native": 4,
-   "converted": 695
-  },
-  "synalyze": {
-   "native": 122,
-   "converted": 678
+   "converted": 2183
   },
   "ultraedit": {
    "native": 0,
-   "converted": 698
+   "converted": 2504
+  },
+  "okteta": {
+   "native": 9,
+   "converted": 2495
+  },
+  "wireshark": {
+   "native": 1799,
+   "converted": 846
+  },
+  "kaitai": {
+   "native": 193,
+   "converted": 2311
   },
   "hexfiend": {
    "native": 55,
-   "converted": 669
-  },
-  "poke": {
-   "native": 108,
-   "converted": 690
-  },
-  "binja": {
-   "native": 62,
-   "converted": 694
+   "converted": 2454
   },
   "hexneo": {
    "native": 26,
-   "converted": 679
+   "converted": 2478
+  },
+  "poke": {
+   "native": 108,
+   "converted": 2458
+  },
+  "rehex": {
+   "native": 4,
+   "converted": 2501
+  },
+  "binja": {
+   "native": 62,
+   "converted": 2499
   },
   "imhex": {
    "native": 302,
-   "converted": 396
+   "converted": 2202
+  },
+  "synalyze": {
+   "native": 122,
+   "converted": 2384
   }
  },
  "top_gains": [

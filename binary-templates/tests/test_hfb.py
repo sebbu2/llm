@@ -159,7 +159,11 @@ def test_batch_sources_are_discovered():
         pytest.skip("corpora not present")
     srcs = batch.sources()
     assert len(srcs) >= 700
-    assert {s["lang"] for s in srcs} == {"bt", "hexpat", "ksy"}
+    langs = {s["lang"] for s in srcs}
+    # every tool corpus the catalog knows about becomes a source, not only the
+    # three that used to be hard-coded
+    assert {"bt", "hexpat", "kaitai"} <= langs
+    assert len(langs) >= 3
 
 
 # ------------------------------------------------- symmetric input and output

@@ -143,6 +143,11 @@ def _decls(p: P, sch: ir.Schema):
             if v == "fn":
                 _skip_block(p, sch, "function")
                 continue
+            if v in ("if", "for", "match"):
+                # file-scope control flow (wrappers around an included layout)
+                root = sch.types.setdefault("__root__", ir.Struct("__root__"))
+                {"if": _conditional, "for": _for, "match": _match}[v](p, sch, root)
+                continue
             # top-level placement:  Foo x @ 0x10;   or   Foo x[4] @ 0;
             _top_level(p, sch)
         except ParseError as e:
@@ -216,8 +221,8 @@ def _struct(p: P, sch: ir.Schema, is_union: bool):
             sch.warnings.append(f"{name}: {e}")
             _recover(p)
     p.expect("}")
+    _attrs(p)          # `struct X { ... } [[static]];` - attributes precede the semicolon
     p.eat(";")
-    _attrs(p)
     if is_union:
         sch.warnings.append(f"union {name} flattened: IR has no overlap support")
 

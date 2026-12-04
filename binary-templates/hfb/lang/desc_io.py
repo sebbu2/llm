@@ -534,8 +534,10 @@ def emit_poke(sch: ir.Schema) -> str:
             out.append("    " + _poke_field(fd))
         out.append("  };")
         out.append("")
+    # the whole descriptor: a Wireshark dissector can register hundreds of
+    # fields and the old 200 kB guard silently truncated the JSON
     out.append(json_comment_prefix("pk") + MARKER_JSON +
-               json.dumps(d, separators=(",", ":"), sort_keys=True)[:200000] +
+               json.dumps(d, separators=(",", ":"), sort_keys=True) +
                json_comment_suffix("pk"))
     return "\n".join(out) + "\n"
 
@@ -565,6 +567,10 @@ def _poke_field(fd: dict) -> str:
 
 
 def parse_poke(text: str, source: str = "input") -> ir.Schema:
+    """hfb's own output carries a descriptor; a real pickle does not."""
+    from . import native
+    if MARKER_JSON not in text:
+        return native.parse_poke(text, source)
     return desc.from_desc(find_json_comment(text))
 
 
@@ -616,6 +622,12 @@ def _lua_str(s: str) -> str:
 
 
 def parse_wireshark(text: str, source: str = "input") -> ir.Schema:
+    """Lua dissectors from hfb, or a C dissector from Wireshark's own tree."""
+    from . import native
+    if MARKER_JSON not in text and ("hf_register_info" in text
+                                    or "proto_register_protocol" in text
+                                    or source.endswith(".c")):
+        return native.parse_wireshark_c(text, source)
     return desc.from_desc(find_lua_table(text, "schema"))
 
 
@@ -672,6 +684,10 @@ def _syn_field_xml(fd: dict, ids) -> str:
 
 
 def parse_synalyze(text: str, source: str = "input") -> ir.Schema:
+    """A real ``.grammar`` is ufwb XML; hfb's own output also carries a schema."""
+    from . import native
+    if MARKER_XML not in text:
+        return native.parse_synalyze_xml(text, source)
     return desc.from_desc(find_xml_schema(text))
 
 
@@ -717,6 +733,9 @@ def _okteta_field_xml(fd: dict) -> str:
 
 
 def parse_okteta(text: str, source: str = "input") -> ir.Schema:
+    from . import native
+    if MARKER_XML not in text:
+        return native.parse_okteta_osd(text, source)
     return desc.from_desc(find_xml_schema(text))
 
 
@@ -740,7 +759,7 @@ def emit_binja(sch: ir.Schema) -> str:
         out.append(f"_add(bv, {sd['name']!r}, {_binja_struct(sd)!r})")
     out.append("")
     out.append("# " + MARKER_JSON +
-               json.dumps(d, separators=(",", ":"), sort_keys=True)[:200000])
+               json.dumps(d, separators=(",", ":"), sort_keys=True))
     return "\n".join(out) + "\n"
 
 
@@ -810,6 +829,10 @@ def emit_hexfiend(sch: ir.Schema) -> str:
 
 
 def parse_hexfiend(text: str, source: str = "input") -> ir.Schema:
+    """Hex Fiend templates are Tcl; hfb's own output embeds a schema word."""
+    from . import native
+    if 'set schema' not in text:
+        return native.parse_hexfiend(text, source)
     return desc.from_desc(find_tcl_value(text, "schema"))
 
 

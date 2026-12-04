@@ -48,10 +48,55 @@ TARGETS: Dict[str, Target] = {
                     "no declarative schema: templates/annotations only"),
 }
 
+def _inline_hexpat_includes(text: str, source: str, seen=None) -> str:
+    """Splice local ``#include "x.hexpat"`` files in, as ImHex does.
+
+    Several ImHex patterns are thin wrappers: the real layout lives in an
+    included file and the wrapper only adds a conditional field.  ImHex looks
+    includes up along its include path, so a name is tried next to the file and
+    then in successively higher directories.  Missing or already-visited
+    includes are left untouched so the caller still sees the original text.
+    """
+    import os
+    import re as _re
+    if not source or not os.path.isfile(source):
+        return text
+    seen = set() if seen is None else seen
+    seen.add(os.path.realpath(source))
+    if len(seen) > 8:
+        return text
+    here = os.path.dirname(os.path.abspath(source))
+    roots = [here, os.path.dirname(here), os.path.dirname(os.path.dirname(here))]
+
+    def sub(m):
+        name, whole = m.group(1), m.group(0)
+        for root in roots:
+            cand = os.path.join(root, name)
+            if not os.path.isfile(cand) or os.path.realpath(cand) in seen:
+                continue
+            body = open(cand, encoding="utf-8", errors="replace").read()
+            return "// hfb: inlined %s\n%s" % (name, _inline_hexpat_includes(body, cand, seen))
+        return whole
+
+    return _re.sub(r'^\s*#include\s+"([^"]+)"[^\n]*$', sub, text, flags=_re.M)
+
+
+def _parse_hexpat(text: str, source: str = "input"):
+    return hexpat.parse_hexpat(_inline_hexpat_includes(text, source), source)
+
+
+def _parse_hexneo(text: str, source: str = "input"):
+    """Hex Editor Neo reads Kaitai files natively, and has its own C-like language."""
+    from .lang import native
+    if text.lstrip().startswith(("meta:", "id:", "---")) or "\nseq:" in text:
+        return kaitai.parse_ksy(text, source)
+    return native.parse_hexneo(text, source)
+
+
 PARSERS = {
     "kaitai": kaitai.parse_ksy,
-    "hexneo": kaitai.parse_ksy,
-    "hexpat": hexpat.parse_hexpat,
+    "hexpat": _parse_hexpat,
+    "hexneo": _parse_hexneo,
     "bt": bt.parse_bt,
     "poke": desc_io.parse_poke,
     "wireshark": desc_io.parse_wireshark,
@@ -79,7 +124,25 @@ def to_ir(text: str, lang: str, source: str = "input") -> ir.Schema:
     p = PARSERS.get(lang)
     if p is None:
         raise ValueError(f"no parser for {lang}")
-    return p(text, source)
+    sch = p(text, source)
+    return _promote_root(sch)
+
+
+def _promote_root(sch: ir.Schema) -> ir.Schema:
+    """A file whose root type is empty but which has one populated type.
+
+    Templates and grammars often declare ``typedef struct { ... } NAME;`` and
+    then never instantiate it at file scope.  The layout is still there, so the
+    populated type becomes the entry point instead of being emitted unreachable.
+    """
+    if sch.root and sch.root in sch.types and sch.types[sch.root].fields:
+        return sch
+    populated = [n for n, st in sch.types.items() if st.fields]
+    empty_root = [n for n, st in sch.types.items() if not st.fields]
+    if len(populated) == 1 and empty_root:
+        sch.root = populated[0]
+        sch.warnings.append(f"root type had no fields; entry point is {populated[0]}")
+    return sch
 
 
 def sanitise(sch: ir.Schema) -> ir.Schema:

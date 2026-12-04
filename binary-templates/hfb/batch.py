@@ -14,15 +14,27 @@ from .errors import HfbError
 
 
 def sources(bt_dir=None, hexpat_dir=None, ksy_dir=None) -> List[dict]:
+    """Every native schema in the catalog, in the dialect that file is written in.
+
+    Falls back to the three upstream directories when the catalog is empty, so
+    ``hfb batch`` still works on a machine that has only cloned those three.
+    """
+    from . import harvest
+    srcs = harvest.catalog_sources()
+    if srcs:
+        return srcs
     from .catalog import corpus
     bt_dir = bt_dir or corpus("HFB_BT_DIR", "/tmp/bt010")
     hexpat_dir = hexpat_dir or corpus("HFB_HEXPAT_DIR", "/tmp/ImHex-Patterns/patterns")
     ksy_dir = ksy_dir or corpus("HFB_KSY_DIR", "/tmp/kaitai_struct_formats")
     out = []
     for p in sorted(glob.glob(os.path.join(bt_dir, "*.bt"))):
-        out.append({"lang": "bt", "path": p, "name": os.path.basename(p)[:-3]})
+        out.append({"lang": "bt", "path": p, "name": "bt_" + os.path.basename(p)[:-3],
+                    "tool": "010", "format": "", "formats": []})
     for p in sorted(glob.glob(os.path.join(hexpat_dir, "**", "*.hexpat"), recursive=True)):
-        out.append({"lang": "hexpat", "path": p, "name": os.path.basename(p)[:-7]})
+        out.append({"lang": "hexpat", "path": p,
+                    "name": "hexpat_" + os.path.basename(p)[:-7],
+                    "tool": "imhex", "format": "", "formats": []})
     for p in sorted(glob.glob(os.path.join(ksy_dir, "**", "*.ksy"), recursive=True)):
         name = os.path.basename(p)[:-4]
         try:
@@ -30,7 +42,8 @@ def sources(bt_dir=None, hexpat_dir=None, ksy_dir=None) -> List[dict]:
             name = sch.id or name
         except Exception:
             pass
-        out.append({"lang": "ksy", "path": p, "name": name})
+        out.append({"lang": "ksy", "path": p, "name": "kaitai_" + name,
+                    "tool": "kaitai", "format": "", "formats": []})
     return out
 
 

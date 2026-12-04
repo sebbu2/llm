@@ -109,20 +109,34 @@ ImHex, `meta/file-extension` in Kaitai, `File Mask:` in the 010 header,
 
 ## 4. Conversion runs
 
-848 source files were parsed and pushed to every target: 343 010 templates, 312
-ImHex patterns and 193 Kaitai definitions. 823 of them declare a field layout
-and convert to all twelve targets; the other 25 declare no layout at all and are
-reported as `empty`, never skipped silently.
+`hfb batch` no longer converts three hand-picked corpora: it asks
+`hfb/harvest.py` for every catalog file that is a *schema*, and converts that.
+2836 files come back, covering the nine tools whose schemas are
+machine-readable -- 1723 Wireshark dissectors, 343 010 templates, 302 ImHex
+patterns, 193 Kaitai definitions, 122 Synalyze grammars, 63 poke pickles, 55 Hex
+Fiend templates, 26 Hex Editor Neo structures and 9 Okteta definitions.
 
-| Source → | ksy | hexpat | bt | poke | lua/ws | grammar | okteta | binja | hexfiend | hexneo | ultraedit | rehex |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 193 of 193 ksy | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 |
-| 312 of 312 hexpat | 312 | 312 | 312 | 312 | 312 | 312 | 312 | 312 | 312 | 312 | 312 | 312 |
-| 318 of 343 bt | 318 | 318 | 318 | 318 | 318 | 318 | 318 | 318 | 318 | 318 | 318 | 318 |
+2720 of them declare a field layout and are pushed to all twelve targets; the
+other 116 declare nothing to convert and are reported as `empty`, never skipped
+silently.
 
-- **9876 of 9876 attempted conversions succeeded (100%)**, zero crashes and
-  zero refusals. Every target receives the same number of schemas, with 51315
-  fields in each emitted tree.
+| Source dialect | Sources | ok | empty |
+|---|---|---|---|
+| wireshark | 1723 | 1657 | 66 |
+| bt | 343 | 318 | 25 |
+| hexpat | 302 | 302 | 0 |
+| kaitai | 193 | 193 | 0 |
+| synalyze | 122 | 120 | 2 |
+| poke | 63 | 46 | 17 |
+| hexfiend | 55 | 49 | 6 |
+| hexneo | 26 | 26 | 0 |
+| okteta | 9 | 9 | 0 |
+| **total** | **2836** | **2720** | **116** |
+
+- **32640 of 32756 attempted conversions succeeded (2720 schemas x 12
+  targets)**, zero crashes and zero refusals; the 116 remaining rows are the
+  `empty` sources above. Every target receives the same number of schemas, with
+  263768 fields in each emitted tree.
 - **Zero files fail to parse now.** Two reader bugs accounted for almost all of
   it. First, the ImHex reader had no `namespace` support, and since the corpus
   groups most patterns in namespaces the whole file aborted at the first one;
@@ -160,11 +174,42 @@ reported as `empty`, never skipped silently.
   `else pos = ...;` single statement was swallowing the inner struct on
   `Inspector.bt` and leaving it with zero fields; and `continue`/`break` were
   parsed as field declarations.
-- 25 files still declare no fields. Twenty-four are the syntax-highlighting
-  templates that ship with 010 Editor (`CSS.bt`, `SQL.bt`, `Python.bt`, `GO.bt`,
-  `XML.bt` and the rest): they define colouring rules and declare no structure.
-  The twenty-fifth, `MongoDBWireProtocol.bt`, contains only functions. Both kinds
-  are counted as `empty`, not as failures.
+- 116 files still declare no fields, and they are honest empties rather than
+  failures: 66 Wireshark dissectors that register a protocol but never add a
+  field to the tree, 25 010 syntax-highlighting templates (`CSS.bt`, `SQL.bt`,
+  `Python.bt`, `GO.bt`, `XML.bt` and the rest, which define colouring rules and
+  no structure, plus `MongoDBWireProtocol.bt`, which contains only functions),
+  17 poke pickles that define functions rather than a type, 6 Hex Fiend
+  disassembler templates, and 2 Synalyze grammars.
+
+### Six native readers for the corpora that used to be catalog-only
+
+Making the pipeline cover the whole catalog meant writing readers for the
+tools whose schemas are not one of the three classic languages. They live in
+`hfb/lang/native.py` and all of them produce the same IR, with unsupported
+constructs recorded as warnings:
+
+| Reader | Input | Approach |
+|---|---|---|
+| `parse_wireshark_c` | dissector `.c` | collects `hf_register_info` initialisers, then reads `proto_tree_add_item` / `add_*` calls as ordered fields; the `FT_*` type and `ENC_*` encoding pick the IR primitive, endianness and string encoding |
+| `parse_synalyze_xml` | `.ufwb` grammar | structure tree from `elements`, type/offset/size attributes, `switch`/`case` blocks, repeats from `count` |
+| `parse_okteta_osd` | `.osd` | `struct`/`primitive`/`array` elements, `size` and `offset` attributes, `enum` values |
+| `parse_poke` | `.pk` | `type X = struct { ... }` bodies, `uint<32>` style types, `if` clauses; a pickle with only functions yields no layout |
+| `parse_hexneo` | C-like library | same shape as a C struct definition; Kaitai files are detected by content and routed to the Kaitai reader, since Hex Editor Neo reads `.ksy` natively |
+| `parse_hexfiend` | `.tcl` | recursive walk of the Tcl command tree: `proc` bodies, `entry`/`section`/`switch` commands, `binary scan` type letters |
+
+Dispatch is by content, not by extension: a file carrying hfb's own descriptor
+marker is read back through the descriptor path, so hfb's output still
+round-trips; anything else goes to the native reader for its tool.
+
+One ImHex bug surfaced while doing this and is fixed: the reader now inlines
+local `#include "x.hexpat"` files (tried next to the file, then in parent
+directories, with a cycle guard), because several patterns are thin wrappers
+whose layout lives in an included file. Two related parser fixes came with it --
+attributes after a struct body (`struct X { ... } [[static]];`) no longer
+desynchronise the next declaration, and file-scope `if`/`for`/`match` blocks are
+parsed as conditional fields instead of leaving a phantom unnamed field. Before
+that, `BroEngine/dds.hexpat` emitted the single line `if x;`.
 
 ### Every dialect is a source, not only a target
 
@@ -210,9 +255,10 @@ now escaped and unescaped symmetrically.
 
 ### Round-trip verification
 
-Every emitted file in all twelve target directories was re-parsed:
+Every emitted file in all twelve target directories was re-parsed (32640 files,
+263768 fields per target):
 
-**9708 of 9708 re-parsed cleanly (100%).** Expressions the parser cannot model
+**32640 of 32640 re-parsed cleanly (100%).** Expressions the parser cannot model
 (`[a, b].as<bytes>.to_s("ASCII")` in `edid.ksy`) are now carried as verbatim
 text instead of being re-spelled into something meaningless, so the file still
 round-trips. Per-file detail is in `report/validation.json`.
@@ -302,10 +348,10 @@ the run.
 3. **Expression coverage is a subset.** Kaitai's `_io` helpers, ImHex's
    `std::` library and 010's `ReadProcessMemory` cannot be translated in
    general; those fields degrade to raw bytes with a comment.
-4. **Parsing is now complete; modelling is not.** All 343 010 templates and all
-   312 ImHex patterns parse, and `match`, `for`, `switch`, `do .. while`, bare
-   scope blocks, parameterised struct templates and 010 functions are all mapped
-   onto the IR. What cannot be modelled is expression-level, and it is degraded
+4. **Parsing is now complete; modelling is not.** All 2836 harvested files parse
+   into a schema or are reported as declaring no fields, and `match`, `for`,
+   `switch`, `do .. while`, bare scope blocks, parameterised struct templates,
+   ImHex includes and 010 functions are all mapped onto the IR. What cannot be modelled is expression-level, and it is degraded
    with a recorded warning rather than dropped: a loop whose trip count comes
    from an element read earlier in the same struct (`s_header.SectionFileOffsets[i]`
    in the ELF templates) is emitted once; a value that only 010 can compute
@@ -313,7 +359,7 @@ the run.
    byte blob; Wireshark and ReHex code that derives offsets at runtime keeps its
    field tree but not its offset rule. Those warnings are in
    `report/conversions.csv`.
-5. **Re-parse success is 100% across all twelve dialects and all 144 cells of
+5. **Re-parse success is 100% across 32640 emitted files and all 144 cells of
    the 12 × 12 matrix.** The two limits that used to show here are gone:
    unmodellable expressions are preserved verbatim rather than re-spelled, and
    the 010/ImHex readers accept function bodies and escaped attribute values.
@@ -336,6 +382,9 @@ hfb/
   desc.py                        # dialect-neutral schema descriptor
   lang/desc_io.py                # 8 emitter/reader pairs for the generated
                                  # dialects (Lua, JS, Tcl, XML, comment forms)
+  lang/native.py                 # readers for Wireshark C, Synalyze XML,
+                                 # Okteta OSD, poke, Hex Editor Neo, Hex Fiend
+  harvest.py                     # which catalog files are parseable sources
   convert.py                     # target registry, sanitising, dispatch
   batch.py validate.py           # corpus runs and round-trip checks
   crossmatrix.py                 # full 12 x 12 source/target matrix
