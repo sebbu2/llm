@@ -41,7 +41,93 @@ enum interlace_method : u32 {
 struct chunk {
     u32 len;
     u8 type_raw[4] [[comment("Each byte of a chunk type is restricted to the hexadecimal values\n0x41..0x5a and 0x61..0x7a, i.e. uppercase and lowercase ASCII letters\n(`A-Z` and `a-z`).")]];
-    u8 body[len] [[comment("switch on type")]];
+    if (type == "PLTE") {
+        plte_chunk body;
+    }
+    if (type == "cHRM") {
+        chrm_chunk body;
+    }
+    if (type == "cICP") {
+        cicp_chunk body;
+    }
+    if (type == "cLLI") {
+        clli_chunk body;
+    }
+    if (type == "gAMA") {
+        gama_chunk body;
+    }
+    if (type == "iCCP") {
+        iccp_chunk body;
+    }
+    if (type == "mDCV") {
+        mdcv_chunk body;
+    }
+    if (type == "sBIT") {
+        sbit_chunk body;
+    }
+    if (type == "sRGB") {
+        srgb_chunk body;
+    }
+    if (type == "bKGD") {
+        bkgd_chunk body;
+    }
+    if (type == "hIST") {
+        hist_chunk body;
+    }
+    if (type == "tRNS") {
+        trns_chunk body;
+    }
+    if (type == "pHYs") {
+        phys_chunk body;
+    }
+    if (type == "sPLT") {
+        splt_chunk body;
+    }
+    if (type == "eXIf") {
+        exif_chunk body;
+    }
+    if (type == "tIME") {
+        time_chunk body;
+    }
+    if (type == "iTXt") {
+        international_text_chunk body;
+    }
+    if (type == "tEXt") {
+        text_chunk body;
+    }
+    if (type == "zTXt") {
+        compressed_text_chunk body;
+    }
+    if (type == "acTL") {
+        animation_control_chunk body;
+    }
+    if (type == "fcTL") {
+        frame_control_chunk body;
+    }
+    if (type == "fdAT") {
+        frame_data_chunk body;
+    }
+    if (type == "mkBS") {
+        adobe_fireworks_chunk body;
+    }
+    if (type == "mkTS") {
+        adobe_fireworks_chunk body;
+    }
+    if (type == "prVW") {
+        adobe_fireworks_chunk body;
+    }
+    if (type == "skMf") {
+        evernote_skmf_chunk body;
+    }
+    if (type == "skRf") {
+        evernote_skrf_chunk body;
+    }
+    if (type == "atCh") {
+        atch_chunk body;
+    }
+    if (type != "PLTE" and type != "cHRM" and type != "cICP" and type != "cLLI" and type != "gAMA" and type != "iCCP" and type != "mDCV" and type != "sBIT" and type != "sRGB" and type != "bKGD" and type != "hIST" and type != "tRNS" and type != "pHYs" and type != "sPLT" and type != "eXIf" and type != "tIME" and type != "iTXt" and type != "tEXt" and type != "zTXt" and type != "acTL" and type != "fcTL" and type != "fdAT" and type != "mkBS" and type != "mkTS" and type != "prVW" and type != "skMf" and type != "skRf" and type != "atCh") {
+        u8 _body_rest[len];
+    }
     u32 crc;
     u8 type[0];
     u8 is_ancillary[0];
@@ -129,7 +215,21 @@ struct mdcv_chromaticity {
 };
 
 struct sbit_chunk {
-    u8 significant_bits[0] [[comment("switch on root.ihdr.color_type")]];
+    if (root.ihdr.color_type == "color_type::greyscale") {
+        sbit_greyscale(false) significant_bits;
+    }
+    if (root.ihdr.color_type == "color_type::truecolor") {
+        sbit_truecolor(false) significant_bits;
+    }
+    if (root.ihdr.color_type == "color_type::indexed") {
+        sbit_truecolor(false) significant_bits;
+    }
+    if (root.ihdr.color_type == "color_type::greyscale_alpha") {
+        sbit_greyscale(true) significant_bits;
+    }
+    if (root.ihdr.color_type == "color_type::truecolor_alpha") {
+        sbit_truecolor(true) significant_bits;
+    }
     u8 sample_depth[0];
 };
 
@@ -150,7 +250,21 @@ struct srgb_chunk {
 };
 
 struct bkgd_chunk {
-    u8 bkgd[0] [[comment("switch on root.ihdr.color_type")]];
+    if (root.ihdr.color_type == "color_type::greyscale") {
+        bkgd_greyscale bkgd;
+    }
+    if (root.ihdr.color_type == "color_type::greyscale_alpha") {
+        bkgd_greyscale bkgd;
+    }
+    if (root.ihdr.color_type == "color_type::truecolor") {
+        bkgd_truecolor bkgd;
+    }
+    if (root.ihdr.color_type == "color_type::truecolor_alpha") {
+        bkgd_truecolor bkgd;
+    }
+    if (root.ihdr.color_type == "color_type::indexed") {
+        bkgd_indexed bkgd;
+    }
 };
 
 struct bkgd_greyscale {
@@ -173,7 +287,12 @@ struct hist_chunk {
 
 struct trns_chunk {
     if (root.ihdr.color_type == color_type.indexed) u8 palette_alphas[while(std::mem::tell() < std::mem::size())] [[comment("Alpha values associated with palette entries in the `PLTE` chunk.\n\nEach entry indicates that pixels of the corresponding palette index\nshall be treated as having the specified alpha value. Alpha value")]];
-    u8 transparent_color[0] [[comment("Pixels of the specified grey sample value or RGB sample values are\ntreated as transparent (equivalent to alpha value 0); all other pixels\nare to be treated as fully opaque (alpha value `2^{bitdepth} -"), comment("switch on root.ihdr.color_type")]];
+    if (root.ihdr.color_type == "color_type::greyscale") {
+        trns_greyscale_color transparent_color [[comment("Pixels of the specified grey sample value or RGB sample values are\ntreated as transparent (equivalent to alpha value 0); all other pixels\nare to be treated as fully opaque (alpha value `2^{bitdepth} -")]];
+    }
+    if (root.ihdr.color_type == "color_type::truecolor") {
+        trns_truecolor_color transparent_color [[comment("Pixels of the specified grey sample value or RGB sample values are\ntreated as transparent (equivalent to alpha value 0); all other pixels\nare to be treated as fully opaque (alpha value `2^{bitdepth} -")]];
+    }
     u8 sample_mask[0];
 };
 
@@ -206,10 +325,30 @@ struct splt_chunk {
 };
 
 struct splt_entry {
-    u8 red[0] [[comment("switch on parent.sample_depth")]];
-    u8 green[0] [[comment("switch on parent.sample_depth")]];
-    u8 blue[0] [[comment("switch on parent.sample_depth")]];
-    u8 alpha[0] [[comment("An alpha value of 0 means fully transparent. An alpha value of 255\n(when `_parent.sample_depth` is 8) or 65535 (when\n`_parent.sample_depth` is 16) means fully opaque."), comment("switch on parent.sample_depth")]];
+    if (parent.sample_depth == 8) {
+        u8 red;
+    }
+    if (parent.sample_depth == "_") {
+        u16 red;
+    }
+    if (parent.sample_depth == 8) {
+        u8 green;
+    }
+    if (parent.sample_depth == "_") {
+        u16 green;
+    }
+    if (parent.sample_depth == 8) {
+        u8 blue;
+    }
+    if (parent.sample_depth == "_") {
+        u16 blue;
+    }
+    if (parent.sample_depth == 8) {
+        u8 alpha [[comment("An alpha value of 0 means fully transparent. An alpha value of 255\n(when `_parent.sample_depth` is 8) or 65535 (when\n`_parent.sample_depth` is 16) means fully opaque.")]];
+    }
+    if (parent.sample_depth == "_") {
+        u16 alpha [[comment("An alpha value of 0 means fully transparent. An alpha value of 255\n(when `_parent.sample_depth` is 8) or 65535 (when\n`_parent.sample_depth` is 16) means fully opaque.")]];
+    }
     u16 freq [[comment("Each frequency value is proportional to the fraction of the pixels in\nthe image for which that palette entry is the closest match in RGBA\nspace, before the image has been composited against any backgr")]];
 };
 

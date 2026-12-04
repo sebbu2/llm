@@ -17,7 +17,7 @@ TARGET_TOOL = {
 }
 
 
-def load_results(path="out/conversion_results.csv"):
+def load_results(path="report/conversions.csv"):
     with open(path, newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
 

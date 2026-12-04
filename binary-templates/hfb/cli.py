@@ -26,6 +26,7 @@ def cmd_matrix(args):
     fmts = catalog.scan()
     coverage.apply(fmts, coverage.load_results())
     coverage.write_matrix(fmts)
+    catalog.write_formats(fmts)
     s = coverage.summarise(fmts, only_files=False)
     coverage.write_json(s)
     print(json.dumps({k: v for k, v in s.items() if k != "top_gains"}, indent=1))
@@ -75,6 +76,7 @@ def cmd_batch(args):
     res = batch.run(outdir=args.outdir, limit=args.limit,
                     targets=args.targets, globs=args.source)
     batch.write_csv("report/conversions.csv", res)
+    batch.write_csv("out/conversion_results.csv", res)
     print(json.dumps(batch.stats(res), indent=1))
 
 

@@ -29,7 +29,7 @@ TOK = re.compile(r"""
   | (?P<bcomment>/\*.*?\*/)
   | (?P<pp>\#[a-zA-Z]+[^\n]*)
   | (?P<str>"(?:[^"\\]|\\.)*")
-  | (?P<chr>'(?:[^'\\]|\\.)*')
+  | (?P<chr>'{3}|'(?:[^'\\]|\\.)*')
   | (?P<num>0[xX][0-9a-fA-F']+|0[bB][01']+|\d[\d']*\.?\d*)
   | (?P<id>[A-Za-z_][A-Za-z0-9_]*)
   | (?P<op><<|>>|<=|>=|==|!=|&&|\|\||::|[-+*/%&|^~!<>?:()\[\]{},;.=@$])
@@ -97,7 +97,20 @@ def parse_hexpat(text: str, source: str = "input.hexpat") -> ir.Schema:
             if m and m.group(1) == "description":
                 sch.title = m.group(2).strip()
     p = P(toks)
-    while p.peek()[0] != "eof":
+    _decls(p, sch)
+    if "__root__" not in sch.types:
+        sch.types["__root__"] = ir.Struct("__root__")
+    rf = sch.types["__root__"].fields
+    if (len(rf) == 1 and rf[0].type is not None and rf[0].type.kind == "named"
+            and rf[0].type.name in sch.types):
+        sch.root = rf[0].type.name
+        sch.types["__root__"].fields = []
+    return sch
+
+
+def _decls(p: P, sch: ir.Schema):
+    """Declaration loop, shared by the file scope and ``namespace`` bodies."""
+    while p.peek()[0] != "eof" and not p.at("}"):
         k, v = p.peek()
         if k == "pp":
             p.next()
@@ -107,34 +120,35 @@ def parse_hexpat(text: str, source: str = "input.hexpat") -> ir.Schema:
                 p.next()
             p.eat(";")
             continue
-        if v == "struct" or v == "union":
-            _struct(p, sch, v == "union")
+        if v == "namespace":
+            p.next()
+            while p.peek()[0] == "id":
+                p.next()
+            if p.at("{"):
+                p.next()
+                _decls(p, sch)
+                p.eat("}")
+            p.eat(";")
             continue
-        if v == "enum":
-            _enum(p, sch)
-            continue
-        if v == "bitfield":
-            _skip_block(p, sch, "bitfield")
-            continue
-        if v == "fn":
-            _skip_block(p, sch, "function")
-            continue
-        # top-level placement:  Foo x @ 0x10;   or   Foo x[4] @ 0;
         try:
+            if v == "struct" or v == "union":
+                _struct(p, sch, v == "union")
+                continue
+            if v == "enum":
+                _enum(p, sch)
+                continue
+            if v == "bitfield":
+                _skip_block(p, sch, "bitfield")
+                continue
+            if v == "fn":
+                _skip_block(p, sch, "function")
+                continue
+            # top-level placement:  Foo x @ 0x10;   or   Foo x[4] @ 0;
             _top_level(p, sch)
         except ParseError as e:
             sch.warnings.append(str(e))
-            while p.peek()[0] != "eof" and not p.at(";"):
-                p.next()
+            _recover(p)
             p.eat(";")
-    if "__root__" not in sch.types:
-        sch.types["__root__"] = ir.Struct("__root__")
-    rf = sch.types["__root__"].fields
-    if (len(rf) == 1 and rf[0].type is not None and rf[0].type.kind == "named"
-            and rf[0].type.name in sch.types):
-        sch.root = rf[0].type.name
-        sch.types["__root__"].fields = []
-    return sch
 
 
 def _skip_block(p, sch, what):
@@ -301,13 +315,25 @@ def _safe_expr(txt, sch):
 
 
 def _recover(p: P):
+    """Skip one statement, but never swallow the brace that closes our scope.
+
+    A desynchronised statement must leave the enclosing ``}`` for the struct
+    parser, otherwise one bad field swallows the rest of the file.
+    """
     depth = 0
     while p.peek()[0] != "eof":
-        if p.at("{") or p.at("(") or p.at("["):
+        if p.at("{"):
             depth += 1
-        elif p.at("}") or p.at(")") or p.at("]"):
+        elif p.at("(") or p.at("["):
+            depth += 1
+        elif p.at("}"):
+            if depth == 0:
+                return
             depth -= 1
-        elif p.at(";") and depth <= 0:
+        elif p.at(")") or p.at("]"):
+            if depth > 0:
+                depth -= 1
+        elif p.at(";") and depth == 0:
             p.next()
             return
         p.next()

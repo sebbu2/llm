@@ -204,6 +204,139 @@ enums:
       ("chunks[5].len", 0)])
 
 
+def _png_text() -> bytes:
+    """PNG with the ancillary chunks a real encoder emits: CgBI, tEXt, iTXt, pHYs.
+
+    CgBI is the Apple iPhone variant that sits *before* IHDR, so a parser has to
+    cope with a chunk type that is neither the header nor image data.
+    """
+    import zlib
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+
+    cgbi = struct.pack(">I", 0x50002002)
+    ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    text = b"Note" + b"hfb sample"
+    itxt = b"Note" + bytes([0, 0]) + b"en\x00" + b"English\x00" + b"utf-8 text"
+    phys = struct.pack(">IIB", 2835, 2835, 1)
+    idat = zlib.compress(b"\x00\xff\x00\x00")
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"CgBI", cgbi) + chunk(b"IHDR", ihdr)
+            + chunk(b"tEXt", text) + chunk(b"iTXt", itxt) + chunk(b"pHYs", phys)
+            + chunk(b"IDAT", idat) + chunk(b"IEND", b""))
+
+
+S("png_text", "png", _png_text, """
+meta:
+  id: png_text
+  title: PNG with ancillary text chunks
+  endian: be
+seq:
+  - id: signature
+    size: 8
+  - id: chunks
+    type: chunk
+    repeat: until
+    repeat-until: type == "IEND"
+types:
+  chunk:
+    seq:
+      - id: len
+        type: u4
+      - id: type
+        size: 4
+      - id: body
+        size: len
+        type:
+          switch-on: type
+          cases:
+            '"CgBI"': cgbi
+            '"IHDR"': ihdr
+            '"tEXt"': text
+            '"iTXt"': itxt
+            '"pHYs"': phys
+      - id: crc
+        type: u4
+  cgbi:
+    seq:
+      - id: flags
+        type: u4
+  ihdr:
+    seq:
+      - id: width
+        type: u4
+      - id: height
+        type: u4
+      - id: bit_depth
+        type: u1
+      - id: color_type
+        type: u1
+      - id: compression
+        type: u1
+      - id: filter
+        type: u1
+      - id: interlace
+        type: u1
+  text:
+    seq:
+      - id: keyword
+        size: 4
+        type: str
+        encoding: ASCII
+      - id: text
+        size: len - 4
+        type: str
+        encoding: ASCII
+  itxt:
+    seq:
+      - id: keyword
+        size: 4
+        type: str
+        encoding: ASCII
+      - id: compression_flag
+        type: u1
+      - id: compression_method
+        type: u1
+      - id: language_tag
+        size: 3
+        type: str
+        encoding: ASCII
+      - id: translated_keyword
+        size: 8
+        type: str
+        encoding: ASCII
+      - id: text
+        size: len - 17
+        type: str
+        encoding: UTF-8
+  phys:
+    seq:
+      - id: pixels_per_unit_x
+        type: u4
+      - id: pixels_per_unit_y
+        type: u4
+      - id: unit
+        type: u1
+""", [("signature", b"\x89PNG\r\n\x1a\n"),
+      ("chunks[0].type", b"CgBI"),
+      ("chunks[0].body.flags", 0x50002002),
+      ("chunks[1].type", b"IHDR"),
+      ("chunks[1].body.width", 1),
+      ("chunks[2].type", b"tEXt"),
+      ("chunks[2].body.keyword", "Note"),
+      ("chunks[2].body.text", "hfb sample"),
+      ("chunks[3].type", b"iTXt"),
+      ("chunks[3].body.keyword", "Note"),
+      ("chunks[3].body.compression_flag", 0),
+      ("chunks[3].body.language_tag", "en\x00"),
+      ("chunks[3].body.translated_keyword", "English\x00"),
+      ("chunks[3].body.text", "utf-8 text"),
+      ("chunks[4].type", b"pHYs"),
+      ("chunks[4].body.pixels_per_unit_x", 2835),
+      ("chunks[4].body.unit", 1),
+      ("chunks[6].type", b"IEND")])
+
+
 def _gif() -> bytes:
     return (b"GIF89a" + struct.pack("<HH", 2, 3) + bytes([0x91, 0, 0]) +
             b"\x00\x00\x00\xff\xff\xff" + b"\x2c" + struct.pack("<HHHH", 0, 0, 2, 3) + b"\x00" +

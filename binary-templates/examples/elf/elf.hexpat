@@ -630,9 +630,24 @@ struct endian_elf {
     u16 e_type;
     u16 machine;
     u32 e_version;
-    u8 entry_point[0] [[comment("switch on root.bits")]];
-    u8 ofs_program_headers[0] [[comment("switch on root.bits")]];
-    u8 ofs_section_headers[0] [[comment("switch on root.bits")]];
+    if (root.bits == "bits::b32") {
+        u32 entry_point;
+    }
+    if (root.bits == "bits::b64") {
+        u64 entry_point;
+    }
+    if (root.bits == "bits::b32") {
+        u32 ofs_program_headers;
+    }
+    if (root.bits == "bits::b64") {
+        u64 ofs_program_headers;
+    }
+    if (root.bits == "bits::b32") {
+        u32 ofs_section_headers;
+    }
+    if (root.bits == "bits::b64") {
+        u64 ofs_section_headers;
+    }
     u8 flags[4];
     u16 e_ehsize;
     u16 program_header_size;

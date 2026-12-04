@@ -632,9 +632,24 @@ typedef struct {
     uint16 e_type;
     uint16 machine;
     uint32 e_version;
-    uint8 entry_point[0];
-    uint8 ofs_program_headers[0];
-    uint8 ofs_section_headers[0];
+    if (HfbRoot.bits == "bits::b32") {
+        uint32 entry_point;
+    }
+    if (HfbRoot.bits == "bits::b64") {
+        uint64 entry_point;
+    }
+    if (HfbRoot.bits == "bits::b32") {
+        uint32 ofs_program_headers;
+    }
+    if (HfbRoot.bits == "bits::b64") {
+        uint64 ofs_program_headers;
+    }
+    if (HfbRoot.bits == "bits::b32") {
+        uint32 ofs_section_headers;
+    }
+    if (HfbRoot.bits == "bits::b64") {
+        uint64 ofs_section_headers;
+    }
     uint8 flags[4];
     uint16 e_ehsize;
     uint16 program_header_size;

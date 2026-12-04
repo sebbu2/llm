@@ -236,7 +236,9 @@ def _typedef(p: P, sch: ir.Schema):
         if p.peek()[0] == "id":
             name = p.ident()
         body = _collect_struct_body(p)
-        alias = p.ident()
+        # 010 allows the name either before the body (`typedef struct FOO {...};`)
+        # or after it in C style (`typedef struct {...} FOO;`).
+        alias = (name if p.at(";") else p.ident())
         p.eat(";")
         st = _parse_body(body, sch, alias, name)
         sch.types[alias] = st
@@ -300,7 +302,7 @@ def _collect_struct_body(p: P) -> str:
     return " ".join(out)
 
 
-def _anon_or_named_struct(p: P, sch: ir.Schema):
+def _anon_or_named_struct(p: P, sch: ir.Schema, parent: ir.Struct = None):
     p.next()  # struct/union
     name = None
     if p.peek()[0] == "id" and not p.at("{"):
@@ -314,7 +316,7 @@ def _anon_or_named_struct(p: P, sch: ir.Schema):
         var = p.ident()
         _attrs(p)
         p.eat(";")
-        sch.types["root"].fields.append(ir.Field(name=var, type=ir.Type("named", name)))
+        (parent or sch.types["root"]).fields.append(ir.Field(name=var, type=ir.Type("named", name)))
         if p.at("["):
             pass
         return
@@ -342,6 +344,10 @@ def _parse_body(body: str, sch: ir.Schema, name: str, _orig=None) -> ir.Struct:
         if sub.at("for") or sub.at("switch"):
             sch.warnings.append(f"{name}: loop skipped")
             _skip_block(sub)
+            continue
+        if sub.at("struct") or sub.at("union"):
+            # nested/anonymous struct declaration: becomes a named field
+            _anon_or_named_struct(sub, sch, parent=st)
             continue
         if sub.at(";"):
             sub.next()
@@ -379,6 +385,19 @@ def _while(p: P, sch, st):
             if depth == 0:
                 break
         out.append(t[1])
+    if not p.at("{"):
+        # `while (...) BYTE Pad;` -- single statement, repeated until EOF
+        try:
+            f = _decl(p, sch)
+        except ParseError as e:
+            sch.warnings.append(f"{st.name}: {e}")
+            _recover(p)
+            return
+        for one in (f if isinstance(f, list) else ([f] if f else [])):
+            if isinstance(one, ir.Field):
+                one.repeat = ir.Repeat(count=None)
+                st.fields.append(one)
+        return
     body = _collect_struct_body(p)
     inner = ir.Struct(f"{st.name}_w{len(st.fields)}")
     sch.types[inner.name] = inner

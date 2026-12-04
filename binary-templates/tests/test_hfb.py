@@ -126,7 +126,7 @@ def test_sample_assertions_pass():
     failures = testkit.run_assertion_suite(samples.SAMPLES)
     assert not failures, failures
     declared = sum(len(s.get("checks") or []) for s in samples.SAMPLES)
-    assert declared >= 80
+    assert declared >= 95
 
 
 # --------------------------------------------------------------------- lint
