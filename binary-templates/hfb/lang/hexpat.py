@@ -339,7 +339,12 @@ def _attrs(p: P) -> dict:
             if v is None:
                 out[k] = True
             else:
-                out[k] = v[1:-1] if v[:1] in "\"'" and v[-1:] == v[:1] else v
+                if v[:1] in "\"'" and v[-1:] == v[:1]:
+                    body = v[1:-1]
+                    out[k] = (body.replace('\\"', '"').replace("\\\\", "\\")
+                              if v[:1] == '"' else body)
+                else:
+                    out[k] = v
     return out
 
 
@@ -504,19 +509,50 @@ def emit_hexpat(sch: ir.Schema) -> str:
             continue
         out.append(f"struct {name} {{")
         for f in st.fields:
-            out.append("    " + _hexpat_field(f))
+            out.extend(_indent(_hexpat_field(f), "    "))
         out.append("};")
         out.append("")
     root = sch.types.get("__root__")
     if root and root.fields:
         for f in root.fields:
-            out.append(_hexpat_field(f))
+            out.extend(_indent(_hexpat_field(f), ""))
     elif "__root__" not in sch.types or not sch.types["__root__"].fields:
         # a schema whose root is a named struct: place it at offset 0
         rn = sch.root or "root"
         if rn in sch.types:
             out.append(f"{rn} {rn} @ 0x0;")
     return "\n".join(out) + "\n"
+
+
+def _hexpat_case(k) -> str:
+    if isinstance(k, str):
+        return json.dumps(k)
+    if isinstance(k, bool):
+        return "true" if k else "false"
+    return str(k)
+
+
+def _hexpat_switch(f: ir.Field, t: ir.Type) -> str:
+    """ImHex has no switch type: spell it as one guarded block per case."""
+    on = _hexpat_expr(t.on)
+    guard = f"({_hexpat_expr(f.if_)}) and " if f.if_ is not None else ""
+    blocks = []
+    for k, ct in (t.cases or {}).items():
+        sub = ir.Field(name=f.name, type=ct, doc=f.doc, offset=f.offset)
+        body = _hexpat_field(sub)
+        blocks.append(f"if ({guard}{on} == {_hexpat_case(k)}) {{\n    {body}\n}}")
+    neg = " and ".join(f"{on} != {_hexpat_case(k)}" for k in (t.cases or {})) or "true"
+    if t.default is not None:
+        sub = ir.Field(name=f.name, type=t.default, doc=f.doc, offset=f.offset)
+        blocks.append(f"if ({guard}{neg}) {{\n    {_hexpat_field(sub)}\n}}")
+    elif f.size is not None:
+        raw = ir.Field(name=f"_{f.name or 'raw'}_rest", doc="remaining bytes of the sized switch", offset=f.offset, size=f.size)
+        blocks.append(f"if ({guard}{neg}) {{\n    {_hexpat_field(raw)}\n}}")
+    return "\n".join(blocks)
+
+
+def _indent(text: str, pad: str) -> list:
+    return [pad + line if line.strip() else line for line in text.split("\n")]
 
 
 def _hexpat_field(f: ir.Field) -> str:
@@ -526,7 +562,7 @@ def _hexpat_field(f: ir.Field) -> str:
     for k in ("color", "format", "name", "sealed", "inline"):
         if k in f.ext and f.ext[k] not in (None, True):
             v = f.ext[k]
-            attrs.append(f'{k}("{v}")' if isinstance(v, str) else f"{k}({v})")
+            attrs.append(f"{k}({json.dumps(v)})" if isinstance(v, str) else f"{k}({v})")
     t = f.type
     if t is not None and t.kind == "named" and t.name in _EMPTY_STRUCTS:
         return f"// {f.name or 'x'}: {t.name} carries no fields in the source schema"
@@ -553,11 +589,7 @@ def _hexpat_field(f: ir.Field) -> str:
         else:
             s = f"{_hexpat_type(t)} {f.name or 'x'}[{_hexpat_expr(f.repeat.count)}]"
     elif getattr(t, "kind", "") == "switch":
-        # ImHex has no switch type: keep the bytes, note the discriminator
-        size = f.size if f.size is not None else t.size
-        s = f"u8 {f.name or 'x'}[{_hexpat_expr(size)}]"
-        attrs.append("comment(" + json.dumps(
-            "switch on " + expr.render(t.on, "hexpat")) + ")")
+        return _hexpat_switch(f, t)
     elif t.kind == "prim" and t.name not in HEXPAT_PRIM:
         n = ir.prim_size(t.name) or 1
         s = f"u8 {f.name or 'x'}[{n}]"

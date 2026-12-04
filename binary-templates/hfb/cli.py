@@ -59,8 +59,16 @@ def cmd_test(args):
     for s in samples.SAMPLES:
         s["path"] = os.path.join(args.samples, f"{s['name']}.{s['ext']}")
     rep = testkit.run_sample_suite(samples.SAMPLES)
+    asserts = testkit.run_assertion_suite(samples.SAMPLES)
     print(json.dumps(testkit.summarise(rep), indent=1))
-    return 0 if all(r["status"] == "ok" for r in rep) else 1
+    cells = len(rep)
+    ok = sum(1 for r in rep if r["status"] == "ok")
+    decl = sum(len(s.get("checks") or []) for s in samples.SAMPLES)
+    print(f"\n{cells} cells, {ok} ok; {decl} declared assertions, "
+          f"{len(asserts)} failing")
+    for a in asserts:
+        print(f"  {a['sample']}: {a['path']} want {a['want']} got {a['got']}")
+    return 0 if all(r["status"] == "ok" for r in rep) and not asserts else 1
 
 
 def cmd_batch(args):

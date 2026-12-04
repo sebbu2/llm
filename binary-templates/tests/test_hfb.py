@@ -111,10 +111,22 @@ def test_sample_suite():
     ok = [r for r in rows if r["status"] == "ok"]
     degraded = [r for r in rows if r["status"] != "ok"]
     assert len(rows) == len(samples.SAMPLES) * len(TARGETS)
-    # known and documented degradations: PNG's switch body cannot be expressed
-    # in ImHex or 010 without losing information
-    assert len(degraded) <= 4, [(r["format"], r["target"], r["detail"]) for r in degraded]
-    assert len(ok) >= len(rows) - 4
+    # every target now reproduces the source tree exactly, including the PNG/APNG
+    # switch bodies that ImHex and 010 spell as guarded blocks
+    assert not degraded, [(r["format"], r["target"], r["detail"]) for r in degraded]
+    assert len(ok) == len(rows)
+
+
+def test_sample_assertions_pass():
+    outdir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                          "out", "samples")
+    samples.build_all(outdir)
+    for s in samples.SAMPLES:
+        s["path"] = os.path.join(outdir, f"{s['name']}.{s['ext']}")
+    failures = testkit.run_assertion_suite(samples.SAMPLES)
+    assert not failures, failures
+    declared = sum(len(s.get("checks") or []) for s in samples.SAMPLES)
+    assert declared >= 80
 
 
 # --------------------------------------------------------------------- lint

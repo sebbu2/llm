@@ -151,9 +151,16 @@ class Interpreter:
                 a = bytes(a).decode("latin-1").rstrip("\x00")
             elif isinstance(b, (bytes, bytearray)) and isinstance(a, str):
                 b = bytes(b).decode("latin-1").rstrip("\x00")
-            r = {"==": a == b, "!=": a != b, "<": a < b, "<=": a <= b,
-                 ">": a > b, ">=": a >= b}[e[1]]
-            return int(r)
+            op = e[1]
+            if op == "==":
+                return int(a == b)
+            if op == "!=":
+                return int(a != b)
+            # ordering only makes sense within one type; mixed types never match
+            try:
+                return int({"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op])
+            except TypeError:
+                return 0
         if k == "bin":
             op = e[1]
             if op == "&&":

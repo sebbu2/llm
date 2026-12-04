@@ -82,6 +82,128 @@ types:
       ("chunks[0].type", b"IHDR"), ("chunks[0].body.width", 1)])
 
 
+def _apng() -> bytes:
+    """APNG: a switch over four chunk types, two enums, and an until-repeat."""
+    import zlib
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    actl = struct.pack(">II", 1, 0)
+    fctl = struct.pack(">IIIIIHHBB", 0, 1, 1, 0, 0, 1, 10, 0, 0)
+    idat = zlib.compress(b"\x00\xff\x00\x00")
+    fdat = struct.pack(">I", 1) + zlib.compress(b"\x00\xff\x00\x00")[2:]
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"acTL", actl)
+            + chunk(b"fcTL", fctl) + chunk(b"IDAT", idat) + chunk(b"fdAT", fdat)
+            + chunk(b"IEND", b""))
+
+
+S("apng", "png", _apng, """
+meta:
+  id: apng
+  title: Animated PNG
+  endian: be
+seq:
+  - id: signature
+    size: 8
+  - id: chunks
+    type: chunk
+    repeat: until
+    repeat-until: type == "IEND"
+types:
+  chunk:
+    seq:
+      - id: len
+        type: u4
+      - id: type
+        size: 4
+      - id: body
+        size: len
+        type:
+          switch-on: type
+          cases:
+            '"IHDR"': ihdr
+            '"acTL"': actl
+            '"fcTL"': fctl
+            '"fdAT"': fdat
+      - id: crc
+        type: u4
+  ihdr:
+    seq:
+      - id: width
+        type: u4
+      - id: height
+        type: u4
+      - id: bit_depth
+        type: u1
+      - id: color_type
+        type: u1
+      - id: compression
+        type: u1
+      - id: filter
+        type: u1
+      - id: interlace
+        type: u1
+  actl:
+    seq:
+      - id: num_frames
+        type: u4
+      - id: num_plays
+        type: u4
+  fctl:
+    seq:
+      - id: sequence_number
+        type: u4
+      - id: width
+        type: u4
+      - id: height
+        type: u4
+      - id: x_offset
+        type: u4
+      - id: y_offset
+        type: u4
+      - id: delay_num
+        type: u2
+      - id: delay_den
+        type: u2
+      - id: dispose_op
+        type: dispose_op
+      - id: blend_op
+        type: blend_op
+  fdat:
+    seq:
+      - id: sequence_number
+        type: u4
+      - id: frame_data
+        size: len - 4
+enums:
+  dispose_op:
+    base: u1
+    0: none
+    1: background
+    2: previous
+  blend_op:
+    base: u1
+    0: source
+    1: over
+""", [("signature", b"\x89PNG\r\n\x1a\n"),
+      ("chunks[0].type", b"IHDR"),
+      ("chunks[0].body.width", 1),
+      ("chunks[1].type", b"acTL"),
+      ("chunks[1].body.num_frames", 1),
+      ("chunks[2].type", b"fcTL"),
+      ("chunks[2].body.sequence_number", 0),
+      ("chunks[2].body.delay_num", 1),
+      ("chunks[2].body.delay_den", 10),
+      ("chunks[2].body.dispose_op", 0),
+      ("chunks[2].body.blend_op", 0),
+      ("chunks[4].type", b"fdAT"),
+      ("chunks[4].body.sequence_number", 1),
+      ("chunks[5].type", b"IEND"),
+      ("chunks[5].len", 0)])
+
+
 def _gif() -> bytes:
     return (b"GIF89a" + struct.pack("<HH", 2, 3) + bytes([0x91, 0, 0]) +
             b"\x00\x00\x00\xff\xff\xff" + b"\x2c" + struct.pack("<HHHH", 0, 0, 2, 3) + b"\x00" +

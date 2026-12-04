@@ -96,23 +96,23 @@ each entry keeps the exact source path, title and file masks.
 
 ## 4. Conversion runs
 
-848 source files were parsed and pushed to every target. 759 of them parse far
-enough to produce a field tree; the other 89 are reported, never skipped
+848 source files were parsed and pushed to every target. 760 of them parse far
+enough to produce a field tree; the other 88 are reported, never skipped
 silently.
 
 | Source → | ksy | hexpat | bt | poke | lua/ws | grammar | okteta | binja | hexfiend | hexneo | ultraedit | rehex |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 193 ksy | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 |
-| 229 hexpat | 229 | 229 | 229 | 229 | 229 | 229 | 229 | 229 | 229 | 229 | 229 | 229 |
-| 337 bt | 337 | 337 | 337 | 337 | 337 | 337 | 337 | 337 | 337 | 337 | 337 | 337 |
+| 188 of 193 ksy | 188 | 188 | 188 | 188 | 188 | 188 | 188 | 188 | 188 | 188 | 188 | 188 |
+| 268 of 312 hexpat | 268 | 268 | 268 | 268 | 268 | 268 | 268 | 268 | 268 | 268 | 268 | 268 |
+| 304 of 343 bt | 304 | 304 | 304 | 304 | 304 | 304 | 304 | 304 | 304 | 304 | 304 | 304 |
 
-- **9108 of 9108 attempted conversions succeeded (100%)**, zero crashes and
+- **9120 of 9120 attempted conversions succeeded (100%)**, zero crashes and
   zero refusals.
-- 83 ImHex patterns in the repository's subfolders use syntax outside the
-  subset this parser accepts (nested `if {}` scoping, generics, `import` side
-  effects).
-- 6 sources declare types but never place a field, so there is nothing to
-  convert.
+- 44 ImHex patterns and 39 010 templates in the repositories' subfolders use
+  syntax outside the subset these parsers accept (nested `if {}` scoping,
+  generics, `import` side effects).
+- 5 Kaitai formats declare types but never place a field, so there is nothing
+  to convert.
 
 ### Every dialect is a source, not only a target
 
@@ -148,19 +148,22 @@ express conditionals or switches.
 `out/converted/<lang>/`, parses each one back to IR and converts it to all
 twelve targets, then re-parses every emitted file:
 
-**5740 of 5748 cells succeed (99.86%)**, 144 source/target pairs exercised.
-`report/cross_matrix.csv` is the grid, `report/cross_failures.csv` the 8
-outliers — every one of them is a conversion *into* ImHex whose output the ImHex
-reader cannot re-read, i.e. a gap in `hfb/lang/hexpat.py`, not a failed
-conversion. The generated text is listed there so the gap can be closed.
+**5760 of 5760 cells succeed (100%)**, 144 source/target pairs exercised.
+`report/cross_matrix.csv` is the grid and `report/cross_failures.csv` the
+per-cell log. The eight ImHex reader gaps that used to sit in this table
+(`DICOM.grammar`, `SCcom.xml`, `Uniflex.xml`, `GB_CHR.bt`, `ICO.tcl`, `APFS.tcl`,
+`PNG.js`, `SCcom.lua`) are closed: the 010 reader no longer mistakes a function
+body's `else if` chain for field declarations, and ImHex attribute values are
+now escaped and unescaped symmetrically.
 
 ### Round-trip verification
 
 Every emitted file in all twelve target directories was re-parsed:
 
-**8697 of 8712 re-parsed cleanly (99.8%).** The remaining 15 are 2 Kaitai
-expressions using a `?` construct outside the expression subset and 13 ImHex
-patterns with parser gaps; they are itemised in `report/validation.json`.
+**8724 of 8724 re-parsed cleanly (100%).** Expressions the parser cannot model
+(`[a, b].as<bytes>.to_s("ASCII")` in `edid.ksy`) are now carried as verbatim
+text instead of being re-spelled into something meaningless, so the file still
+round-trips. Per-file detail is in `report/validation.json`.
 
 ### Coverage gained
 
@@ -176,19 +179,25 @@ native support `Y` and converted support `C`.
 
 ## 5. Samples and parsing tests
 
-`hfb/samples.py` builds 19 byte-exact files from scratch (no downloads):
-PNG, GIF, BMP, ICO, WAV, ZIP, GZIP, TAR, SQLite, ELF, PDF, MIDI, PCAP, WASM,
-Java class, CBOR, TGA, MP4, AVI. Each carries a Kaitai schema and dotted-path
-assertions such as `chunks[0].body.width`.
+`hfb/samples.py` builds 20 byte-exact files from scratch (no downloads):
+PNG, APNG, GIF, BMP, ICO, WAV, ZIP, GZIP, TAR, SQLite, ELF, PDF, MIDI, PCAP,
+WASM, Java class, CBOR, TGA, MP4, AVI. Each carries a Kaitai schema and
+dotted-path assertions such as `chunks[0].body.width`. The APNG sample is the
+switch stress case: four chunk types dispatched by `switch-on`, two enums
+(`dispose_op`, `blend_op`), an `until` repeat, and 15 assertions reaching into
+`chunks[2].body.delay_num` and friends.
 
-`python3 -m hfb test` runs **228 checks (19 formats × 12 targets)**:
+`python3 -m hfb test` runs **240 checks (20 formats × 12 targets)** and then
+verifies the **83 declared field assertions** against the parsed sample:
 
-- **226 pass**, including value-level agreement after round-trip through the IR
-- **2 documented degradations**: PNG → ImHex and PNG → 010, where the chunk
-  payload is a `switch-on` type and the target has no switch construct, so the
-  body becomes an opaque byte array (the emitted schema says so in a comment).
+- **240 pass**, zero degradations, zero failing assertions
+- ImHex and 010 have no `switch` construct, so `hfb/lang/hexpat.py` and
+  `hfb/lang/bt.py` emit one guarded `if (on == case) { ... }` block per case
+  plus a negated default block that consumes the remaining bytes of the sized
+  field. The reparsed tree is identical to the source tree, switch bodies
+  included.
 
-`tests/test_hfb.py` (32 tests, `python3 -m pytest tests -q`) pins: expression
+`tests/test_hfb.py` (33 tests, `python3 -m pytest tests -q`) pins: expression
 round-tripping across all six render styles, full-corpus parsing for `.bt` and
 `.ksy`, ImHex core-corpus parsing above threshold, emission for all 12 targets,
 **lossless emit→parse for the nine descriptor-carrying dialects**, that each
@@ -236,12 +245,11 @@ the run.
    `std::` library and 010's `ReadProcessMemory` cannot be translated in
    general; those fields degrade to raw bytes with a comment.
 4. **ImHex is the weakest source language.** Its patterns are the least
-   standardised; 83 of 312 files use constructs outside the portable subset.
-5. **Re-parse success is 99.8% across all twelve dialects, 99.86% across the
-   full 12 × 12 matrix.** The 15 re-parse failures and 8 matrix misses are
-   listed file-by-file in `report/validation.json` and
-   `report/cross_failures.csv`; they are ImHex pattern constructs the reader
-   does not yet accept and one `?` expression form.
+   standardised; 44 of 312 files use constructs outside the portable subset.
+5. **Re-parse success is 100% across all twelve dialects and all 144 cells of
+   the 12 × 12 matrix.** The two limits that used to show here are gone:
+   unmodellable expressions are preserved verbatim rather than re-spelled, and
+   the 010/ImHex readers accept function bodies and escaped attribute values.
 6. **Eight dialects store the schema in a descriptor, not as native code.** The
    file each tool runs is genuine Python/Lua/JS/Tcl/XML/poke, but the full
    fidelity lives in the embedded descriptor; a tool that edits the native code
@@ -266,7 +274,7 @@ hfb/
   crossmatrix.py                 # full 12 x 12 source/target matrix
   catalog.py coverage.py         # format catalog, support matrix, deltas
   lint.py                        # freshness rules and auto-fix
-  samples.py testkit.py          # 19 byte-exact samples, 228 checks
+  samples.py testkit.py          # 20 byte-exact samples, 240 checks, 83 assertions
   cli.py                         # list | matrix | convert | samples | test
                                  # batch | cross | lint
 report/

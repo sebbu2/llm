@@ -9,6 +9,7 @@ a warning so the conversion report can be honest about what was dropped.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import List, Optional
 
@@ -132,6 +133,29 @@ def _recover(p: P):
         p.next()
 
 
+def _skip_function(p: P):
+    """`type name(args) { body }` -- 010 functions have no IR equivalent."""
+    while p.peek()[0] != "eof" and not p.at("(") and not p.at(";"):
+        p.next()
+    if p.at(";"):
+        p.next()
+        return
+    depth = 0
+    while p.peek()[0] != "eof":
+        if p.at("("):
+            depth += 1
+        elif p.at(")"):
+            depth -= 1
+            if depth == 0:
+                p.next()
+                break
+        p.next()
+    if p.at("{"):
+        _skip_block(p)
+    elif p.at(";"):
+        p.next()
+
+
 def _skip_block(p: P):
     while p.peek()[0] != "eof" and not p.at("{"):
         p.next()
@@ -170,11 +194,20 @@ def _top(p: P, sch: ir.Schema):
         _enum(p, sch, None)
         return
     if p.at("void") or p.at("fn"):
-        _skip_block(p)
+        _skip_function(p)
         return
-    if p.at("if") or p.at("for") or p.at("while") or p.at("switch"):
+    if p.at("while"):
+        _while(p, sch, sch.types["root"])
+        return
+    if p.at("if"):
+        _cond(p, sch, sch.types["root"])
+        return
+    if p.at("for") or p.at("switch"):
         sch.warnings.append("top-level control flow skipped")
         _skip_block(p)
+        return
+    if p.peek()[0] == "id" and p.peek(1)[0] == "id" and p.peek(2)[1] == "(":
+        _skip_function(p)
         return
     if p.peek()[0] == "id" and p.peek(1)[1] in ("=", ".", "(", "["):
         _recover(p)
@@ -292,6 +325,14 @@ def _parse_body(body: str, sch: ir.Schema, name: str, _orig=None) -> ir.Struct:
     st = sch.types.get(name) or ir.Struct(name)
     sub = P(tokenize(body))
     while sub.peek()[0] != "eof":
+        if sub.at("else"):
+            # a body captured mid-chain: `else if (...)` continues the previous test
+            sub.next()
+            if sub.at("if"):
+                _cond(sub, sch, st)
+            elif sub.at("{"):
+                _collect_struct_body(sub)
+            continue
         if sub.at("if"):
             _cond(sub, sch, st)
             continue
@@ -340,7 +381,9 @@ def _while(p: P, sch, st):
         out.append(t[1])
     body = _collect_struct_body(p)
     inner = ir.Struct(f"{st.name}_w{len(st.fields)}")
+    sch.types[inner.name] = inner
     _parse_body(body, sch, inner.name)
+    inner = sch.types[inner.name]
     if len(inner.fields) == 1:
         f = inner.fields[0]
         f.repeat = ir.Repeat(count=None)
@@ -369,9 +412,11 @@ def _cond(p: P, sch, st):
     except Exception:
         cond = None
     inner = ir.Struct(f"{st.name}_c{len(st.fields)}")
+    sch.types[inner.name] = inner
     if p.at("{"):
         body = _collect_struct_body(p)
         _parse_body(body, sch, inner.name)
+        inner = sch.types[inner.name]
     else:
         # `if (cond) uint32 x;` -- single-statement form
         try:
@@ -416,7 +461,10 @@ def _attrs(p: P) -> dict:
         for part in " ".join(buf).split(","):
             if "=" in part:
                 k, v = part.split("=", 1)
-                out[k.strip()] = v.strip()
+                v = v.strip()
+                if len(v) > 1 and v[0] == '"' and v[-1] == '"':
+                    v = v[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+                out[k.strip()] = v
     return out
 
 
@@ -538,13 +586,43 @@ def emit_bt(sch: ir.Schema) -> str:
         st = sch.types[name]
         out.append(f"typedef struct {{")
         for f in st.fields:
-            out.append("    " + _bt_field(f))
+            out.extend(_bt_indent(_bt_field(f), "    "))
         out.append(f"}} {name};\n")
     root = sch.types.get("root") or sch.types.get("__root__")
     if root:
         for f in root.fields:
-            out.append(_bt_field(f))
+            out.extend(_bt_indent(_bt_field(f), ""))
     return "\n".join(out) + "\n"
+
+
+def _bt_case(k) -> str:
+    if isinstance(k, str):
+        return json.dumps(k)
+    if isinstance(k, bool):
+        return "true" if k else "false"
+    return str(k)
+
+
+def _bt_switch(f: ir.Field, t: ir.Type) -> str:
+    """010 has no switch type either: one guarded block per case."""
+    on = _bt_expr(t.on)
+    guard = f"({_bt_expr(f.if_)}) && " if f.if_ is not None else ""
+    blocks = []
+    for k, ct in (t.cases or {}).items():
+        sub = ir.Field(name=f.name, type=ct, doc=f.doc)
+        blocks.append(f"if ({guard}{on} == {_bt_case(k)}) {{\n    {_bt_field(sub)}\n}}")
+    neg = " && ".join(f"{on} != {_bt_case(k)}" for k in (t.cases or {})) or "true"
+    if t.default is not None:
+        sub = ir.Field(name=f.name, type=t.default, doc=f.doc)
+        blocks.append(f"if ({guard}{neg}) {{\n    {_bt_field(sub)}\n}}")
+    elif f.size is not None:
+        raw = ir.Field(name=f"_{f.name or 'raw'}_rest", doc="remaining bytes of the sized switch", size=f.size)
+        blocks.append(f"if ({guard}{neg}) {{\n    {_bt_field(raw)}\n}}")
+    return "\n".join(blocks)
+
+
+def _bt_indent(text: str, pad: str) -> list:
+    return [pad + line if line.strip() else line for line in text.split("\n")]
 
 
 def _bt_field(f: ir.Field) -> str:
@@ -565,8 +643,7 @@ def _bt_field(f: ir.Field) -> str:
     elif t.kind == "bits":
         return f"uint8 {f.name or 'x'} <comment=\"bitfield {t.raw or ''}\">;"
     elif t.kind == "switch":
-        size = f.size if f.size is not None else t.size
-        s = f"uint8 {f.name or 'x'}[{_bt_expr(size)}]"
+        return _bt_switch(f, t)
     elif t.kind == "prim":
         s = f"{BT_PRIM.get(t.name, 'uint8')} {f.name or 'x'}"
     else:

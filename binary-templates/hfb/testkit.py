@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 from typing import Dict, List, Tuple
 
 from . import engine, ir
-from .convert import PARSERS, TARGETS, convert
+from .convert import PARSERS, TARGETS, convert, to_ir
 from .errors import HfbError
 
 
@@ -33,8 +33,15 @@ def flatten(sch: ir.Schema, data: bytes) -> Dict[str, object]:
     return out
 
 
+def _pad(path: str) -> bool:
+    """`_`-prefixed segments are padding the emitter had to add; not part of the IR."""
+    return any(seg.startswith("_") for seg in path.split("."))
+
+
 def _tree_eq(a: Dict[str, object], b: Dict[str, object]) -> bool:
     """Structural equality that tolerates representation choices (bytes vs array)."""
+    a = {k: v for k, v in a.items() if not _pad(k)}
+    b = {k: v for k, v in b.items() if not _pad(k)}
     if set(a) != set(b):
         return False
     for k in a:
@@ -131,6 +138,77 @@ def check_one(sch: ir.Schema, data: bytes, target: str) -> Dict[str, object]:
     res["status"] = "ok" if ok else "degraded"
     res["detail"] = why or "structural check passed"
     return res
+
+
+def resolve(node, path: str):
+    """Walk `a.b[2].c` from a parsed tree node."""
+    cur = node
+    for seg in path.split("."):
+        idx = None
+        while seg.endswith("]"):
+            i = seg.rfind("[")
+            if i < 0:
+                break
+            idx = int(seg[i + 1:-1])
+            seg = seg[:i]
+        if seg:
+            if not hasattr(cur, "children"):
+                return _MISSING
+            found = [c for c in cur.children if c.name == seg]
+            if not found:
+                return _MISSING
+            cur = found[0]
+        if idx is not None:
+            if idx >= len(cur.children):
+                return _MISSING
+            cur = cur.children[idx]
+    return cur
+
+
+class _Missing:
+    def __repr__(self):
+        return "<missing>"
+
+
+_MISSING = _Missing()
+
+
+def _norm(v):
+    if isinstance(v, (bytes, bytearray)):
+        return bytes(v)
+    return v
+
+
+def check_assertions(sample) -> List[Dict[str, object]]:
+    """Verify the declared field assertions against the source schema itself."""
+    sch = to_ir(sample["ksy"], "ksy", sample["name"])
+    data = sample["build"]()
+    node = engine.parse(sch, data)
+    out = []
+    for path, want in sample.get("checks") or []:
+        got = resolve(node, path)
+        if got is _MISSING:
+            out.append({"sample": sample["name"], "path": path, "status": "missing",
+                        "want": repr(want), "got": ""})
+            continue
+        val = _norm(got.value) if not got.children else "<struct>"
+        if _norm(val) != _norm(want):
+            out.append({"sample": sample["name"], "path": path, "status": "mismatch",
+                        "want": repr(want), "got": repr(val)})
+    return out
+
+
+def run_assertion_suite(samples) -> List[Dict[str, object]]:
+    rows = []
+    for s in samples:
+        if s.get("error"):
+            continue
+        try:
+            rows.extend(check_assertions(s))
+        except Exception as e:  # schema or sample bug
+            rows.append({"sample": s["name"], "path": "*", "status": "error",
+                         "want": "", "got": f"{type(e).__name__}: {e}"[:160]})
+    return rows
 
 
 def run_sample_suite(samples) -> List[Dict[str, object]]:

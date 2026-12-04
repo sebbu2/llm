@@ -288,6 +288,9 @@ def _render(e, style, names, prec, right):
     if e is None:
         return ""
     k = e[0]
+    if k == "raw":
+        # an expression the parser could not model: keep the author's text verbatim
+        return e[1]
     if k == "num":
         v = e[1]
         if isinstance(v, float):

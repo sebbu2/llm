@@ -25,7 +25,25 @@ def _e(v):
         return None
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         return expr.num(v)
-    return expr.parse(str(v))
+    txt = str(v)
+    try:
+        e = expr.parse(txt)
+    except Exception:
+        return ("raw", txt)
+    # `[a, b].as<bytes>.to_s("ASCII")` parses to a `?` call; keep the source text
+    if _has_unknown_call(e):
+        return ("raw", txt)
+    return e
+
+
+def _has_unknown_call(e) -> bool:
+    if isinstance(e, tuple):
+        if e and e[0] == "call" and e[1] in ("?", ""):
+            return True
+        return any(_has_unknown_call(x) for x in e[1:] if isinstance(x, (tuple, list)))
+    if isinstance(e, list):
+        return any(_has_unknown_call(x) for x in e)
+    return False
 
 
 def _type(v, endian=None, size=None, terminator=None, encoding=None) -> ir.Type:
@@ -84,7 +102,27 @@ def parse_ksy(text: str, source: str = "input.ksy") -> ir.Schema:
     sch.root = root_name
     for name, body in (doc.get("types") or {}).items():
         _read_struct_body(sch, name, body, meta, source)
+    _resolve_enums(sch)
     return sch
+
+
+def _resolve_enums(sch: ir.Schema):
+    """`type: some_enum` means "read the enum's base integer", not a struct."""
+    for st in sch.types.values():
+        for f in st.fields:
+            t = f.type
+            if t is None:
+                continue
+            if t.kind == "named" and t.name in sch.enums:
+                base = sch.enums[t.name].base or "u4"
+                f.type = ir.Type("prim", base)
+                f.enum = f.enum or t.name
+            elif t.kind == "switch":
+                for ct in (t.cases or {}).values():
+                    if ct.kind == "named" and ct.name in sch.enums:
+                        ct.kind, ct.name = "prim", sch.enums[ct.name].base or "u4"
+                if t.default is not None and t.default.kind == "named" and t.default.name in sch.enums:
+                    t.default.kind, t.default.name = "prim", sch.enums[t.default.name].base or "u4"
 
 
 def _read_struct_body(sch: ir.Schema, name: str, body: dict, meta: dict, source: str):

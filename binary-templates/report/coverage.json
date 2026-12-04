@@ -8,7 +8,11 @@
  "formats_single_before": 2318,
  "formats_single_after": 1789,
  "per_tool": {
-  "ultraedit": {
+  "poke": {
+   "native": 0,
+   "converted": 631
+  },
+  "rehex": {
    "native": 0,
    "converted": 631
   },
@@ -16,17 +20,21 @@
    "native": 1723,
    "converted": 613
   },
-  "010": {
-   "native": 343,
-   "converted": 295
-  },
-  "rehex": {
+  "okteta": {
    "native": 0,
-   "converted": 631
+   "converted": 598
   },
   "hexneo": {
    "native": 0,
    "converted": 631
+  },
+  "ultraedit": {
+   "native": 0,
+   "converted": 631
+  },
+  "010": {
+   "native": 343,
+   "converted": 295
   },
   "synalyze": {
    "native": 0,
@@ -36,25 +44,17 @@
    "native": 0,
    "converted": 631
   },
-  "imhex": {
-   "native": 302,
-   "converted": 411
-  },
-  "poke": {
-   "native": 0,
-   "converted": 631
-  },
   "kaitai": {
    "native": 193,
    "converted": 438
   },
+  "imhex": {
+   "native": 302,
+   "converted": 411
+  },
   "binja": {
    "native": 0,
    "converted": 631
-  },
-  "okteta": {
-   "native": 0,
-   "converted": 598
   }
  },
  "top_gains": [
