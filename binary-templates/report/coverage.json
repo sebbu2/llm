@@ -1,0 +1,562 @@
+{
+ "formats_total": 2424,
+ "formats_gained_any": 631,
+ "impls_before": 2561,
+ "impls_after": 9298,
+ "formats_multi_before": 106,
+ "formats_multi_after": 635,
+ "formats_single_before": 2318,
+ "formats_single_after": 1789,
+ "per_tool": {
+  "ultraedit": {
+   "native": 0,
+   "converted": 631
+  },
+  "kaitai": {
+   "native": 193,
+   "converted": 438
+  },
+  "synalyze": {
+   "native": 0,
+   "converted": 596
+  },
+  "binja": {
+   "native": 0,
+   "converted": 631
+  },
+  "010": {
+   "native": 343,
+   "converted": 295
+  },
+  "rehex": {
+   "native": 0,
+   "converted": 631
+  },
+  "hexfiend": {
+   "native": 0,
+   "converted": 631
+  },
+  "wireshark": {
+   "native": 1723,
+   "converted": 613
+  },
+  "poke": {
+   "native": 0,
+   "converted": 631
+  },
+  "hexneo": {
+   "native": 0,
+   "converted": 631
+  },
+  "imhex": {
+   "native": 302,
+   "converted": 411
+  },
+  "okteta": {
+   "native": 0,
+   "converted": 598
+  }
+ },
+ "top_gains": [
+  {
+   "format": "010",
+   "ext": "bt;*.1sc",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "010theme",
+   "ext": "1tm",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "2bit",
+   "ext": "2bit",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "3dsx",
+   "ext": "3dsx",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "adf",
+   "ext": "adf",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "anm",
+   "ext": "anm",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "apf",
+   "ext": "apf",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "ase",
+   "ext": "ase",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "aud",
+   "ext": "aud",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "abc",
+   "ext": "abc",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "abc12",
+   "ext": "abc",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "androidboot",
+   "ext": "",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "androidmanifest",
+   "ext": "androidmanifest.xml",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "androidotapayload",
+   "ext": "payload.bin",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "androidpersistentproperties",
+   "ext": "//  id bytes: 0a",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "androidresource",
+   "ext": "xml,arsc",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "androidtrace",
+   "ext": "",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "androidvbmeta",
+   "ext": "",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "anno2070rdm",
+   "ext": "rdm",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "blp",
+   "ext": "blp",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "bps",
+   "ext": "bps",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "btcblock",
+   "ext": "dat",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "btf",
+   "ext": "btf",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "basemedia",
+   "ext": "//  id bytes:",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "bash",
+   "ext": "sh,bash,bsh,csh,bashrc,bash_profile,profile",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  }
+ ]
+}

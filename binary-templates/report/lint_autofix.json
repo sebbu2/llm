@@ -1,0 +1,128 @@
+{
+ "kaitai": {
+  "files": 193,
+  "issues": 240,
+  "by_rule": {
+   "KSY_NO_VERSION": 122,
+   "KSY_LEGACY_ENCODING": 96,
+   "KSY_NO_DOC": 22
+  },
+  "fixed": 218,
+  "unfixable": 22,
+  "samples": [
+   {
+    "file": "/tmp/kaitai_struct_formats/common/bytes_with_io.ksy",
+    "rules": [
+     "KSY_NO_VERSION"
+    ]
+   },
+   {
+    "file": "/tmp/kaitai_struct_formats/common/riff.ksy",
+    "rules": [
+     "KSY_LEGACY_ENCODING",
+     "KSY_NO_VERSION"
+    ]
+   },
+   {
+    "file": "/tmp/kaitai_struct_formats/common/utf16_with_bom.ksy",
+    "rules": [
+     "KSY_LEGACY_ENCODING"
+    ]
+   },
+   {
+    "file": "/tmp/kaitai_struct_formats/common/utf8_string.ksy",
+    "rules": [
+     "KSY_NO_VERSION"
+    ]
+   },
+   {
+    "file": "/tmp/kaitai_struct_formats/machine_code/code_6502.ksy",
+    "rules": [
+     "KSY_NO_VERSION"
+    ]
+   },
+   {
+    "file": "/tmp/kaitai_struct_formats/hardware/dtb.ksy",
+    "rules": [
+     "KSY_LEGACY_ENCODING"
+    ]
+   },
+   {
+    "file": "/tmp/kaitai_struct_formats/hardware/edid.ksy",
+    "rules": [
+     "KSY_NO_VERSION"
+    ]
+   },
+   {
+    "file": "/tmp/kaitai_struct_formats/executable/android_nanoapp_header.ksy",
+    "rules": [
+     "KSY_NO_DOC"
+    ]
+   }
+  ]
+ },
+ "imhex": {
+  "files": 312,
+  "issues": 296,
+  "by_rule": {
+   "HEXPAT_NO_ENDIAN": 183,
+   "HEXPAT_PADDING": 106,
+   "EMPTY_ROOT": 7
+  },
+  "fixed": 183,
+  "unfixable": 113,
+  "samples": [
+   {
+    "file": "/tmp/ImHex-Patterns/patterns/3ds.hexpat",
+    "rules": [
+     "HEXPAT_NO_ENDIAN",
+     "HEXPAT_PADDING"
+    ]
+   },
+   {
+    "file": "/tmp/ImHex-Patterns/patterns/7z.hexpat",
+    "rules": [
+     "HEXPAT_NO_ENDIAN",
+     "HEXPAT_PADDING"
+    ]
+   },
+   {
+    "file": "/tmp/ImHex-Patterns/patterns/CGX.hexpat",
+    "rules": [
+     "HEXPAT_NO_ENDIAN"
+    ]
+   },
+   {
+    "file": "/tmp/ImHex-Patterns/patterns/Crashlvl.hexpat",
+    "rules": [
+     "HEXPAT_NO_ENDIAN"
+    ]
+   },
+   {
+    "file": "/tmp/ImHex-Patterns/patterns/ani.hexpat",
+    "rules": [
+     "HEXPAT_PADDING"
+    ]
+   },
+   {
+    "file": "/tmp/ImHex-Patterns/patterns/ape.hexpat",
+    "rules": [
+     "HEXPAT_NO_ENDIAN"
+    ]
+   },
+   {
+    "file": "/tmp/ImHex-Patterns/patterns/ar.hexpat",
+    "rules": [
+     "HEXPAT_NO_ENDIAN",
+     "HEXPAT_PADDING"
+    ]
+   },
+   {
+    "file": "/tmp/ImHex-Patterns/patterns/bcss.hexpat",
+    "rules": [
+     "HEXPAT_NO_ENDIAN"
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,232 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<structures version="1">
+  <struct name="chunk">
+    <primitive name="len" type="UInt32"/>
+    <array name="type_raw" type="UInt8" length="4"/>
+    <array name="body" type="UInt8" length="len"/>
+    <primitive name="crc" type="UInt32"/>
+    <array name="type" type="UInt8" length=""/>
+    <array name="is_ancillary" type="UInt8" length=""/>
+    <array name="is_private" type="UInt8" length=""/>
+    <array name="reserved_bit" type="UInt8" length=""/>
+    <array name="is_safe_to_copy" type="UInt8" length=""/>
+  </struct>
+  <struct name="ihdr_chunk">
+    <primitive name="width" type="UInt32"/>
+    <primitive name="height" type="UInt32"/>
+    <primitive name="bit_depth" type="UInt8"/>
+    <primitive name="color_type" type="UInt8"/>
+    <primitive name="compression_method" type="UInt8"/>
+    <primitive name="filter_method" type="UInt8"/>
+    <primitive name="interlace_method" type="UInt8"/>
+  </struct>
+  <struct name="plte_chunk">
+    <struct name="entries" type="rgb"/>
+  </struct>
+  <struct name="rgb">
+    <primitive name="r" type="UInt8"/>
+    <primitive name="g" type="UInt8"/>
+    <primitive name="b" type="UInt8"/>
+  </struct>
+  <struct name="cicp_chunk">
+    <primitive name="color_primaries" type="UInt8"/>
+    <primitive name="transfer_function" type="UInt8"/>
+    <primitive name="matrix_coefficients" type="UInt8"/>
+    <primitive name="video_full_range_flag" type="UInt8"/>
+  </struct>
+  <struct name="clli_chunk">
+    <primitive name="max_content_light_level_int" type="UInt32"/>
+    <primitive name="max_frame_average_light_level_int" type="UInt32"/>
+    <array name="max_content_light_level" type="UInt8" length=""/>
+    <array name="max_frame_average_light_level" type="UInt8" length=""/>
+  </struct>
+  <struct name="chrm_chunk">
+    <struct name="white_point" type="chrm_chromaticity"/>
+    <struct name="red" type="chrm_chromaticity"/>
+    <struct name="green" type="chrm_chromaticity"/>
+    <struct name="blue" type="chrm_chromaticity"/>
+  </struct>
+  <struct name="chrm_chromaticity">
+    <primitive name="x_int" type="UInt32"/>
+    <primitive name="y_int" type="UInt32"/>
+    <array name="x" type="UInt8" length=""/>
+    <array name="y" type="UInt8" length=""/>
+  </struct>
+  <struct name="gama_chunk">
+    <primitive name="gamma_int" type="UInt32"/>
+    <array name="gamma" type="UInt8" length=""/>
+    <array name="inv_gamma" type="UInt8" length=""/>
+  </struct>
+  <struct name="iccp_chunk">
+    <struct name="profile_name" type="strz"/>
+    <primitive name="compression_method" type="UInt8"/>
+    <struct name="profile" type="icc_4"/>
+  </struct>
+  <struct name="mdcv_chunk">
+    <struct name="red" type="mdcv_chromaticity"/>
+    <struct name="green" type="mdcv_chromaticity"/>
+    <struct name="blue" type="mdcv_chromaticity"/>
+    <struct name="white_point" type="mdcv_chromaticity"/>
+    <primitive name="max_luminance_int" type="UInt32"/>
+    <primitive name="min_luminance_int" type="UInt32"/>
+    <array name="max_luminance" type="UInt8" length=""/>
+    <array name="min_luminance" type="UInt8" length=""/>
+  </struct>
+  <struct name="mdcv_chromaticity">
+    <primitive name="x_int" type="UInt16"/>
+    <primitive name="y_int" type="UInt16"/>
+    <array name="x" type="UInt8" length=""/>
+    <array name="y" type="UInt8" length=""/>
+  </struct>
+  <struct name="sbit_chunk">
+    <array name="significant_bits" type="UInt8" length=""/>
+    <array name="sample_depth" type="UInt8" length=""/>
+  </struct>
+  <struct name="sbit_greyscale">
+    <primitive name="grey" type="UInt8"/>
+    <primitive name="alpha" type="UInt8"/>
+  </struct>
+  <struct name="sbit_truecolor">
+    <primitive name="red" type="UInt8"/>
+    <primitive name="green" type="UInt8"/>
+    <primitive name="blue" type="UInt8"/>
+    <primitive name="alpha" type="UInt8"/>
+  </struct>
+  <struct name="srgb_chunk">
+    <primitive name="render_intent" type="UInt8"/>
+  </struct>
+  <struct name="bkgd_chunk">
+    <array name="bkgd" type="UInt8" length=""/>
+  </struct>
+  <struct name="bkgd_greyscale">
+    <primitive name="value" type="UInt16"/>
+  </struct>
+  <struct name="bkgd_truecolor">
+    <primitive name="red" type="UInt16"/>
+    <primitive name="green" type="UInt16"/>
+    <primitive name="blue" type="UInt16"/>
+  </struct>
+  <struct name="bkgd_indexed">
+    <primitive name="palette_index" type="UInt8"/>
+  </struct>
+  <struct name="hist_chunk">
+    <primitive name="usage_freqs" type="UInt16"/>
+  </struct>
+  <struct name="trns_chunk">
+    <primitive name="palette_alphas" type="UInt8"/>
+    <array name="transparent_color" type="UInt8" length=""/>
+    <array name="sample_mask" type="UInt8" length=""/>
+  </struct>
+  <struct name="trns_greyscale_color">
+    <primitive name="grey_raw" type="UInt16"/>
+    <array name="grey" type="UInt8" length=""/>
+  </struct>
+  <struct name="trns_truecolor_color">
+    <primitive name="red_raw" type="UInt16"/>
+    <primitive name="green_raw" type="UInt16"/>
+    <primitive name="blue_raw" type="UInt16"/>
+    <array name="red" type="UInt8" length=""/>
+    <array name="green" type="UInt8" length=""/>
+    <array name="blue" type="UInt8" length=""/>
+  </struct>
+  <struct name="phys_chunk">
+    <primitive name="pixels_per_unit_x" type="UInt32"/>
+    <primitive name="pixels_per_unit_y" type="UInt32"/>
+    <primitive name="unit" type="UInt8"/>
+    <array name="dots_per_inch_x" type="UInt8" length=""/>
+    <array name="dots_per_inch_y" type="UInt8" length=""/>
+  </struct>
+  <struct name="splt_chunk">
+    <struct name="palette_name" type="strz"/>
+    <primitive name="sample_depth" type="UInt8"/>
+    <struct name="entries" type="splt_entry"/>
+  </struct>
+  <struct name="splt_entry">
+    <array name="red" type="UInt8" length=""/>
+    <array name="green" type="UInt8" length=""/>
+    <array name="blue" type="UInt8" length=""/>
+    <array name="alpha" type="UInt8" length=""/>
+    <primitive name="freq" type="UInt16"/>
+  </struct>
+  <struct name="exif_chunk">
+    <struct name="exif" type="exif"/>
+  </struct>
+  <struct name="time_chunk">
+    <primitive name="year" type="UInt16"/>
+    <primitive name="month" type="UInt8"/>
+    <primitive name="day" type="UInt8"/>
+    <primitive name="hour" type="UInt8"/>
+    <primitive name="minute" type="UInt8"/>
+    <primitive name="second" type="UInt8"/>
+  </struct>
+  <struct name="international_text_chunk">
+    <struct name="keyword" type="strz"/>
+    <primitive name="compression_flag" type="UInt8"/>
+    <primitive name="compression_method" type="UInt8"/>
+    <struct name="language_tag" type="strz"/>
+    <struct name="translated_keyword" type="strz"/>
+    <struct name="text_plain" type="international_text"/>
+    <struct name="text_zlib" type="international_text"/>
+    <array name="text" type="UInt8" length=""/>
+  </struct>
+  <struct name="international_text">
+    <array name="value" type="Char" length=""/>
+  </struct>
+  <struct name="text_chunk">
+    <struct name="keyword" type="strz"/>
+    <array name="text" type="Char" length=""/>
+  </struct>
+  <struct name="compressed_text_chunk">
+    <struct name="keyword" type="strz"/>
+    <primitive name="compression_method" type="UInt8"/>
+    <struct name="text" type="compressed_text"/>
+  </struct>
+  <struct name="compressed_text">
+    <array name="value" type="Char" length=""/>
+  </struct>
+  <struct name="animation_control_chunk">
+    <primitive name="num_frames" type="UInt32"/>
+    <primitive name="num_plays" type="UInt32"/>
+  </struct>
+  <struct name="frame_control_chunk">
+    <primitive name="sequence_number" type="UInt32"/>
+    <primitive name="width" type="UInt32"/>
+    <primitive name="height" type="UInt32"/>
+    <primitive name="x_offset" type="UInt32"/>
+    <primitive name="y_offset" type="UInt32"/>
+    <primitive name="delay_num" type="UInt16"/>
+    <primitive name="delay_den" type="UInt16"/>
+    <primitive name="dispose_op" type="UInt8"/>
+    <primitive name="blend_op" type="UInt8"/>
+    <array name="delay" type="UInt8" length=""/>
+  </struct>
+  <struct name="frame_data_chunk">
+    <primitive name="sequence_number" type="UInt32"/>
+    <array name="frame_data" type="UInt8" length=""/>
+  </struct>
+  <struct name="adobe_fireworks_chunk">
+    <array name="preview_data" type="UInt8" length=""/>
+  </struct>
+  <struct name="evernote_skmf_chunk">
+    <array name="json" type="Char" length=""/>
+  </struct>
+  <struct name="evernote_skrf_chunk">
+    <array name="uuid" type="UInt8" length="16"/>
+    <array name="orig_img" type="UInt8" length=""/>
+  </struct>
+  <struct name="atch_chunk">
+    <struct name="file_name" type="strz"/>
+    <primitive name="compression" type="UInt8"/>
+    <array name="data_plain" type="UInt8" length=""/>
+    <array name="data_zlib" type="UInt8" length=""/>
+    <array name="data" type="UInt8" length=""/>
+  </struct>
+  <struct name="Root">
+    <array name="magic" type="UInt8" length=""/>
+    <primitive name="ihdr_len" type="UInt32"/>
+    <array name="ihdr_type" type="UInt8" length=""/>
+    <struct name="ihdr" type="ihdr_chunk"/>
+    <primitive name="ihdr_crc" type="UInt32"/>
+    <struct name="chunks" type="chunk"/>
+  </struct>
+</structures>

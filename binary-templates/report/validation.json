@@ -1,0 +1,708 @@
+{
+ "summary": {
+  "kaitai": {
+   "ok": 718,
+   "unsupported": 0,
+   "error": 0,
+   "empty": 0,
+   "fields": 17897,
+   "bytes": 2509565
+  },
+  "hexpat": {
+   "ok": 713,
+   "unsupported": 5,
+   "error": 0,
+   "empty": 0,
+   "fields": 17811,
+   "bytes": 1797487
+  },
+  "bt": {
+   "ok": 718,
+   "unsupported": 0,
+   "error": 0,
+   "empty": 0,
+   "fields": 17897,
+   "bytes": 1910330
+  },
+  "poke": {
+   "ok": 718,
+   "unsupported": 0,
+   "error": 0,
+   "empty": 0,
+   "fields": 17897,
+   "bytes": 1890128
+  },
+  "wireshark": {
+   "ok": 718,
+   "unsupported": 0,
+   "error": 0,
+   "empty": 0,
+   "fields": 17897,
+   "bytes": 1938001
+  },
+  "synalyze": {
+   "ok": 669,
+   "unsupported": 49,
+   "error": 0,
+   "empty": 0,
+   "fields": 15036,
+   "bytes": 2138657
+  },
+  "okteta": {
+   "ok": 672,
+   "unsupported": 46,
+   "error": 0,
+   "empty": 0,
+   "fields": 15117,
+   "bytes": 1112552
+  },
+  "binja": {
+   "ok": 718,
+   "unsupported": 0,
+   "error": 0,
+   "empty": 0,
+   "fields": 17897,
+   "bytes": 1106155
+  },
+  "hexfiend": {
+   "ok": 718,
+   "unsupported": 0,
+   "error": 0,
+   "empty": 0,
+   "fields": 17897,
+   "bytes": 705715
+  },
+  "hexneo": {
+   "ok": 718,
+   "unsupported": 0,
+   "error": 0,
+   "empty": 0,
+   "fields": 17897,
+   "bytes": 2509565
+  },
+  "ultraedit": {
+   "ok": 718,
+   "unsupported": 0,
+   "error": 0,
+   "empty": 0,
+   "fields": 17897,
+   "bytes": 836499
+  },
+  "rehex": {
+   "ok": 718,
+   "unsupported": 0,
+   "error": 0,
+   "empty": 0,
+   "fields": 17897,
+   "bytes": 876850
+  }
+ },
+ "conversions_ok": 8516,
+ "conversions_total": 8616,
+ "reparse": {
+  "checked": 2761,
+  "ok": 2465,
+  "failures": [
+   {
+    "file": "out/converted/kaitai/edid.ksy",
+    "error": "ExprError: unexpected token '?'"
+   },
+   {
+    "file": "out/converted/hexneo/edid.ksy",
+    "error": "ExprError: unexpected token '?'"
+   },
+   {
+    "file": "out/converted/hexpat/7z.hexpat",
+    "error": "ParseError: expected '{' got 'u48' (token 146)"
+   },
+   {
+    "file": "out/converted/hexpat/ADTS.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/AR.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/ARC.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/ASE.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/AndroidPersistentProperties.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/AndroidVBMeta.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/BLP.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/BSON.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/Bioware_Aurora_Module.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/CDA.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/CFB.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/CRN.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/Cryptfs.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/DBF.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/DHTB.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/DOL.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/DS_Store.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/DTB.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/Doom_WAD.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/EOT.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/FAT32.hexpat",
+    "error": "ParseError: expected '{' got 'char' (token 251)"
+   },
+   {
+    "file": "out/converted/hexpat/FNT.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/FUTX.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/GB_GEO.hexpat",
+    "error": "ParseError: expected '{' got 'char' (token 3515)"
+   },
+   {
+    "file": "out/converted/hexpat/GB_UA_SCRIPT.hexpat",
+    "error": "ParseError: bad char '\\\\'"
+   },
+   {
+    "file": "out/converted/hexpat/GB_VLT.hexpat",
+    "error": "ParseError: expected '{' got '__cond_0' (token 15)"
+   },
+   {
+    "file": "out/converted/hexpat/GGPK.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/GPTHeader.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/GZip.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/Gemfire_SNES.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/ICNS.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/IGI1_BIT.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/IGI2_RES.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/IGI2_SPR.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/IGI2_TEX.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/IGI2_WAV.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/IPS.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/LAS.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/LUKS.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/LZ4.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/LoL_WAD.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/MFT.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/MIDI.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/MTK_MCLF.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/Mesh.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/Mifare1k.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/Mifare4k.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/MifareUltralight.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/NLS.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/NTAG215.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/NTFS.hexpat",
+    "error": "ParseError: expected '{' got '__cond_5' (token 895)"
+   },
+   {
+    "file": "out/converted/hexpat/NetflowVersion5.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/OrCAD_SCH.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/OrochiDAT.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/PCESAV.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/PCX.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/PPF.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/PSV.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/Psychonauts_DFF.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/QCOW2.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/QOI.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/RM.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/SCF.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/SGI.MSB.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/SGM.MSB.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/SHX.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/SPR.MSB.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/SQLite.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/Surge_Wavetable.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/TGA.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/TOC.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/TradeActivityLog.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/UnityMetadata.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/VDI.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/VOL_VOL.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/Webp.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/WinhexPos.hexpat",
+    "error": "ParseError: bad char '\"'"
+   },
+   {
+    "file": "out/converted/hexpat/Wwise_SoundBank.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/ZIP.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/ZSTD.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/adtfdat.hexpat",
+    "error": "ParseError: expected '{' got 'SampleInfo' (token 149)"
+   },
+   {
+    "file": "out/converted/hexpat/allegro_dat.hexpat",
+    "error": "ParseError: expected '{' got 'char' (token 80)"
+   },
+   {
+    "file": "out/converted/hexpat/amd_ucode_patch.hexpat",
+    "error": "ParseError: expected '{' got '__cond_2' (token 135)"
+   },
+   {
+    "file": "out/converted/hexpat/android_opengl_shaders_cache.hexpat",
+    "error": "ParseError: expected '{' got 'prefixed_string' (token 70)"
+   },
+   {
+    "file": "out/converted/hexpat/ani.hexpat",
+    "error": "ParseError: expected '{' got 'seq' (token 82)"
+   },
+   {
+    "file": "out/converted/hexpat/apfs.hexpat",
+    "error": "ParseError: expected '{' got '__cond_2' (token 1984)"
+   },
+   {
+    "file": "out/converted/hexpat/ar.hexpat",
+    "error": "ParseError: expected '{' got '__cond_7' (token 50)"
+   },
+   {
+    "file": "out/converted/hexpat/asn1_der.hexpat",
+    "error": "ParseError: expected '{' got 'u2be' (token 97)"
+   },
+   {
+    "file": "out/converted/hexpat/bgcode.hexpat",
+    "error": "ParseError: expected '{' got 'u32' (token 121)"
+   },
+   {
+    "file": "out/converted/hexpat/bink_container.hexpat",
+    "error": "ParseError: expected '{' got '__cond_1' (token 144)"
+   },
+   {
+    "file": "out/converted/hexpat/bmp.hexpat",
+    "error": "ParseError: expected '{' got 'color_mask' (token 471)"
+   },
+   {
+    "file": "out/converted/hexpat/bplist.hexpat",
+    "error": "ParseError: expected '{' got 'std' (token 203)"
+   },
+   {
+    "file": "out/converted/hexpat/btrfs_send_stream.hexpat",
+    "error": "ParseError: expected '{' got 'u64' (token 277)"
+   },
+   {
+    "file": "out/converted/hexpat/cramfs.hexpat",
+    "error": "ParseError: expected '{' got 'inode' (token 221)"
+   },
+   {
+    "file": "out/converted/hexpat/creative_voice_file.hexpat",
+    "error": "ParseError: expected '{' got 'u16' (token 110)"
+   },
+   {
+    "file": "out/converted/hexpat/credhist.hexpat",
+    "error": "ParseError: expected '{' got 'break' (token 359)"
+   },
+   {
+    "file": "out/converted/hexpat/dbf.hexpat",
+    "error": "ParseError: expected '{' got 'header_dbase_3' (token 62)"
+   },
+   {
+    "file": "out/converted/hexpat/dds.hexpat",
+    "error": "ParseError: expected '{' got 'DDS_HEADER_DX10' (token 619)"
+   },
+   {
+    "file": "out/converted/hexpat/dicom.hexpat",
+    "error": "ParseError: expected '{' got 'char' (token 16132)"
+   },
+   {
+    "file": "out/converted/hexpat/dns_packet.hexpat",
+    "error": "ParseError: expected '{' got 'pointer_struct' (token 222)"
+   },
+   {
+    "file": "out/converted/hexpat/dos.hexpat",
+    "error": "ParseError: expected '{' got 'u16' (token 44)"
+   },
+   {
+    "file": "out/converted/hexpat/dpapimasterkey.hexpat",
+    "error": "ParseError: expected '{' got 'PASSWORD_MASTERKEY' (token 569)"
+   },
+   {
+    "file": "out/converted/hexpat/dsstore.hexpat",
+    "error": "ParseError: expected '{' got 'u8' (token 32)"
+   },
+   {
+    "file": "out/converted/hexpat/dune_2_pak.hexpat",
+    "error": "ParseError: expected '{' got 'strz' (token 45)"
+   },
+   {
+    "file": "out/converted/hexpat/efivar_signature_list.hexpat",
+    "error": "ParseError: expected '{' got 'signature_data' (token 72)"
+   },
+   {
+    "file": "out/converted/hexpat/esp32_image.hexpat",
+    "error": "ParseError: expected '{' got 'esp_app_desc_t' (token 372)"
+   },
+   {
+    "file": "out/converted/hexpat/exfat.hexpat",
+    "error": "ParseError: expected '{' got '__cond_10' (token 389)"
+   },
+   {
+    "file": "out/converted/hexpat/fdt.hexpat",
+    "error": "ParseError: expected '{' got 'FDTPropValue' (token 119)"
+   },
+   {
+    "file": "out/converted/hexpat/gguf.hexpat",
+    "error": "ParseError: expected '{' got 'u8' (token 438)"
+   },
+   {
+    "file": "out/converted/hexpat/gif.hexpat",
+    "error": "ParseError: expected '{' got 'color_table' (token 175)"
+   },
+   {
+    "file": "out/converted/hexpat/grub2_font.hexpat",
+    "error": "ParseError: bad char '\"'"
+   },
+   {
+    "file": "out/converted/hexpat/hinf_tag.hexpat",
+    "error": "ParseError: expected '{' got 'char' (token 173)"
+   },
+   {
+    "file": "out/converted/hexpat/hldem.hexpat",
+    "error": "ParseError: expected '{' got 'macro_data_9' (token 526)"
+   },
+   {
+    "file": "out/converted/hexpat/id3v2_3.hexpat",
+    "error": "ParseError: expected '{' got 'header_ex' (token 16)"
+   },
+   {
+    "file": "out/converted/hexpat/id3v2_4.hexpat",
+    "error": "ParseError: expected '{' got 'header_ex' (token 16)"
+   },
+   {
+    "file": "out/converted/hexpat/iso.hexpat",
+    "error": "ParseError: expected '{' got 'u8' (token 163)"
+   },
+   {
+    "file": "out/converted/hexpat/iso9660.hexpat",
+    "error": "ParseError: expected '{' got 'vol_desc_boot_record' (token 23)"
+   },
+   {
+    "file": "out/converted/hexpat/java_class.hexpat",
+    "error": "ParseError: expected '{' got 'u8' (token 10)"
+   },
+   {
+    "file": "out/converted/hexpat/jpeg.hexpat",
+    "error": "ParseError: expected '{' got 'u16' (token 55)"
+   },
+   {
+    "file": "out/converted/hexpat/keytab.hexpat",
+    "error": "ParseError: expected '{' got 'KRB5_NT' (token 221)"
+   },
+   {
+    "file": "out/converted/hexpat/lua52.hexpat",
+    "error": "ParseError: expected '{' got 'char' (token 55)"
+   },
+   {
+    "file": "out/converted/hexpat/lua53.hexpat",
+    "error": "ParseError: expected '{' got 'u8' (token 32)"
+   },
+   {
+    "file": "out/converted/hexpat/lua54.hexpat",
+    "error": "ParseError: expected '{' got 'char' (token 60)"
+   },
+   {
+    "file": "out/converted/hexpat/lzh.hexpat",
+    "error": "ParseError: expected '{' got 'file_record' (token 14)"
+   },
+   {
+    "file": "out/converted/hexpat/mac_os_resource_snd.hexpat",
+    "error": "ParseError: expected '{' got 'u8' (token 836)"
+   },
+   {
+    "file": "out/converted/hexpat/mach_o.hexpat",
+    "error": "ParseError: expected '{' got 'u32' (token 574)"
+   },
+   {
+    "file": "out/converted/hexpat/magicavoxel_vox.hexpat",
+    "error": "ParseError: expected '{' got 'u8' (token 113)"
+   },
+   {
+    "file": "out/converted/hexpat/max_v104.hexpat",
+    "error": "ParseError: expected '{' got '__cond_1' (token 1146)"
+   },
+   {
+    "file": "out/converted/hexpat/mbr.hexpat",
+    "error": "ParseError: expected '{' got 'break' (token 58)"
+   },
+   {
+    "file": "out/converted/hexpat/mcap.hexpat",
+    "error": "ParseError: expected '{' got 'u8' (token 436)"
+   },
+   {
+    "file": "out/converted/hexpat/mesh.hexpat",
+    "error": "ParseError: expected '{' got 'float' (token 34)"
+   },
+   {
+    "file": "out/converted/hexpat/microsoft_pe.hexpat",
+    "error": "ParseError: expected '{' got 'u32' (token 274)"
+   },
+   {
+    "file": "out/converted/hexpat/midi.hexpat",
+    "error": "ParseError: expected '{' got 'u32' (token 473)"
+   },
+   {
+    "file": "out/converted/hexpat/mifare_classic.hexpat",
+    "error": "ParseError: expected '{' got 'manufacturer' (token 20)"
+   },
+   {
+    "file": "out/converted/hexpat/moduleanalysiscache.hexpat",
+    "error": "ParseError: expected '{' got 'ModuleTypeAttribStruct' (token 184)"
+   },
+   {
+    "file": "out/converted/hexpat/ne.hexpat",
+    "error": "ParseError: expected '{' got '__cond_0' (token 174)"
+   },
+   {
+    "file": "out/converted/hexpat/nitf.hexpat",
+    "error": "ParseError: expected '{' got 'image_data_mask' (token 402)"
+   },
+   {
+    "file": "out/converted/hexpat/nix_nar.hexpat",
+    "error": "ParseError: expected '{' got 'padded_str' (token 126)"
+   },
+   {
+    "file": "out/converted/hexpat/notepad-cache.hexpat",
+    "error": "ParseError: expected '{' got '__cond_2' (token 120)"
+   },
+   {
+    "file": "out/converted/hexpat/notepad-state.hexpat",
+    "error": "ParseError: expected '{' got '__cond_2' (token 134)"
+   },
+   {
+    "file": "out/converted/hexpat/nro.hexpat",
+    "error": "ParseError: expected '{' got '__cond_0' (token 157)"
+   },
+   {
+    "file": "out/converted/hexpat/ntv2-gsb.hexpat",
+    "error": "ValueError: empty schema after re-parse"
+   },
+   {
+    "file": "out/converted/hexpat/openpgp_message.hexpat",
+    "error": "ParseError: expected '{' got 'u8' (token 686)"
+   },
+   {
+    "file": "out/converted/hexpat/orp.hexpat",
+    "error": "ParseError: expected '{' got '__cond_8' (token 63)"
+   },
+   {
+    "file": "out/converted/hexpat/osr.hexpat",
+    "error": "ParseError: expected '{' got '__cond_1' (token 62)"
+   },
+   {
+    "file": "out/converted/hexpat/pef.hexpat",
+    "error": "ParseError: expected '{' got '__cond_1' (token 750)"
+   },
+   {
+    "file": "out/converted/hexpat/phar_without_stub.hexpat",
+    "error": "ParseError: expected '{' got 'serialized_value' (token 247)"
+   }
+  ]
+ }
+}

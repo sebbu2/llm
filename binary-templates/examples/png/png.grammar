@@ -1,0 +1,295 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ufwb version="1.9">
+<grammar name="PNG (Portable Network Graphics) file" start="id:43" fileextension="png">
+<description>NOTICE: Many of the documentation comments (or docstrings) in this file were
+copied from or derived from the [Portable Network Graphics (PNG) Specification
+(Third Edition)](https://www.w3.org/TR/2025/REC-png-3-20250624/).
+Copyright © 1996-2025 [World Wide Web Consortium](https://www.w3.org/).
+&lt;https://www.w3.org/copyright/software-license-2023/&gt;
+
+The full text of the license for the original W3C PNG specification is
+provided below:
+
+&gt; ## Software and Document license - 2023 version
+&gt;
+&gt; This work is being provided by the copyright holders under the following
+&gt; license.
+&gt;
+&gt; ### License
+&gt;
+&gt; By obtaining and/or copying this work, you (the licensee) agree that you
+&gt; have read, understood, and will comply with the following terms and
+&gt; conditions.
+&gt;
+&gt; Permission to copy, modify, and distribute this work, with or without
+&gt; modification, for any purpose and without fee or royalty is hereby granted,
+&gt; provided that you include the following on ALL copies of the work or
+&gt; portions thereof, including modifications:
+&gt;
+&gt; * The full text of this NOTICE in a location viewable to users of the
+&gt;   redistributed or derivative work.
+&gt; * Any pre-existing intellectual property disclaimers, notices, or terms and
+&gt;   conditions. If none exist, the [W3C software and document short
+&gt;   notice](https://www.w3.org/Consortium/Legal/2023/copyright-software-short-notice.html)
+&gt;   should be included.
+&gt; * Notice of any changes or modifications, through a copyright statement on
+&gt;   the new code or document such as &quot;This software or document includes
+&gt;   material copied from or derived from [title and URI of the W3C document].
+&gt;   Copyright © [$year-of-document] [World Wide Web
+&gt;   Consortium](https://www.w3.org/).
+&gt;   &lt;https://www.w3.org/copyright/software-license-2023/&gt;&quot;
+&gt;
+&gt; ### Disclaimers
+&gt;
+&gt; THIS WORK IS PROVIDED &quot;AS IS,&quot; AND COPYRIGHT HOLDERS MAKE NO REPRESENTATIONS
+&gt; OR WARRANTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO, WARRANTIES
+&gt; OF MERCHANTABILITY OR FITNESS FOR ANY PARTICULAR PURPOSE OR THAT THE USE OF
+&gt; THE SOFTWARE OR DOCUMENT WILL NOT INFRINGE ANY THIRD PARTY PATENTS,
+&gt; COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.
+&gt;
+&gt; COPYRIGHT HOLDERS WILL NOT BE LIABLE FOR ANY DIRECT, INDIRECT, SPECIAL OR
+&gt; CONSEQUENTIAL DAMAGES ARISING OUT OF ANY USE OF THE SOFTWARE OR DOCUMENT.
+&gt;
+&gt; The name and trademarks of copyright holders may NOT be used in advertising
+&gt; or publicity pertaining to the work without specific, written prior
+&gt; permission. Title to copyright in this work will at all times remain with
+&gt; copyright holders.
+
+---
+
+Test files for APNG can be found at the following locations:
+
+  * &lt;https://philip.html5.org/tests/apng/tests.html&gt;
+  * &lt;http://littlesvr.ca/apng/&gt;
+</description>
+<structure name="chunk" id="2" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="len" id="44" type="integer" length="4"/>
+  <binary name="type_raw" id="45" length="4"/>
+  <structure name="body" id="46"><structure name="case" id="47" references="id:0"/><structure name="case" id="48" references="id:0"/><structure name="case" id="49" references="id:0"/><structure name="case" id="50" references="id:0"/><structure name="case" id="51" references="id:0"/><structure name="case" id="52" references="id:0"/><structure name="case" id="53" references="id:0"/><structure name="case" id="54" references="id:0"/><structure name="case" id="55" references="id:0"/><structure name="case" id="56" references="id:0"/><structure name="case" id="57" references="id:0"/><structure name="case" id="58" references="id:0"/><structure name="case" id="59" references="id:0"/><structure name="case" id="60" references="id:0"/><structure name="case" id="61" references="id:0"/><structure name="case" id="62" references="id:0"/><structure name="case" id="63" references="id:0"/><structure name="case" id="64" references="id:0"/><structure name="case" id="65" references="id:0"/><structure name="case" id="66" references="id:0"/><structure name="case" id="67" references="id:0"/><structure name="case" id="68" references="id:0"/><structure name="case" id="69" references="id:0"/><structure name="case" id="70" references="id:0"/><structure name="case" id="71" references="id:0"/><structure name="case" id="72" references="id:0"/><structure name="case" id="73" references="id:0"/><structure name="case" id="74" references="id:0"/></structure>
+  <number name="crc" id="75" type="integer" length="4"/>
+  <binary name="type" id="76" length=""/>
+  <binary name="is_ancillary" id="77" length=""/>
+  <binary name="is_private" id="78" length=""/>
+  <binary name="reserved_bit" id="79" length=""/>
+  <binary name="is_safe_to_copy" id="80" length=""/>
+</structure>
+<structure name="ihdr_chunk" id="3" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="width" id="81" type="integer" length="4"/>
+  <number name="height" id="82" type="integer" length="4"/>
+  <number name="bit_depth" id="83" type="integer" length="1"/>
+  <number name="color_type" id="84" type="integer" length="1"/>
+  <number name="compression_method" id="85" type="integer" length="1"/>
+  <number name="filter_method" id="86" type="integer" length="1"/>
+  <number name="interlace_method" id="87" type="integer" length="1"/>
+</structure>
+<structure name="plte_chunk" id="4" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <structure name="entries" id="88" references="id:0"/>
+</structure>
+<structure name="rgb" id="5" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="r" id="89" type="integer" length="1"/>
+  <number name="g" id="90" type="integer" length="1"/>
+  <number name="b" id="91" type="integer" length="1"/>
+</structure>
+<structure name="cicp_chunk" id="6" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="color_primaries" id="92" type="integer" length="1"/>
+  <number name="transfer_function" id="93" type="integer" length="1"/>
+  <number name="matrix_coefficients" id="94" type="integer" length="1"/>
+  <number name="video_full_range_flag" id="95" type="integer" length="1"/>
+</structure>
+<structure name="clli_chunk" id="7" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="max_content_light_level_int" id="96" type="integer" length="4"/>
+  <number name="max_frame_average_light_level_int" id="97" type="integer" length="4"/>
+  <binary name="max_content_light_level" id="98" length=""/>
+  <binary name="max_frame_average_light_level" id="99" length=""/>
+</structure>
+<structure name="chrm_chunk" id="8" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <structure name="white_point" id="100" references="id:0"/>
+  <structure name="red" id="101" references="id:0"/>
+  <structure name="green" id="102" references="id:0"/>
+  <structure name="blue" id="103" references="id:0"/>
+</structure>
+<structure name="chrm_chromaticity" id="9" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="x_int" id="104" type="integer" length="4"/>
+  <number name="y_int" id="105" type="integer" length="4"/>
+  <binary name="x" id="106" length=""/>
+  <binary name="y" id="107" length=""/>
+</structure>
+<structure name="gama_chunk" id="10" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="gamma_int" id="108" type="integer" length="4"/>
+  <binary name="gamma" id="109" length=""/>
+  <binary name="inv_gamma" id="110" length=""/>
+</structure>
+<structure name="iccp_chunk" id="11" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <structure name="profile_name" id="111" references="id:0"/>
+  <number name="compression_method" id="112" type="integer" length="1"/>
+  <structure name="profile" id="113" references="id:0"/>
+</structure>
+<structure name="mdcv_chunk" id="12" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <structure name="red" id="114" references="id:0"/>
+  <structure name="green" id="115" references="id:0"/>
+  <structure name="blue" id="116" references="id:0"/>
+  <structure name="white_point" id="117" references="id:0"/>
+  <number name="max_luminance_int" id="118" type="integer" length="4"/>
+  <number name="min_luminance_int" id="119" type="integer" length="4"/>
+  <binary name="max_luminance" id="120" length=""/>
+  <binary name="min_luminance" id="121" length=""/>
+</structure>
+<structure name="mdcv_chromaticity" id="13" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="x_int" id="122" type="integer" length="2"/>
+  <number name="y_int" id="123" type="integer" length="2"/>
+  <binary name="x" id="124" length=""/>
+  <binary name="y" id="125" length=""/>
+</structure>
+<structure name="sbit_chunk" id="14" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <structure name="significant_bits" id="126"><structure name="case" id="127" references="id:0"/><structure name="case" id="128" references="id:0"/><structure name="case" id="129" references="id:0"/><structure name="case" id="130" references="id:0"/><structure name="case" id="131" references="id:0"/></structure>
+  <binary name="sample_depth" id="132" length=""/>
+</structure>
+<structure name="sbit_greyscale" id="15" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="grey" id="133" type="integer" length="1"/>
+  <number name="alpha" id="134" type="integer" length="1"/>
+</structure>
+<structure name="sbit_truecolor" id="16" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="red" id="135" type="integer" length="1"/>
+  <number name="green" id="136" type="integer" length="1"/>
+  <number name="blue" id="137" type="integer" length="1"/>
+  <number name="alpha" id="138" type="integer" length="1"/>
+</structure>
+<structure name="srgb_chunk" id="17" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="render_intent" id="139" type="integer" length="1"/>
+</structure>
+<structure name="bkgd_chunk" id="18" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <structure name="bkgd" id="140"><structure name="case" id="141" references="id:0"/><structure name="case" id="142" references="id:0"/><structure name="case" id="143" references="id:0"/><structure name="case" id="144" references="id:0"/><structure name="case" id="145" references="id:0"/></structure>
+</structure>
+<structure name="bkgd_greyscale" id="19" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="value" id="146" type="integer" length="2"/>
+</structure>
+<structure name="bkgd_truecolor" id="20" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="red" id="147" type="integer" length="2"/>
+  <number name="green" id="148" type="integer" length="2"/>
+  <number name="blue" id="149" type="integer" length="2"/>
+</structure>
+<structure name="bkgd_indexed" id="21" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="palette_index" id="150" type="integer" length="1"/>
+</structure>
+<structure name="hist_chunk" id="22" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="usage_freqs" id="151" type="integer" length="2"/>
+</structure>
+<structure name="trns_chunk" id="23" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="palette_alphas" id="152" type="integer" length="1"/>
+  <structure name="transparent_color" id="153"><structure name="case" id="154" references="id:0"/><structure name="case" id="155" references="id:0"/></structure>
+  <binary name="sample_mask" id="156" length=""/>
+</structure>
+<structure name="trns_greyscale_color" id="24" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="grey_raw" id="157" type="integer" length="2"/>
+  <binary name="grey" id="158" length=""/>
+</structure>
+<structure name="trns_truecolor_color" id="25" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="red_raw" id="159" type="integer" length="2"/>
+  <number name="green_raw" id="160" type="integer" length="2"/>
+  <number name="blue_raw" id="161" type="integer" length="2"/>
+  <binary name="red" id="162" length=""/>
+  <binary name="green" id="163" length=""/>
+  <binary name="blue" id="164" length=""/>
+</structure>
+<structure name="phys_chunk" id="26" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="pixels_per_unit_x" id="165" type="integer" length="4"/>
+  <number name="pixels_per_unit_y" id="166" type="integer" length="4"/>
+  <number name="unit" id="167" type="integer" length="1"/>
+  <binary name="dots_per_inch_x" id="168" length=""/>
+  <binary name="dots_per_inch_y" id="169" length=""/>
+</structure>
+<structure name="splt_chunk" id="27" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <structure name="palette_name" id="170" references="id:0"/>
+  <number name="sample_depth" id="171" type="integer" length="1"/>
+  <structure name="entries" id="172" references="id:0"/>
+</structure>
+<structure name="splt_entry" id="28" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <structure name="red" id="173"><number name="case" id="174" type="integer" length="1"/><number name="case" id="175" type="integer" length="2"/></structure>
+  <structure name="green" id="176"><number name="case" id="177" type="integer" length="1"/><number name="case" id="178" type="integer" length="2"/></structure>
+  <structure name="blue" id="179"><number name="case" id="180" type="integer" length="1"/><number name="case" id="181" type="integer" length="2"/></structure>
+  <structure name="alpha" id="182"><number name="case" id="183" type="integer" length="1"/><number name="case" id="184" type="integer" length="2"/></structure>
+  <number name="freq" id="185" type="integer" length="2"/>
+</structure>
+<structure name="exif_chunk" id="29" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <structure name="exif" id="186" references="id:0"/>
+</structure>
+<structure name="time_chunk" id="30" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="year" id="187" type="integer" length="2"/>
+  <number name="month" id="188" type="integer" length="1"/>
+  <number name="day" id="189" type="integer" length="1"/>
+  <number name="hour" id="190" type="integer" length="1"/>
+  <number name="minute" id="191" type="integer" length="1"/>
+  <number name="second" id="192" type="integer" length="1"/>
+</structure>
+<structure name="international_text_chunk" id="31" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <structure name="keyword" id="193" references="id:0"/>
+  <number name="compression_flag" id="194" type="integer" length="1"/>
+  <number name="compression_method" id="195" type="integer" length="1"/>
+  <structure name="language_tag" id="196" references="id:0"/>
+  <structure name="translated_keyword" id="197" references="id:0"/>
+  <structure name="text_plain" id="198" references="id:0"/>
+  <structure name="text_zlib" id="199" references="id:0"/>
+  <binary name="text" id="200" length=""/>
+</structure>
+<structure name="international_text" id="32" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <string name="value" id="201" type="fixed-length" length="" encoding="ISO_8859-1:1987"/>
+</structure>
+<structure name="text_chunk" id="33" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <structure name="keyword" id="202" references="id:0"/>
+  <string name="text" id="203" type="fixed-length" length="" encoding="ISO_8859-1:1987"/>
+</structure>
+<structure name="compressed_text_chunk" id="34" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <structure name="keyword" id="204" references="id:0"/>
+  <number name="compression_method" id="205" type="integer" length="1"/>
+  <structure name="text" id="206" references="id:0"/>
+</structure>
+<structure name="compressed_text" id="35" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <string name="value" id="207" type="fixed-length" length="" encoding="ISO_8859-1:1987"/>
+</structure>
+<structure name="animation_control_chunk" id="36" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="num_frames" id="208" type="integer" length="4"/>
+  <number name="num_plays" id="209" type="integer" length="4"/>
+</structure>
+<structure name="frame_control_chunk" id="37" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="sequence_number" id="210" type="integer" length="4"/>
+  <number name="width" id="211" type="integer" length="4"/>
+  <number name="height" id="212" type="integer" length="4"/>
+  <number name="x_offset" id="213" type="integer" length="4"/>
+  <number name="y_offset" id="214" type="integer" length="4"/>
+  <number name="delay_num" id="215" type="integer" length="2"/>
+  <number name="delay_den" id="216" type="integer" length="2"/>
+  <number name="dispose_op" id="217" type="integer" length="1"/>
+  <number name="blend_op" id="218" type="integer" length="1"/>
+  <binary name="delay" id="219" length=""/>
+</structure>
+<structure name="frame_data_chunk" id="38" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <number name="sequence_number" id="220" type="integer" length="4"/>
+  <binary name="frame_data" id="221" length=""/>
+</structure>
+<structure name="adobe_fireworks_chunk" id="39" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <binary name="preview_data" id="222" length=""/>
+</structure>
+<structure name="evernote_skmf_chunk" id="40" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <string name="json" id="223" type="fixed-length" length="" encoding="ISO_8859-1:1987"/>
+</structure>
+<structure name="evernote_skrf_chunk" id="41" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <binary name="uuid" id="224" length="16"/>
+  <binary name="orig_img" id="225" length=""/>
+</structure>
+<structure name="atch_chunk" id="42" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <structure name="file_name" id="226" references="id:0"/>
+  <number name="compression" id="227" type="integer" length="1"/>
+  <binary name="data_plain" id="228" length=""/>
+  <binary name="data_zlib" id="229" length=""/>
+  <binary name="data" id="230" length=""/>
+</structure>
+<structure name="__root__" id="43" encoding="ISO_8859-1:1987" endian="big" signed="no">
+  <binary name="magic" id="231" length=""/>
+  <number name="ihdr_len" id="232" type="integer" length="4"/>
+  <binary name="ihdr_type" id="233" length=""/>
+  <structure name="ihdr" id="234" references="id:0"/>
+  <number name="ihdr_crc" id="235" type="integer" length="4"/>
+  <structure name="chunks" id="236" references="id:0"/>
+</structure>
+</grammar>
+</ufwb>

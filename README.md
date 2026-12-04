@@ -4,7 +4,7 @@ Contains all my llm-generated projects
 | Project | language | Description |
 | --- | --- | --- |
 | 2d-character-animation-converters | python | convert between the different alternatives libs for Live2D and Spine2D |
-| binary-templates | python | converter between binary templates/scripts for 010editor, binary ninja, gnu poke, hex editor neo, imhex, kaitaistruct, rehex, ultraedit, wireshark, etc... also include tests |
+| [binary-templates](binary-templates/) | python | converter between binary templates/scripts for 010editor, binary ninja, gnu poke, hex editor neo, imhex, kaitaistruct, rehex, ultraedit, wireshark, etc... also include tests |
 | [7zip-plugin-godot](7zip-plugin-godot/) | c++ |allow 7zip to open godot's .pck files |
 | [7zip-plugin-htmlsaves](7zip-plugin-htmlsaves/) | c++ |allow 7zip to open html (twinery, sugarcube, harlowe) .save files |
 | [7zip-plugin-rpgmaker](7zip-plugin-rpgmaker/) | c++ | allow 7zip to open rpg maker files (rgssad, rgss2a, rgss3a, rxdata, rvdata, rvdata2, rpgsave, rmmzsave)|

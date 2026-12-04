@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ufwb version="1.9">
+<grammar name="Decode the ELF format for both 32/64 bit in big/little" start="id:20" fileextension="">
+<description>Decode the ELF format for both 32/64 bit in big/little</description>
+<structure name="e_ident_t_c0" id="2" encoding="ISO_8859-1:1987" endian="little" signed="no">
+</structure>
+<structure name="e_ident_t_c1" id="3" encoding="ISO_8859-1:1987" endian="little" signed="no">
+</structure>
+<structure name="e_ident_t" id="4" encoding="ISO_8859-1:1987" endian="little" signed="no">
+  <structure name="field" id="21" references="id:0"/>
+  <structure name="field" id="22" references="id:0"/>
+</structure>
+<structure name="d_type32_e" id="5" encoding="ISO_8859-1:1987" endian="little" signed="no">
+</structure>
+<structure name="d_type64_e" id="6" encoding="ISO_8859-1:1987" endian="little" signed="no">
+</structure>
+<structure name="Elf32_Dyn_t_fixed" id="7" encoding="ISO_8859-1:1987" endian="little" signed="no">
+</structure>
+<structure name="s_name32_t" id="8" encoding="ISO_8859-1:1987" endian="little" signed="no">
+</structure>
+<structure name="section_table_entry32_t_c0" id="9" encoding="ISO_8859-1:1987" endian="little" signed="no">
+</structure>
+<structure name="section_table_entry32_t" id="10" encoding="ISO_8859-1:1987" endian="little" signed="no">
+  <structure name="field" id="23" references="id:0"/>
+</structure>
+<structure name="sym_name32_t" id="11" encoding="ISO_8859-1:1987" endian="little" signed="no">
+</structure>
+<structure name="sym_info_t_c0" id="12" encoding="ISO_8859-1:1987" endian="little" signed="no">
+</structure>
+<structure name="sym_info_t" id="13" encoding="ISO_8859-1:1987" endian="little" signed="no">
+  <structure name="field" id="24" references="id:0"/>
+</structure>
+<structure name="Elf32_Sym_fixed" id="14" encoding="ISO_8859-1:1987" endian="little" signed="no">
+</structure>
+<structure name="Elf64_Sym_c0" id="15" encoding="ISO_8859-1:1987" endian="little" signed="no">
+</structure>
+<structure name="Elf64_Sym" id="16" encoding="ISO_8859-1:1987" endian="little" signed="no">
+  <structure name="field" id="25" references="id:0"/>
+</structure>
+<structure name="Elf32_Sym_c0" id="17" encoding="ISO_8859-1:1987" endian="little" signed="no">
+</structure>
+<structure name="Elf32_Sym" id="18" encoding="ISO_8859-1:1987" endian="little" signed="no">
+  <structure name="field" id="26" references="id:0"/>
+</structure>
+<structure name="anon_18_c0" id="19" encoding="ISO_8859-1:1987" endian="little" signed="no">
+</structure>
+<structure name="__root__" id="20" encoding="ISO_8859-1:1987" endian="little" signed="no">
+  <number name="warnings" id="27" type="integer" length="4"/>
+  <structure name="temp_warning" id="28" references="id:0"/>
+  <structure name="sec_tbl_elem" id="29" repeat="255" repeatmin="255" repeatmax="255"><number name="item" id="30" type="integer" length="4"/></structure>
+  <structure name="VAddr32" id="31" references="id:0"/>
+  <structure name="ReservedSectionName" id="32" references="id:0"/>
+  <structure name="DynamicType" id="33" references="id:0"/>
+  <structure name="ProgramType" id="34" references="id:0"/>
+  <structure name="KNOWN_SHF_FLAG_COUNT" id="35" references="id:0"/>
+  <structure name="KNOWN_SHF_FLAGS" id="36" repeat="KNOWN_SHF_FLAG_COUNT" repeatmin="KNOWN_SHF_FLAG_COUNT" repeatmax="KNOWN_SHF_FLAG_COUNT"><structure name="item" id="37" references="id:0"/></structure>
+  <structure name="SectionFlagName" id="38" references="id:0"/>
+  <structure name="SectionName" id="39" references="id:0"/>
+  <structure name="SectionName64" id="40" references="id:0"/>
+  <structure name="SymbolName" id="41" references="id:0"/>
+  <structure name="SymInfoEnums" id="42" references="id:0"/>
+  <structure name="SymbolName64" id="43" references="id:0"/>
+  <number name="FindNamedSection" id="44" type="integer" length="4"/>
+  <number name="dt_symtab_offset" id="45" type="integer" length="4"/>
+  <number name="dt_symtab_entries" id="46" type="integer" length="4"/>
+  <number name="dt_strtab_offset" id="47" type="integer" length="4"/>
+</structure>
+</grammar>
+</ufwb>
