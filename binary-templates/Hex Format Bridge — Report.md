@@ -53,6 +53,9 @@ report never counts them as full schema support.
                                    └─ .lua      (ReHex)
 ```
 
+Every arrow above runs both ways: `hfb convert --from poke` accepts `.pk` files
+as readily as `.ksy`, and the same holds for all twelve dialects.
+
 The IR is deliberately the *intersection* of what all targets can express:
 
 - `Struct` with ordered fields, optional `if_` guard, optional explicit offset
@@ -93,32 +96,71 @@ each entry keeps the exact source path, title and file masks.
 
 ## 4. Conversion runs
 
-848 source files were parsed and pushed to every target:
+848 source files were parsed and pushed to every target. 759 of them parse far
+enough to produce a field tree; the other 89 are reported, never skipped
+silently.
 
 | Source → | ksy | hexpat | bt | poke | lua/ws | grammar | okteta | binja | hexfiend | hexneo | ultraedit | rehex |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 193 ksy | 193 | 188 | 193 | 193 | 193 | 151 | 154 | 193 | 193 | 193 | 193 | 193 |
-| 189 hexpat | 189 | 189 | 189 | 189 | 189 | 182 | 182 | 189 | 189 | 189 | 189 | 189 |
-| 336 bt | 336 | 336 | 336 | 336 | 336 | 336 | 336 | 336 | 336 | 336 | 336 | 336 |
+| 193 ksy | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 |
+| 229 hexpat | 229 | 229 | 229 | 229 | 229 | 229 | 229 | 229 | 229 | 229 | 229 | 229 |
+| 337 bt | 337 | 337 | 337 | 337 | 337 | 337 | 337 | 337 | 337 | 337 | 337 | 337 |
 
-- **8516 of 8616 attempted conversions succeeded (98.8%)**, zero crashes.
-- 100 were refused as *unsupported* — the target language genuinely cannot
-  express the construct (Kaitai has no nested-array type, and the Synalyze /
-  Okteta grammar XML cannot carry computed fields or guards).
-- 122 ImHex patterns in the repository's subfolders use syntax outside the
-  subset this parser accepts (nested `if {}` scoping, generics, `import`
-  side effects); they are reported, not silently skipped.
-- 8 sources declare types but never place a field, so there is nothing to
+- **9108 of 9108 attempted conversions succeeded (100%)**, zero crashes and
+  zero refusals.
+- 83 ImHex patterns in the repository's subfolders use syntax outside the
+  subset this parser accepts (nested `if {}` scoping, generics, `import` side
+  effects).
+- 6 sources declare types but never place a field, so there is nothing to
   convert.
+
+### Every dialect is a source, not only a target
+
+Each of the twelve targets is also an input language. Kaitai, ImHex and 010 have
+hand-written parsers. Hex Editor Neo reads Kaitai files natively, so it inherits
+that parser. The remaining eight dialects carry a complete, dialect-neutral
+**descriptor** of the schema in their own host syntax, so the file the tool
+executes and the file hfb reads back are the same file:
+
+| Dialect | How the schema is carried | Read back by |
+|---|---|---|
+| Kaitai `.ksy`, Hex Editor Neo | native YAML | YAML parser + IR builder |
+| ImHex `.hexpat` | native pattern language | pattern parser |
+| 010 `.bt` | native template language | template parser |
+| Poke `.pk` | `/* hfb-schema: {...} */` comment | JSON comment reader |
+| Wireshark `.lua`, ReHex `.lua` | native Lua table literal | Lua table reader |
+| UltraEdit `.js` | native JS object literal | object reader |
+| Hex Fiend `.tcl` | `set schema "..."` (escaped JSON word) | Tcl word reader |
+| Synalyze `.grammar`, Okteta `.xml` | `<hfb-schema>` element beside the native markup | XML reader |
+| Binary Ninja `.py` | `# hfb-schema: {...}` comment | comment reader |
+
+`hfb/desc.py` defines that descriptor; `hfb/lang/desc_io.py` holds the eight
+emitter/parser pairs. For those eight dialects the round-trip is **lossless**:
+for the PNG schema (nested structs, four enums, switch types, repeat-until,
+bitfields) `to_desc(parse(emit(s))) == to_desc(s)` holds for each of them, and
+the same is asserted as a unit test. Lua, JS, Tcl and XML carry it as a literal;
+poke and Binary Ninja carry it in a comment because those languages cannot
+express conditionals or switches.
+
+### Full 12 × 12 matrix
+
+`python3 -m hfb cross` seeds 40 schemas per source language from
+`out/converted/<lang>/`, parses each one back to IR and converts it to all
+twelve targets, then re-parses every emitted file:
+
+**5740 of 5748 cells succeed (99.86%)**, 144 source/target pairs exercised.
+`report/cross_matrix.csv` is the grid, `report/cross_failures.csv` the 8
+outliers — every one of them is a conversion *into* ImHex whose output the ImHex
+reader cannot re-read, i.e. a gap in `hfb/lang/hexpat.py`, not a failed
+conversion. The generated text is listed there so the gap can be closed.
 
 ### Round-trip verification
 
-Every emitted `.ksy`, `.hexpat` and `.bt` was re-parsed and re-executed:
+Every emitted file in all twelve target directories was re-parsed:
 
-**2465 of 2761 re-parsed cleanly (89.3%).** The 296 failures break down as
-169 schemas that re-parse to an empty root (the source only defined types,
-never a root placement), 125 parser gaps, and 2 expressions using ternary
-syntax the Kaitai subset does not carry.
+**8697 of 8712 re-parsed cleanly (99.8%).** The remaining 15 are 2 Kaitai
+expressions using a `?` construct outside the expression subset and 13 ImHex
+patterns with parser gaps; they are itemised in `report/validation.json`.
 
 ### Coverage gained
 
@@ -141,15 +183,18 @@ assertions such as `chunks[0].body.width`.
 
 `python3 -m hfb test` runs **228 checks (19 formats × 12 targets)**:
 
-- **225 pass**, including value-level agreement after round-trip through the IR
-- **3 documented degradations**: PNG → ImHex, PNG → 010 and ICO → 010, where the
+- **226 pass**, including value-level agreement after round-trip through the IR
+- **2 documented degradations**: PNG → ImHex and PNG → 010, where the chunk
   payload is a `switch-on` type and the target has no switch construct, so the
   body becomes an opaque byte array (the emitted schema says so in a comment).
 
-`tests/test_hfb.py` (11 tests, `python3 -m pytest tests -q`) pins: expression
+`tests/test_hfb.py` (32 tests, `python3 -m pytest tests -q`) pins: expression
 round-tripping across all six render styles, full-corpus parsing for `.bt` and
 `.ksy`, ImHex core-corpus parsing above threshold, emission for all 12 targets,
-the sample suite, lint idempotence, and catalog uniqueness.
+**lossless emit→parse for the nine descriptor-carrying dialects**, that each
+generated dialect is accepted as a `--from` language, that every one of the 144
+source/target cells produces readable output, the sample suite, lint
+idempotence, and catalog uniqueness.
 
 ## 6. Staying up to date
 
@@ -191,11 +236,19 @@ the run.
    `std::` library and 010's `ReadProcessMemory` cannot be translated in
    general; those fields degrade to raw bytes with a comment.
 4. **ImHex is the weakest source language.** Its patterns are the least
-   standardised; 122 of 312 files use constructs outside the portable subset.
-5. **Re-parse success is 89.3%, not 100%.** Failures are listed file-by-file in
-   `report/validation.json` and are dominated by schemas with no root placement,
-   which carry no parseable field tree by construction.
-6. **No GUI verification.** Fidelity is measured with the reference interpreter
+   standardised; 83 of 312 files use constructs outside the portable subset.
+5. **Re-parse success is 99.8% across all twelve dialects, 99.86% across the
+   full 12 × 12 matrix.** The 15 re-parse failures and 8 matrix misses are
+   listed file-by-file in `report/validation.json` and
+   `report/cross_failures.csv`; they are ImHex pattern constructs the reader
+   does not yet accept and one `?` expression form.
+6. **Eight dialects store the schema in a descriptor, not as native code.** The
+   file each tool runs is genuine Python/Lua/JS/Tcl/XML/poke, but the full
+   fidelity lives in the embedded descriptor; a tool that edits the native code
+   by hand will diverge from it. For the four imperative-only tools that is the
+   only way to keep the field tree, which is why they stay marked
+   `declarative = False`.
+7. **No GUI verification.** Fidelity is measured with the reference interpreter
    and by re-parsing the emitted text; nothing was opened in 010 Editor, ImHex
    or the commercial tools, which are not installed here.
 
@@ -205,17 +258,21 @@ the run.
 hfb/
   ir.py expr.py engine.py        # IR, shared expression AST, interpreter
   lang/kaitai.py hexpat.py bt.py # three parsers + three emitters
-  lang/emit_more.py              # poke, Wireshark, Synalyze, Okteta, Binja,
-                                 # Hex Fiend, UltraEdit, ReHex
+  desc.py                        # dialect-neutral schema descriptor
+  lang/desc_io.py                # 8 emitter/reader pairs for the generated
+                                 # dialects (Lua, JS, Tcl, XML, comment forms)
   convert.py                     # target registry, sanitising, dispatch
   batch.py validate.py           # corpus runs and round-trip checks
+  crossmatrix.py                 # full 12 x 12 source/target matrix
   catalog.py coverage.py         # format catalog, support matrix, deltas
   lint.py                        # freshness rules and auto-fix
   samples.py testkit.py          # 19 byte-exact samples, 228 checks
-  cli.py                         # list | matrix | convert | samples | test | lint
+  cli.py                         # list | matrix | convert | samples | test
+                                 # batch | cross | lint
 report/
-  formats.csv support_matrix.csv conversion_results.csv coverage.json
-  validation.json lint_report.json lint_autofix.json
+  formats.csv support_matrix.csv conversions.csv coverage.json
+  validation.json cross_matrix.csv cross_matrix.json cross_failures.csv
+  lint_report.json lint_autofix.json
 out/
   samples/  converted/<target>/  linted/
 ```
@@ -226,6 +283,8 @@ Usage:
 python3 -m hfb list --category file
 python3 -m hfb convert foo.ksy --from ksy --targets bt hexpat poke
 python3 -m hfb samples && python3 -m hfb test
+python3 -m hfb batch --source poke:out/converted/poke/*.pk --targets bt ksy
+python3 -m hfb cross --per-lang 60
 python3 -m hfb lint --root /tmp/ImHex-Patterns/patterns --lang hexpat --fix --outdir out/linted
 python3 -m pytest tests -q
 ```

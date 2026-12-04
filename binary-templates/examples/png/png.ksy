@@ -1,6 +1,6 @@
 meta:
   id: png
-  title: PNG (Portable Network Graphics) file
+  title: 'PNG (Portable Network Graphics) file'
   file-extension:
     - png
     - apng
@@ -10,8 +10,8 @@ meta:
     - icc_4
     - exif
   xref:
-    forensicswiki: portable_network_graphics_(png)
-    iso: 15948:2004
+    forensicswiki: 'portable_network_graphics_(png)'
+    iso: '15948:2004'
     justsolve:
       - PNG
       - APNG
@@ -114,7 +114,7 @@ seq:
   - id: chunks
     type: chunk
     repeat: until
-    until: _.type == "IEND" or _io.eof
+    until: '_.type == "IEND" or _io.eof'
 enums:
   color_type:
     0: greyscale
@@ -128,51 +128,14 @@ enums:
   compression_methods:
     0: zlib
   dispose_op_values:
-    0:
-      id: none
-      -orig-id: APNG_DISPOSE_OP_NONE
-      doc: |
-        No disposal is done on this frame before rendering the next;
-        the contents of the output buffer are left as is.
-      doc-ref: https://www.w3.org/TR/png/#fcTL-chunk
-    1:
-      id: background
-      -orig-id: APNG_DISPOSE_OP_BACKGROUND
-      doc: |
-        The frame's region of the output buffer is to be cleared to
-        fully transparent black before rendering the next frame.
-      doc-ref: https://www.w3.org/TR/png/#fcTL-chunk
-    2:
-      id: previous
-      -orig-id: APNG_DISPOSE_OP_PREVIOUS
-      doc: |
-        The frame's region of the output buffer is to be reverted
-        to the previous contents before rendering the next frame.
-      doc-ref: https://www.w3.org/TR/png/#fcTL-chunk
+    0: none
+    1: background
+    2: previous
   blend_op_values:
-    0:
-      id: source
-      -orig-id: APNG_BLEND_OP_SOURCE
-      doc: |
-        All color components of the frame, including alpha,
-        overwrite the current contents of the frame's output buffer region.
-      doc-ref: https://www.w3.org/TR/png/#fcTL-chunk
-    1:
-      id: over
-      -orig-id: APNG_BLEND_OP_OVER
-      doc: |
-        The frame is composited onto the output buffer based on its alpha, using
-        a simple OVER operation as described in [Alpha Channel
-        Processing](https://www.w3.org/TR/png/#13Alpha-channel-processing).
-      doc-ref: https://www.w3.org/TR/png/#fcTL-chunk
+    0: source
+    1: over
   filter_method:
-    0:
-      id: base
-      -orig-id: PNG_FILTER_TYPE_BASE
-      doc: Single row per-byte filtering
-      doc-ref:
-        - https://github.com/pnggroup/libpng/blob/dd5d363ae1fc7778f2734bf51b10d3fe65028671/png.h#L599
-        - https://www.w3.org/TR/png/#9Filter-types
+    0: base
   interlace_method:
     0: none
     1: adam7
@@ -402,11 +365,11 @@ types:
         type:
           switch-on: _root.ihdr.color_type
           cases:
-            '''color_type::greyscale''': sbit_greyscale(false)
-            '''color_type::truecolor''': sbit_truecolor(false)
-            '''color_type::indexed''': sbit_truecolor(false)
-            '''color_type::greyscale_alpha''': sbit_greyscale(true)
-            '''color_type::truecolor_alpha''': sbit_truecolor(true)
+            '''color_type::greyscale''': 'sbit_greyscale(false)'
+            '''color_type::truecolor''': 'sbit_truecolor(false)'
+            '''color_type::indexed''': 'sbit_truecolor(false)'
+            '''color_type::greyscale_alpha''': 'sbit_greyscale(true)'
+            '''color_type::truecolor_alpha''': 'sbit_truecolor(true)'
   sbit_greyscale:
     seq:
       - id: grey
@@ -496,7 +459,7 @@ types:
       - id: palette_alphas
         type: u1
         repeat: eos
-        if: _root.ihdr.color_type == color_type.indexed
+        if: '_root.ihdr.color_type == color_type.indexed'
         doc: |-
           Alpha values associated with palette entries in the `PLTE` chunk.
 
@@ -729,10 +692,10 @@ types:
           U+000B..0+001F, U+007F..U+009F) are discouraged.
       - id: text_plain
         type: international_text
-        if: compression_flag == 0
+        if: 'compression_flag == 0'
       - id: text_zlib
         type: international_text
-        if: compression_flag == 1
+        if: 'compression_flag == 1'
         process: zlib
   international_text:
     seq:
@@ -827,7 +790,7 @@ types:
           `frame_control_chunk` objects)
       - id: num_plays
         type: u4
-        doc: Number of times to loop, 0 indicates infinite looping.
+        doc: 'Number of times to loop, 0 indicates infinite looping.'
   frame_control_chunk:
     seq:
       - id: sequence_number
@@ -953,28 +916,28 @@ types:
         type: u1
         enum: compression_attach_methods
       - id: data_plain
-        if: compression == compression_attach_methods.none
+        if: 'compression == compression_attach_methods.none'
       - id: data_zlib
-        if: compression == compression_attach_methods.zlib
+        if: 'compression == compression_attach_methods.zlib'
         process: zlib
 instances:
   type:
-    value: type_raw.to_s("ASCII")
+    value: 'type_raw.to_s("ASCII")'
   is_ancillary:
     doc: |
       false = critical chunk, true = ancillary chunk
-    value: type_raw[0] & (0x20 != 0)
+    value: 'type_raw[0] & (0x20 != 0)'
   is_private:
     doc: |
       false = public chunk (defined by the W3C), true = private chunk (can
       be defined by anyone)
-    value: type_raw[1] & (0x20 != 0)
+    value: 'type_raw[1] & (0x20 != 0)'
   reserved_bit:
     doc: |
       Should be `false`, i.e. all chunk types should have uppercase third
       letters (the lowercase third letter is reserved for possible future
       extensions to the PNG standard)
-    value: type_raw[2] & (0x20 != 0)
+    value: 'type_raw[2] & (0x20 != 0)'
   is_safe_to_copy:
     doc: |
       Defines whether the chunk may be copied if the image data (i.e.
@@ -982,19 +945,19 @@ instances:
       chunks - see section [14.2 Behavior of PNG
       editors](https://www.w3.org/TR/2025/REC-png-3-20250624/#14Ordering) in
       the official specification.
-    value: type_raw[3] & (0x20 != 0)
+    value: 'type_raw[3] & (0x20 != 0)'
   max_content_light_level:
-    doc: Maximum Content Light Level (MaxCLL), in cd/m^2
-    value: max_content_light_level_int * 0.0001
+    doc: 'Maximum Content Light Level (MaxCLL), in cd/m^2'
+    value: 'max_content_light_level_int * 0.0001'
   max_frame_average_light_level:
-    doc: Maximum Frame Average Light Level (MaxFALL), in cd/m^2
-    value: max_frame_average_light_level_int * 0.0001
+    doc: 'Maximum Frame Average Light Level (MaxFALL), in cd/m^2'
+    value: 'max_frame_average_light_level_int * 0.0001'
   x:
-    value: x_int * 2e-05
+    value: 'x_int * 2e-05'
   y:
-    value: y_int * 2e-05
+    value: 'y_int * 2e-05'
   gamma:
-    doc: Image gamma, typically 0.45455 = 1/2.2
+    doc: 'Image gamma, typically 0.45455 = 1/2.2'
     value: gamma_int / 100000.0
   inv_gamma:
     doc: |
@@ -1002,29 +965,29 @@ instances:
       rounding)
     value: 100000.0 / gamma_int
   max_luminance:
-    doc: Maximum luminance in cd/m^2
-    value: max_luminance_int * 0.0001
+    doc: 'Maximum luminance in cd/m^2'
+    value: 'max_luminance_int * 0.0001'
   min_luminance:
-    doc: Minimum luminance in cd/m^2
-    value: min_luminance_int * 0.0001
+    doc: 'Minimum luminance in cd/m^2'
+    value: 'min_luminance_int * 0.0001'
   sample_depth:
     value: '_root.ihdr.color_type == color_type.indexed ? 8 : _root.ihdr.bit_depth'
   sample_mask:
-    value: (1 << _root.ihdr.bit_depth) - 1
+    value: '(1 << _root.ihdr.bit_depth) - 1'
   grey:
-    value: grey_raw & _parent.sample_mask
+    value: 'grey_raw & _parent.sample_mask'
   red:
-    value: red_raw & _parent.sample_mask
+    value: 'red_raw & _parent.sample_mask'
   green:
-    value: green_raw & _parent.sample_mask
+    value: 'green_raw & _parent.sample_mask'
   blue:
-    value: blue_raw & _parent.sample_mask
+    value: 'blue_raw & _parent.sample_mask'
   dots_per_inch_x:
-    doc: Horizontal resolution (DPI)
-    value: pixels_per_unit_x * 0.0254
+    doc: 'Horizontal resolution (DPI)'
+    value: 'pixels_per_unit_x * 0.0254'
   dots_per_inch_y:
-    doc: Vertical resolution (DPI)
-    value: pixels_per_unit_y * 0.0254
+    doc: 'Vertical resolution (DPI)'
+    value: 'pixels_per_unit_y * 0.0254'
   text:
     doc: |
       Text string (the "value" of this key-value pair), written in language
@@ -1038,7 +1001,7 @@ instances:
       discouraged.
     value: '(compression_flag == 0 ? text_plain : text_zlib).value'
   delay:
-    doc: Time to display this frame, in seconds
+    doc: 'Time to display this frame, in seconds'
     value: 'delay_num / (delay_den == 0 ? 100.0 : delay_den)'
   data:
     value: 'compression == compression_attach_methods.none ? data_plain : data_zlib'

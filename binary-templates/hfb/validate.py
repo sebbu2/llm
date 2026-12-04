@@ -7,7 +7,14 @@ from typing import List
 
 from .convert import to_ir
 
-REPARSERS = {"kaitai": "ksy", "hexneo": "ksy", "hexpat": "hexpat", "bt": "bt"}
+# every dialect is readable again: the eight generated ones carry a descriptor
+# in their host language's own syntax (Lua/JS/Tcl/XML literal or comment)
+REPARSERS = {
+    "kaitai": "kaitai", "hexneo": "hexneo", "hexpat": "hexpat", "bt": "bt",
+    "poke": "poke", "wireshark": "wireshark", "synalyze": "synalyze",
+    "okteta": "okteta", "binja": "binja", "hexfiend": "hexfiend",
+    "ultraedit": "ultraedit", "rehex": "rehex",
+}
 
 
 def reparse_emitted(outdir="out/converted", rows: List[dict] | None = None) -> dict:
@@ -25,8 +32,8 @@ def reparse_emitted(outdir="out/converted", rows: List[dict] | None = None) -> d
                 text = open(p, encoding="utf-8", errors="replace").read()
                 sch = to_ir(text, lang, p)
                 n = sum(len(st.fields) for st in sch.types.values())
-                if n == 0 and sch.types:
-                    raise ValueError("empty schema after re-parse")
+                if n == 0:
+                    raise ValueError("no fields recovered after re-parse")
                 res["ok"] += 1
             except Exception as e:
                 res["fail"].append({"file": p, "error": f"{type(e).__name__}: {e}"[:160]})

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ufwb version="1.9">
-<grammar name="PNG (Portable Network Graphics) file" start="id:43" fileextension="png">
-<description>NOTICE: Many of the documentation comments (or docstrings) in this file were
+  <grammar name="PNG (Portable Network Graphics) file" start="id:42">
+  <description>NOTICE: Many of the documentation comments (or docstrings) in this file were
 copied from or derived from the [Portable Network Graphics (PNG) Specification
 (Third Edition)](https://www.w3.org/TR/2025/REC-png-3-20250624/).
 Copyright © 1996-2025 [World Wide Web Consortium](https://www.w3.org/).
@@ -62,234 +62,235 @@ Test files for APNG can be found at the following locations:
   * &lt;https://philip.html5.org/tests/apng/tests.html&gt;
   * &lt;http://littlesvr.ca/apng/&gt;
 </description>
-<structure name="chunk" id="2" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="len" id="44" type="integer" length="4"/>
-  <binary name="type_raw" id="45" length="4"/>
-  <structure name="body" id="46"><structure name="case" id="47" references="id:0"/><structure name="case" id="48" references="id:0"/><structure name="case" id="49" references="id:0"/><structure name="case" id="50" references="id:0"/><structure name="case" id="51" references="id:0"/><structure name="case" id="52" references="id:0"/><structure name="case" id="53" references="id:0"/><structure name="case" id="54" references="id:0"/><structure name="case" id="55" references="id:0"/><structure name="case" id="56" references="id:0"/><structure name="case" id="57" references="id:0"/><structure name="case" id="58" references="id:0"/><structure name="case" id="59" references="id:0"/><structure name="case" id="60" references="id:0"/><structure name="case" id="61" references="id:0"/><structure name="case" id="62" references="id:0"/><structure name="case" id="63" references="id:0"/><structure name="case" id="64" references="id:0"/><structure name="case" id="65" references="id:0"/><structure name="case" id="66" references="id:0"/><structure name="case" id="67" references="id:0"/><structure name="case" id="68" references="id:0"/><structure name="case" id="69" references="id:0"/><structure name="case" id="70" references="id:0"/><structure name="case" id="71" references="id:0"/><structure name="case" id="72" references="id:0"/><structure name="case" id="73" references="id:0"/><structure name="case" id="74" references="id:0"/></structure>
-  <number name="crc" id="75" type="integer" length="4"/>
-  <binary name="type" id="76" length=""/>
-  <binary name="is_ancillary" id="77" length=""/>
-  <binary name="is_private" id="78" length=""/>
-  <binary name="reserved_bit" id="79" length=""/>
-  <binary name="is_safe_to_copy" id="80" length=""/>
-</structure>
-<structure name="ihdr_chunk" id="3" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="width" id="81" type="integer" length="4"/>
-  <number name="height" id="82" type="integer" length="4"/>
-  <number name="bit_depth" id="83" type="integer" length="1"/>
-  <number name="color_type" id="84" type="integer" length="1"/>
-  <number name="compression_method" id="85" type="integer" length="1"/>
-  <number name="filter_method" id="86" type="integer" length="1"/>
-  <number name="interlace_method" id="87" type="integer" length="1"/>
-</structure>
-<structure name="plte_chunk" id="4" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <structure name="entries" id="88" references="id:0"/>
-</structure>
-<structure name="rgb" id="5" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="r" id="89" type="integer" length="1"/>
-  <number name="g" id="90" type="integer" length="1"/>
-  <number name="b" id="91" type="integer" length="1"/>
-</structure>
-<structure name="cicp_chunk" id="6" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="color_primaries" id="92" type="integer" length="1"/>
-  <number name="transfer_function" id="93" type="integer" length="1"/>
-  <number name="matrix_coefficients" id="94" type="integer" length="1"/>
-  <number name="video_full_range_flag" id="95" type="integer" length="1"/>
-</structure>
-<structure name="clli_chunk" id="7" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="max_content_light_level_int" id="96" type="integer" length="4"/>
-  <number name="max_frame_average_light_level_int" id="97" type="integer" length="4"/>
-  <binary name="max_content_light_level" id="98" length=""/>
-  <binary name="max_frame_average_light_level" id="99" length=""/>
-</structure>
-<structure name="chrm_chunk" id="8" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <structure name="white_point" id="100" references="id:0"/>
-  <structure name="red" id="101" references="id:0"/>
-  <structure name="green" id="102" references="id:0"/>
-  <structure name="blue" id="103" references="id:0"/>
-</structure>
-<structure name="chrm_chromaticity" id="9" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="x_int" id="104" type="integer" length="4"/>
-  <number name="y_int" id="105" type="integer" length="4"/>
-  <binary name="x" id="106" length=""/>
-  <binary name="y" id="107" length=""/>
-</structure>
-<structure name="gama_chunk" id="10" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="gamma_int" id="108" type="integer" length="4"/>
-  <binary name="gamma" id="109" length=""/>
-  <binary name="inv_gamma" id="110" length=""/>
-</structure>
-<structure name="iccp_chunk" id="11" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <structure name="profile_name" id="111" references="id:0"/>
-  <number name="compression_method" id="112" type="integer" length="1"/>
-  <structure name="profile" id="113" references="id:0"/>
-</structure>
-<structure name="mdcv_chunk" id="12" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <structure name="red" id="114" references="id:0"/>
-  <structure name="green" id="115" references="id:0"/>
-  <structure name="blue" id="116" references="id:0"/>
-  <structure name="white_point" id="117" references="id:0"/>
-  <number name="max_luminance_int" id="118" type="integer" length="4"/>
-  <number name="min_luminance_int" id="119" type="integer" length="4"/>
-  <binary name="max_luminance" id="120" length=""/>
-  <binary name="min_luminance" id="121" length=""/>
-</structure>
-<structure name="mdcv_chromaticity" id="13" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="x_int" id="122" type="integer" length="2"/>
-  <number name="y_int" id="123" type="integer" length="2"/>
-  <binary name="x" id="124" length=""/>
-  <binary name="y" id="125" length=""/>
-</structure>
-<structure name="sbit_chunk" id="14" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <structure name="significant_bits" id="126"><structure name="case" id="127" references="id:0"/><structure name="case" id="128" references="id:0"/><structure name="case" id="129" references="id:0"/><structure name="case" id="130" references="id:0"/><structure name="case" id="131" references="id:0"/></structure>
-  <binary name="sample_depth" id="132" length=""/>
-</structure>
-<structure name="sbit_greyscale" id="15" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="grey" id="133" type="integer" length="1"/>
-  <number name="alpha" id="134" type="integer" length="1"/>
-</structure>
-<structure name="sbit_truecolor" id="16" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="red" id="135" type="integer" length="1"/>
-  <number name="green" id="136" type="integer" length="1"/>
-  <number name="blue" id="137" type="integer" length="1"/>
-  <number name="alpha" id="138" type="integer" length="1"/>
-</structure>
-<structure name="srgb_chunk" id="17" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="render_intent" id="139" type="integer" length="1"/>
-</structure>
-<structure name="bkgd_chunk" id="18" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <structure name="bkgd" id="140"><structure name="case" id="141" references="id:0"/><structure name="case" id="142" references="id:0"/><structure name="case" id="143" references="id:0"/><structure name="case" id="144" references="id:0"/><structure name="case" id="145" references="id:0"/></structure>
-</structure>
-<structure name="bkgd_greyscale" id="19" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="value" id="146" type="integer" length="2"/>
-</structure>
-<structure name="bkgd_truecolor" id="20" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="red" id="147" type="integer" length="2"/>
-  <number name="green" id="148" type="integer" length="2"/>
-  <number name="blue" id="149" type="integer" length="2"/>
-</structure>
-<structure name="bkgd_indexed" id="21" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="palette_index" id="150" type="integer" length="1"/>
-</structure>
-<structure name="hist_chunk" id="22" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="usage_freqs" id="151" type="integer" length="2"/>
-</structure>
-<structure name="trns_chunk" id="23" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="palette_alphas" id="152" type="integer" length="1"/>
-  <structure name="transparent_color" id="153"><structure name="case" id="154" references="id:0"/><structure name="case" id="155" references="id:0"/></structure>
-  <binary name="sample_mask" id="156" length=""/>
-</structure>
-<structure name="trns_greyscale_color" id="24" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="grey_raw" id="157" type="integer" length="2"/>
-  <binary name="grey" id="158" length=""/>
-</structure>
-<structure name="trns_truecolor_color" id="25" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="red_raw" id="159" type="integer" length="2"/>
-  <number name="green_raw" id="160" type="integer" length="2"/>
-  <number name="blue_raw" id="161" type="integer" length="2"/>
-  <binary name="red" id="162" length=""/>
-  <binary name="green" id="163" length=""/>
-  <binary name="blue" id="164" length=""/>
-</structure>
-<structure name="phys_chunk" id="26" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="pixels_per_unit_x" id="165" type="integer" length="4"/>
-  <number name="pixels_per_unit_y" id="166" type="integer" length="4"/>
-  <number name="unit" id="167" type="integer" length="1"/>
-  <binary name="dots_per_inch_x" id="168" length=""/>
-  <binary name="dots_per_inch_y" id="169" length=""/>
-</structure>
-<structure name="splt_chunk" id="27" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <structure name="palette_name" id="170" references="id:0"/>
-  <number name="sample_depth" id="171" type="integer" length="1"/>
-  <structure name="entries" id="172" references="id:0"/>
-</structure>
-<structure name="splt_entry" id="28" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <structure name="red" id="173"><number name="case" id="174" type="integer" length="1"/><number name="case" id="175" type="integer" length="2"/></structure>
-  <structure name="green" id="176"><number name="case" id="177" type="integer" length="1"/><number name="case" id="178" type="integer" length="2"/></structure>
-  <structure name="blue" id="179"><number name="case" id="180" type="integer" length="1"/><number name="case" id="181" type="integer" length="2"/></structure>
-  <structure name="alpha" id="182"><number name="case" id="183" type="integer" length="1"/><number name="case" id="184" type="integer" length="2"/></structure>
-  <number name="freq" id="185" type="integer" length="2"/>
-</structure>
-<structure name="exif_chunk" id="29" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <structure name="exif" id="186" references="id:0"/>
-</structure>
-<structure name="time_chunk" id="30" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="year" id="187" type="integer" length="2"/>
-  <number name="month" id="188" type="integer" length="1"/>
-  <number name="day" id="189" type="integer" length="1"/>
-  <number name="hour" id="190" type="integer" length="1"/>
-  <number name="minute" id="191" type="integer" length="1"/>
-  <number name="second" id="192" type="integer" length="1"/>
-</structure>
-<structure name="international_text_chunk" id="31" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <structure name="keyword" id="193" references="id:0"/>
-  <number name="compression_flag" id="194" type="integer" length="1"/>
-  <number name="compression_method" id="195" type="integer" length="1"/>
-  <structure name="language_tag" id="196" references="id:0"/>
-  <structure name="translated_keyword" id="197" references="id:0"/>
-  <structure name="text_plain" id="198" references="id:0"/>
-  <structure name="text_zlib" id="199" references="id:0"/>
-  <binary name="text" id="200" length=""/>
-</structure>
-<structure name="international_text" id="32" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <string name="value" id="201" type="fixed-length" length="" encoding="ISO_8859-1:1987"/>
-</structure>
-<structure name="text_chunk" id="33" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <structure name="keyword" id="202" references="id:0"/>
-  <string name="text" id="203" type="fixed-length" length="" encoding="ISO_8859-1:1987"/>
-</structure>
-<structure name="compressed_text_chunk" id="34" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <structure name="keyword" id="204" references="id:0"/>
-  <number name="compression_method" id="205" type="integer" length="1"/>
-  <structure name="text" id="206" references="id:0"/>
-</structure>
-<structure name="compressed_text" id="35" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <string name="value" id="207" type="fixed-length" length="" encoding="ISO_8859-1:1987"/>
-</structure>
-<structure name="animation_control_chunk" id="36" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="num_frames" id="208" type="integer" length="4"/>
-  <number name="num_plays" id="209" type="integer" length="4"/>
-</structure>
-<structure name="frame_control_chunk" id="37" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="sequence_number" id="210" type="integer" length="4"/>
-  <number name="width" id="211" type="integer" length="4"/>
-  <number name="height" id="212" type="integer" length="4"/>
-  <number name="x_offset" id="213" type="integer" length="4"/>
-  <number name="y_offset" id="214" type="integer" length="4"/>
-  <number name="delay_num" id="215" type="integer" length="2"/>
-  <number name="delay_den" id="216" type="integer" length="2"/>
-  <number name="dispose_op" id="217" type="integer" length="1"/>
-  <number name="blend_op" id="218" type="integer" length="1"/>
-  <binary name="delay" id="219" length=""/>
-</structure>
-<structure name="frame_data_chunk" id="38" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <number name="sequence_number" id="220" type="integer" length="4"/>
-  <binary name="frame_data" id="221" length=""/>
-</structure>
-<structure name="adobe_fireworks_chunk" id="39" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <binary name="preview_data" id="222" length=""/>
-</structure>
-<structure name="evernote_skmf_chunk" id="40" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <string name="json" id="223" type="fixed-length" length="" encoding="ISO_8859-1:1987"/>
-</structure>
-<structure name="evernote_skrf_chunk" id="41" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <binary name="uuid" id="224" length="16"/>
-  <binary name="orig_img" id="225" length=""/>
-</structure>
-<structure name="atch_chunk" id="42" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <structure name="file_name" id="226" references="id:0"/>
-  <number name="compression" id="227" type="integer" length="1"/>
-  <binary name="data_plain" id="228" length=""/>
-  <binary name="data_zlib" id="229" length=""/>
-  <binary name="data" id="230" length=""/>
-</structure>
-<structure name="__root__" id="43" encoding="ISO_8859-1:1987" endian="big" signed="no">
-  <binary name="magic" id="231" length=""/>
-  <number name="ihdr_len" id="232" type="integer" length="4"/>
-  <binary name="ihdr_type" id="233" length=""/>
-  <structure name="ihdr" id="234" references="id:0"/>
-  <number name="ihdr_crc" id="235" type="integer" length="4"/>
-  <structure name="chunks" id="236" references="id:0"/>
-</structure>
-</grammar>
+  <structure name="chunk" id="1" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="len" id="43" type="integer" length="4"/>
+    <binary name="type_raw" id="44" length="4"/>
+    <binary name="body" id="45" length="len"/>
+    <number name="crc" id="46" type="integer" length="4"/>
+    <binary name="type" id="47" length="1"/>
+    <binary name="is_ancillary" id="48" length="1"/>
+    <binary name="is_private" id="49" length="1"/>
+    <binary name="reserved_bit" id="50" length="1"/>
+    <binary name="is_safe_to_copy" id="51" length="1"/>
+  </structure>
+  <structure name="ihdr_chunk" id="2" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="width" id="52" type="integer" length="4"/>
+    <number name="height" id="53" type="integer" length="4"/>
+    <number name="bit_depth" id="54" type="integer" length="1"/>
+    <number name="color_type" id="55" type="integer" length="1"/>
+    <number name="compression_method" id="56" type="integer" length="1"/>
+    <number name="filter_method" id="57" type="integer" length="1"/>
+    <number name="interlace_method" id="58" type="integer" length="1"/>
+  </structure>
+  <structure name="plte_chunk" id="3" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <structure name="entries" id="59" references="rgb"/>
+  </structure>
+  <structure name="rgb" id="4" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="r" id="60" type="integer" length="1"/>
+    <number name="g" id="61" type="integer" length="1"/>
+    <number name="b" id="62" type="integer" length="1"/>
+  </structure>
+  <structure name="cicp_chunk" id="5" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="color_primaries" id="63" type="integer" length="1"/>
+    <number name="transfer_function" id="64" type="integer" length="1"/>
+    <number name="matrix_coefficients" id="65" type="integer" length="1"/>
+    <number name="video_full_range_flag" id="66" type="integer" length="1"/>
+  </structure>
+  <structure name="clli_chunk" id="6" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="max_content_light_level_int" id="67" type="integer" length="4"/>
+    <number name="max_frame_average_light_level_int" id="68" type="integer" length="4"/>
+    <binary name="max_content_light_level" id="69" length="1"/>
+    <binary name="max_frame_average_light_level" id="70" length="1"/>
+  </structure>
+  <structure name="chrm_chunk" id="7" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <structure name="white_point" id="71" references="chrm_chromaticity"/>
+    <structure name="red" id="72" references="chrm_chromaticity"/>
+    <structure name="green" id="73" references="chrm_chromaticity"/>
+    <structure name="blue" id="74" references="chrm_chromaticity"/>
+  </structure>
+  <structure name="chrm_chromaticity" id="8" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="x_int" id="75" type="integer" length="4"/>
+    <number name="y_int" id="76" type="integer" length="4"/>
+    <binary name="x" id="77" length="1"/>
+    <binary name="y" id="78" length="1"/>
+  </structure>
+  <structure name="gama_chunk" id="9" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="gamma_int" id="79" type="integer" length="4"/>
+    <binary name="gamma" id="80" length="1"/>
+    <binary name="inv_gamma" id="81" length="1"/>
+  </structure>
+  <structure name="iccp_chunk" id="10" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <structure name="profile_name" id="82" references="strz"/>
+    <number name="compression_method" id="83" type="integer" length="1"/>
+    <structure name="profile" id="84" references="icc_4"/>
+  </structure>
+  <structure name="mdcv_chunk" id="11" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <structure name="red" id="85" references="mdcv_chromaticity"/>
+    <structure name="green" id="86" references="mdcv_chromaticity"/>
+    <structure name="blue" id="87" references="mdcv_chromaticity"/>
+    <structure name="white_point" id="88" references="mdcv_chromaticity"/>
+    <number name="max_luminance_int" id="89" type="integer" length="4"/>
+    <number name="min_luminance_int" id="90" type="integer" length="4"/>
+    <binary name="max_luminance" id="91" length="1"/>
+    <binary name="min_luminance" id="92" length="1"/>
+  </structure>
+  <structure name="mdcv_chromaticity" id="12" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="x_int" id="93" type="integer" length="2"/>
+    <number name="y_int" id="94" type="integer" length="2"/>
+    <binary name="x" id="95" length="1"/>
+    <binary name="y" id="96" length="1"/>
+  </structure>
+  <structure name="sbit_chunk" id="13" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <binary name="significant_bits" id="97" length="1"/>
+    <binary name="sample_depth" id="98" length="1"/>
+  </structure>
+  <structure name="sbit_greyscale" id="14" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="grey" id="99" type="integer" length="1"/>
+    <number name="alpha" id="100" type="integer" length="1" if="has_alpha"/>
+  </structure>
+  <structure name="sbit_truecolor" id="15" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="red" id="101" type="integer" length="1"/>
+    <number name="green" id="102" type="integer" length="1"/>
+    <number name="blue" id="103" type="integer" length="1"/>
+    <number name="alpha" id="104" type="integer" length="1" if="has_alpha"/>
+  </structure>
+  <structure name="srgb_chunk" id="16" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="render_intent" id="105" type="integer" length="1"/>
+  </structure>
+  <structure name="bkgd_chunk" id="17" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <binary name="bkgd" id="106" length="1"/>
+  </structure>
+  <structure name="bkgd_greyscale" id="18" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="value" id="107" type="integer" length="2"/>
+  </structure>
+  <structure name="bkgd_truecolor" id="19" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="red" id="108" type="integer" length="2"/>
+    <number name="green" id="109" type="integer" length="2"/>
+    <number name="blue" id="110" type="integer" length="2"/>
+  </structure>
+  <structure name="bkgd_indexed" id="20" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="palette_index" id="111" type="integer" length="1"/>
+  </structure>
+  <structure name="hist_chunk" id="21" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="usage_freqs" id="112" type="integer" length="2"/>
+  </structure>
+  <structure name="trns_chunk" id="22" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="palette_alphas" id="113" type="integer" length="1" if="_root.ihdr.color_type == color_type.indexed"/>
+    <binary name="transparent_color" id="114" length="1"/>
+    <binary name="sample_mask" id="115" length="1"/>
+  </structure>
+  <structure name="trns_greyscale_color" id="23" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="grey_raw" id="116" type="integer" length="2"/>
+    <binary name="grey" id="117" length="1"/>
+  </structure>
+  <structure name="trns_truecolor_color" id="24" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="red_raw" id="118" type="integer" length="2"/>
+    <number name="green_raw" id="119" type="integer" length="2"/>
+    <number name="blue_raw" id="120" type="integer" length="2"/>
+    <binary name="red" id="121" length="1"/>
+    <binary name="green" id="122" length="1"/>
+    <binary name="blue" id="123" length="1"/>
+  </structure>
+  <structure name="phys_chunk" id="25" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="pixels_per_unit_x" id="124" type="integer" length="4"/>
+    <number name="pixels_per_unit_y" id="125" type="integer" length="4"/>
+    <number name="unit" id="126" type="integer" length="1"/>
+    <binary name="dots_per_inch_x" id="127" length="1"/>
+    <binary name="dots_per_inch_y" id="128" length="1"/>
+  </structure>
+  <structure name="splt_chunk" id="26" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <structure name="palette_name" id="129" references="strz"/>
+    <number name="sample_depth" id="130" type="integer" length="1"/>
+    <structure name="entries" id="131" references="splt_entry"/>
+  </structure>
+  <structure name="splt_entry" id="27" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <binary name="red" id="132" length="1"/>
+    <binary name="green" id="133" length="1"/>
+    <binary name="blue" id="134" length="1"/>
+    <binary name="alpha" id="135" length="1"/>
+    <number name="freq" id="136" type="integer" length="2"/>
+  </structure>
+  <structure name="exif_chunk" id="28" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <structure name="exif" id="137" references="exif"/>
+  </structure>
+  <structure name="time_chunk" id="29" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="year" id="138" type="integer" length="2"/>
+    <number name="month" id="139" type="integer" length="1"/>
+    <number name="day" id="140" type="integer" length="1"/>
+    <number name="hour" id="141" type="integer" length="1"/>
+    <number name="minute" id="142" type="integer" length="1"/>
+    <number name="second" id="143" type="integer" length="1"/>
+  </structure>
+  <structure name="international_text_chunk" id="30" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <structure name="keyword" id="144" references="strz"/>
+    <number name="compression_flag" id="145" type="integer" length="1"/>
+    <number name="compression_method" id="146" type="integer" length="1"/>
+    <structure name="language_tag" id="147" references="strz"/>
+    <structure name="translated_keyword" id="148" references="strz"/>
+    <structure name="text_plain" id="149" references="international_text" if="compression_flag == 0"/>
+    <structure name="text_zlib" id="150" references="international_text" if="compression_flag == 1"/>
+    <binary name="text" id="151" length="1"/>
+  </structure>
+  <structure name="international_text" id="31" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <string name="value" id="152" type="fixed-length" length="1" encoding="ISO_8859-1:1987"/>
+  </structure>
+  <structure name="text_chunk" id="32" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <structure name="keyword" id="153" references="strz"/>
+    <string name="text" id="154" type="fixed-length" length="1" encoding="ISO_8859-1:1987"/>
+  </structure>
+  <structure name="compressed_text_chunk" id="33" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <structure name="keyword" id="155" references="strz"/>
+    <number name="compression_method" id="156" type="integer" length="1"/>
+    <structure name="text" id="157" references="compressed_text"/>
+  </structure>
+  <structure name="compressed_text" id="34" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <string name="value" id="158" type="fixed-length" length="1" encoding="ISO_8859-1:1987"/>
+  </structure>
+  <structure name="animation_control_chunk" id="35" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="num_frames" id="159" type="integer" length="4"/>
+    <number name="num_plays" id="160" type="integer" length="4"/>
+  </structure>
+  <structure name="frame_control_chunk" id="36" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="sequence_number" id="161" type="integer" length="4"/>
+    <number name="width" id="162" type="integer" length="4"/>
+    <number name="height" id="163" type="integer" length="4"/>
+    <number name="x_offset" id="164" type="integer" length="4"/>
+    <number name="y_offset" id="165" type="integer" length="4"/>
+    <number name="delay_num" id="166" type="integer" length="2"/>
+    <number name="delay_den" id="167" type="integer" length="2"/>
+    <number name="dispose_op" id="168" type="integer" length="1"/>
+    <number name="blend_op" id="169" type="integer" length="1"/>
+    <binary name="delay" id="170" length="1"/>
+  </structure>
+  <structure name="frame_data_chunk" id="37" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <number name="sequence_number" id="171" type="integer" length="4"/>
+    <binary name="frame_data" id="172" length="1"/>
+  </structure>
+  <structure name="adobe_fireworks_chunk" id="38" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <binary name="preview_data" id="173" length="1"/>
+  </structure>
+  <structure name="evernote_skmf_chunk" id="39" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <string name="json" id="174" type="fixed-length" length="1" encoding="ISO_8859-1:1987"/>
+  </structure>
+  <structure name="evernote_skrf_chunk" id="40" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <binary name="uuid" id="175" length="0x10"/>
+    <binary name="orig_img" id="176" length="1"/>
+  </structure>
+  <structure name="atch_chunk" id="41" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <structure name="file_name" id="177" references="strz"/>
+    <number name="compression" id="178" type="integer" length="1"/>
+    <binary name="data_plain" id="179" length="1" if="compression == compression_attach_methods.none"/>
+    <binary name="data_zlib" id="180" length="1" if="compression == compression_attach_methods.zlib"/>
+    <binary name="data" id="181" length="1"/>
+  </structure>
+  <structure name="__root__" id="42" encoding="ISO_8859-1:1987" endian="big" signed="no">
+    <binary name="magic" id="182" length="1"/>
+    <number name="ihdr_len" id="183" type="integer" length="4"/>
+    <binary name="ihdr_type" id="184" length="1"/>
+    <structure name="ihdr" id="185" references="ihdr_chunk"/>
+    <number name="ihdr_crc" id="186" type="integer" length="4"/>
+    <structure name="chunks" id="187" references="chunk"/>
+  </structure>
+  </grammar>
+  <hfb-schema id="png" endian="be" root="__root__" title="PNG (Portable Network Graphics) file" doc="NOTICE: Many of the documentation comments (or docstrings) in this file were&#10;copied from or derived from the [Portable Network Graphics (PNG) Specification&#10;(Third Edition)](https://www.w3.org/TR/2025/REC-png-3-20250624/).&#10;Copyright © 1996-2025 [World Wide Web Consortium](https://www.w3.org/).&#10;&lt;https://www.w3.org/copyright/software-license-2023/&gt;&#10;&#10;The full text of the license for the original W3C PNG specification is&#10;provided below:&#10;&#10;&gt; ## Software and Document license - 2023 version&#10;&gt;&#10;&gt; This work is being provided by the copyright holders under the following&#10;&gt; license.&#10;&gt;&#10;&gt; ### License&#10;&gt;&#10;&gt; By obtaining and/or copying this work, you (the licensee) agree that you&#10;&gt; have read, understood, and will comply with the following terms and&#10;&gt; conditions.&#10;&gt;&#10;&gt; Permission to copy, modify, and distribute this work, with or without&#10;&gt; modification, for any purpose and without fee or royalty is hereby granted,&#10;&gt; provided that you include the following on ALL copies of the work or&#10;&gt; portions thereof, including modifications:&#10;&gt;&#10;&gt; * The full text of this NOTICE in a location viewable to users of the&#10;&gt;   redistributed or derivative work.&#10;&gt; * Any pre-existing intellectual property disclaimers, notices, or terms and&#10;&gt;   conditions. If none exist, the [W3C software and document short&#10;&gt;   notice](https://www.w3.org/Consortium/Legal/2023/copyright-software-short-notice.html)&#10;&gt;   should be included.&#10;&gt; * Notice of any changes or modifications, through a copyright statement on&#10;&gt;   the new code or document such as &quot;This software or document includes&#10;&gt;   material copied from or derived from [title and URI of the W3C document].&#10;&gt;   Copyright © [$year-of-document] [World Wide Web&#10;&gt;   Consortium](https://www.w3.org/).&#10;&gt;   &lt;https://www.w3.org/copyright/software-license-2023/&gt;&quot;&#10;&gt;&#10;&gt; ### Disclaimers&#10;&gt;&#10;&gt; THIS WORK IS PROVIDED &quot;AS IS,&quot; AND COPYRIGHT HOLDERS MAKE NO REPRESENTATIONS&#10;&gt; OR WARRANTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO, WARRANTIES&#10;&gt; OF MERCHANTABILITY OR FITNESS FOR ANY PARTICULAR PURPOSE OR THAT THE USE OF&#10;&gt; THE SOFTWARE OR DOCUMENT WILL NOT INFRINGE ANY THIRD PARTY PATENTS,&#10;&gt; COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.&#10;&gt;&#10;&gt; COPYRIGHT HOLDERS WILL NOT BE LIABLE FOR ANY DIRECT, INDIRECT, SPECIAL OR&#10;&gt; CONSEQUENTIAL DAMAGES ARISING OUT OF ANY USE OF THE SOFTWARE OR DOCUMENT.&#10;&gt;&#10;&gt; The name and trademarks of copyright holders may NOT be used in advertising&#10;&gt; or publicity pertaining to the work without specific, written prior&#10;&gt; permission. Title to copyright in this work will at all times remain with&#10;&gt; copyright holders.&#10;&#10;---&#10;&#10;Test files for APNG can be found at the following locations:&#10;&#10;  * &lt;https://philip.html5.org/tests/apng/tests.html&gt;&#10;  * &lt;http://littlesvr.ca/apng/&gt;&#10;" ext="png,apng"><struct name="chunk"><field name="len"><type k="prim" n="u4" /></field><field name="type_raw" doc="Each byte of a chunk type is restricted to the hexadecimal values&#10;0x41..0x5a and 0x61..0x7a, i.e. uppercase and lowercase ASCII letters&#10;(`A-Z` and `a-z`)."><type k="bytes" size="4" /></field><field name="body" size="len"><type k="switch" on="type"><case value="PLTE"><type k="named" n="plte_chunk" /></case><case value="cHRM"><type k="named" n="chrm_chunk" /></case><case value="cICP"><type k="named" n="cicp_chunk" /></case><case value="cLLI"><type k="named" n="clli_chunk" /></case><case value="gAMA"><type k="named" n="gama_chunk" /></case><case value="iCCP"><type k="named" n="iccp_chunk" /></case><case value="mDCV"><type k="named" n="mdcv_chunk" /></case><case value="sBIT"><type k="named" n="sbit_chunk" /></case><case value="sRGB"><type k="named" n="srgb_chunk" /></case><case value="bKGD"><type k="named" n="bkgd_chunk" /></case><case value="hIST"><type k="named" n="hist_chunk" /></case><case value="tRNS"><type k="named" n="trns_chunk" /></case><case value="pHYs"><type k="named" n="phys_chunk" /></case><case value="sPLT"><type k="named" n="splt_chunk" /></case><case value="eXIf"><type k="named" n="exif_chunk" /></case><case value="tIME"><type k="named" n="time_chunk" /></case><case value="iTXt"><type k="named" n="international_text_chunk" /></case><case value="tEXt"><type k="named" n="text_chunk" /></case><case value="zTXt"><type k="named" n="compressed_text_chunk" /></case><case value="acTL"><type k="named" n="animation_control_chunk" /></case><case value="fcTL"><type k="named" n="frame_control_chunk" /></case><case value="fdAT"><type k="named" n="frame_data_chunk" /></case><case value="mkBS"><type k="named" n="adobe_fireworks_chunk" /></case><case value="mkTS"><type k="named" n="adobe_fireworks_chunk" /></case><case value="prVW"><type k="named" n="adobe_fireworks_chunk" /></case><case value="skMf"><type k="named" n="evernote_skmf_chunk" /></case><case value="skRf"><type k="named" n="evernote_skrf_chunk" /></case><case value="atCh"><type k="named" n="atch_chunk" /></case></type></field><field name="crc"><type k="prim" n="u4" /></field><field name="type" value="type_raw.to_s(&quot;ASCII&quot;)" /><field name="is_ancillary" value="type_raw[0] &amp; (0x20 != 0)" doc="false = critical chunk, true = ancillary chunk" /><field name="is_private" value="type_raw[1] &amp; (0x20 != 0)" doc="false = public chunk (defined by the W3C), true = private chunk (can&#10;be defined by anyone)" /><field name="reserved_bit" value="type_raw[2] &amp; (0x20 != 0)" doc="Should be `false`, i.e. all chunk types should have uppercase third&#10;letters (the lowercase third letter is reserved for possible future&#10;extensions to the PNG standard)" /><field name="is_safe_to_copy" value="type_raw[3] &amp; (0x20 != 0)" doc="Defines whether the chunk may be copied if the image data (i.e.&#10;pixels) is modified. This tells PNG editors how to handle unknown&#10;chunks - see section [14.2 Behavior of PNG&#10;editors](https://www.w3.org/TR/2025/REC-png-3-20250624/#14Ordering) in&#10;the official specification." /></struct><struct name="ihdr_chunk"><field name="width"><type k="prim" n="u4" /></field><field name="height"><type k="prim" n="u4" /></field><field name="bit_depth"><type k="prim" n="u1" /></field><field name="color_type" enum="color_type"><type k="prim" n="u1" /></field><field name="compression_method" enum="compression_methods"><type k="prim" n="u1" /></field><field name="filter_method" enum="filter_method"><type k="prim" n="u1" /></field><field name="interlace_method" enum="interlace_method"><type k="prim" n="u1" /></field></struct><struct name="plte_chunk"><field name="entries" repeat-eos="True"><type k="named" n="rgb" /></field></struct><struct name="rgb"><field name="r"><type k="prim" n="u1" /></field><field name="g"><type k="prim" n="u1" /></field><field name="b"><type k="prim" n="u1" /></field></struct><struct name="cicp_chunk"><field name="color_primaries" doc="values above 22 are reserved, see&#10;&lt;https://github.com/pnggroup/pngcheck/blob/bd33ad6490269df07cac81e5305f4ebf56c2b637/pngcheck.c#L3322-L3325&gt;"><type k="prim" n="u1" /></field><field name="transfer_function" doc="values above 18 are reserved, see&#10;&lt;https://github.com/pnggroup/pngcheck/blob/bd33ad6490269df07cac81e5305f4ebf56c2b637/pngcheck.c#L3326-L3329&gt;"><type k="prim" n="u1" /></field><field name="matrix_coefficients" doc="From the [official&#10;specification](https://www.w3.org/TR/2025/REC-png-3-20250624/#cICP-chunk):&#10;&#10;&gt; RGB is currently the only supported color model in PNG, and as such&#10;&gt; `Matrix Coefficients` shall be set to `0`."><type k="prim" n="u1" /></field><field name="video_full_range_flag" doc="From the [official&#10;specification](https://www.w3.org/TR/2025/REC-png-3-20250624/#cICP-chunk):&#10;&#10;&gt; If `Video Full Range Flag` value is `1`, then the image is a&#10;&gt; full-range image. Typically, images in the RGB color representation&#10;&gt; are stored in the full-range signal quantization, therefore the vast&#10;&gt; majority of computer graphics and web images, including those used&#10;&gt; in traditional PNG workflows, are full-range images.&#10;&#10;&gt; If `Video Full Range Flag` value is `0`, then the image is a&#10;&gt; narrow-range image."><type k="prim" n="u1" /></field></struct><struct name="clli_chunk"><field name="max_content_light_level_int"><type k="prim" n="u4" /></field><field name="max_frame_average_light_level_int"><type k="prim" n="u4" /></field><field name="max_content_light_level" value="max_content_light_level_int * 0.0001" doc="Maximum Content Light Level (MaxCLL), in cd/m^2" /><field name="max_frame_average_light_level" value="max_frame_average_light_level_int * 0.0001" doc="Maximum Frame Average Light Level (MaxFALL), in cd/m^2" /></struct><struct name="chrm_chunk"><field name="white_point"><type k="named" n="chrm_chromaticity" /></field><field name="red"><type k="named" n="chrm_chromaticity" /></field><field name="green"><type k="named" n="chrm_chromaticity" /></field><field name="blue"><type k="named" n="chrm_chromaticity" /></field></struct><struct name="chrm_chromaticity"><field name="x_int"><type k="prim" n="u4" /></field><field name="y_int"><type k="prim" n="u4" /></field><field name="x" value="x_int / 100000.0" /><field name="y" value="y_int / 100000.0" /></struct><struct name="gama_chunk"><field name="gamma_int" doc="Image gamma multiplied by 100000 (a gamma value of 1/2.2 is stored as&#10;45455)"><type k="prim" n="u4" /></field><field name="gamma" value="gamma_int / 100000.0" doc="Image gamma, typically 0.45455 = 1/2.2" /><field name="inv_gamma" value="100000.0 / gamma_int" doc="Inverse of the image gamma (1 / gamma), typically 2.2 (not considering&#10;rounding)" /></struct><struct name="iccp_chunk" doc="Embedded ICC profile (`iCCP`) chunk.&#10;&#10;If the `iCCP` chunk is present, the image samples conform to the color&#10;space represented by the embedded ICC profile as defined by the&#10;International Color Consortium.&#10;&#10;This chunk is ignored unless it is the [highest-precedence color&#10;chunk](https://www.w3.org/TR/png/#color-chunk-precendence) understood by&#10;the decoder. Unless a `cICP` chunk exists, a PNG datastream should contain&#10;at most one embedded profile, whether specified explicitly with an `iCCP`&#10;or implicitly with an `sRGB` chunk.&#10;&#10;It is recommended that the `sRGB` and `iCCP` chunks do not appear&#10;simultaneously in a PNG datastream.&#10;"><field name="profile_name" doc="Any convenient name for referring to the profile. It is&#10;case-sensitive.&#10;&#10;Profile names must contain only printable ISO-8859-1 (Latin-1)&#10;characters and spaces; that is, only code points 0x20-0x7E and&#10;0xA1-0xFF are allowed. Leading, trailing, and consecutive spaces are&#10;not permitted." enc="ISO-8859-1"><type k="named" n="strz" /></field><field name="compression_method" enum="compression_methods"><type k="prim" n="u1" /></field><field name="profile" doc="Embedded ICC profile.&#10;&#10;The color space of the ICC profile must be:&#10;&#10;* an RGB color space for color images (color types&#10;  `color_type::truecolor` = 2, `color_type::indexed` = 3, and&#10;  `color_type::truecolor_alpha` = 6), or&#10;* a greyscale color space for greyscale images (color types&#10;  `color_type::greyscale` = 0 and `color_type::greyscale_alpha` = 4).&#10;&#10;Note that the imported `icc_4.ksy` spec currently in use here supports&#10;only the ICC.1 v4 specification (as the name suggests), not ICC.1 v2.&#10;This means that PNG files with an embedded v2 profile (for example&#10;https://github.com/web-platform-tests/wpt/blob/495d9d7716298588ff49d6e701bf27c5134bde06/css/css-color/support/swap-990000-iCCP.png)&#10;will fail to parse.&#10;&#10;TODO: extend `icc_4.ksy` to support both v4 and v2 profiles, rename it&#10;to `icc.ksy`, and use it here." process="zlib"><type k="named" n="icc_4" /></field></struct><struct name="mdcv_chunk"><field name="red"><type k="named" n="mdcv_chromaticity" /></field><field name="green"><type k="named" n="mdcv_chromaticity" /></field><field name="blue"><type k="named" n="mdcv_chromaticity" /></field><field name="white_point"><type k="named" n="mdcv_chromaticity" /></field><field name="max_luminance_int"><type k="prim" n="u4" /></field><field name="min_luminance_int"><type k="prim" n="u4" /></field><field name="max_luminance" value="max_luminance_int * 0.0001" doc="Maximum luminance in cd/m^2" /><field name="min_luminance" value="min_luminance_int * 0.0001" doc="Minimum luminance in cd/m^2" /></struct><struct name="mdcv_chromaticity"><field name="x_int"><type k="prim" n="u2" /></field><field name="y_int"><type k="prim" n="u2" /></field><field name="x" value="x_int * 2e-05" /><field name="y" value="y_int * 2e-05" /></struct><struct name="sbit_chunk" doc="Significant bits (`sBIT`) chunk stores the original number of significant&#10;bits of the sample values (which can be less than or equal to the sample&#10;depth). This allows PNG decoders to recover the original data losslessly&#10;even if the data had a sample depth not directly supported by PNG.&#10;"><field name="significant_bits"><type k="switch" on="_root.ihdr.color_type"><case value="color_type::greyscale"><type k="named" n="sbit_greyscale(false)" /></case><case value="color_type::truecolor"><type k="named" n="sbit_truecolor(false)" /></case><case value="color_type::indexed"><type k="named" n="sbit_truecolor(false)" /></case><case value="color_type::greyscale_alpha"><type k="named" n="sbit_greyscale(true)" /></case><case value="color_type::truecolor_alpha"><type k="named" n="sbit_truecolor(true)" /></case></type></field><field name="sample_depth" value="_root.ihdr.color_type == color_type.indexed ? 8 : _root.ihdr.bit_depth" /></struct><struct name="sbit_greyscale"><field name="grey"><type k="prim" n="u1" /></field><field name="alpha" if="has_alpha"><type k="prim" n="u1" /></field></struct><struct name="sbit_truecolor"><field name="red"><type k="prim" n="u1" /></field><field name="green"><type k="prim" n="u1" /></field><field name="blue"><type k="prim" n="u1" /></field><field name="alpha" if="has_alpha"><type k="prim" n="u1" /></field></struct><struct name="srgb_chunk"><field name="render_intent" enum="intent"><type k="prim" n="u1" /></field></struct><struct name="bkgd_chunk" doc="Background chunk stores default background color to display this&#10;image against. Contents depend on `color_type` of the image.&#10;"><field name="bkgd"><type k="switch" on="_root.ihdr.color_type"><case value="color_type::greyscale"><type k="named" n="bkgd_greyscale" /></case><case value="color_type::greyscale_alpha"><type k="named" n="bkgd_greyscale" /></case><case value="color_type::truecolor"><type k="named" n="bkgd_truecolor" /></case><case value="color_type::truecolor_alpha"><type k="named" n="bkgd_truecolor" /></case><case value="color_type::indexed"><type k="named" n="bkgd_indexed" /></case></type></field></struct><struct name="bkgd_greyscale" doc="Background chunk for greyscale images."><field name="value"><type k="prim" n="u2" /></field></struct><struct name="bkgd_truecolor" doc="Background chunk for truecolor images."><field name="red"><type k="prim" n="u2" /></field><field name="green"><type k="prim" n="u2" /></field><field name="blue"><type k="prim" n="u2" /></field></struct><struct name="bkgd_indexed" doc="Background chunk for images with indexed palette."><field name="palette_index"><type k="prim" n="u1" /></field></struct><struct name="hist_chunk" doc="Image histogram (`hIST`) chunk gives the approximate usage frequency of&#10;each color in the palette. A histogram chunk can appear only when a `PLTE`&#10;chunk appears.&#10;"><field name="usage_freqs" doc="Usage frequencies of each color in the palette.&#10;&#10;There must be exactly one entry for each entry in the `PLTE` chunk. Each&#10;entry is proportional to the fraction of pixels in the image that have&#10;that palette index; the exact scale factor is chosen by the encoder.&#10;&#10;Histogram entries are approximate, with the exception that a zero&#10;entry specifies that the corresponding palette entry is not used at&#10;all in the image. A histogram entry must be nonzero if there are any&#10;pixels of that color." repeat-eos="True"><type k="prim" n="u2" /></field></struct><struct name="trns_chunk" doc="Transparency (`tRNS`) chunk specifies either alpha values that are&#10;associated with palette entries (for indexed-color images) or a single&#10;transparent color (for greyscale and truecolor images).&#10;&#10;A `tRNS` chunk must not appear for color types&#10;`color_type::greyscale_alpha` = 4 and `color_type::truecolor_alpha` = 6,&#10;since a full alpha channel is already present in those cases.&#10;"><field name="palette_alphas" if="_root.ihdr.color_type == color_type.indexed" doc="Alpha values associated with palette entries in the `PLTE` chunk.&#10;&#10;Each entry indicates that pixels of the corresponding palette index&#10;shall be treated as having the specified alpha value. Alpha values&#10;have the same interpretation as in an 8-bit full alpha channel: 0 is&#10;fully transparent, 255 is fully opaque, regardless of image bit depth.&#10;&#10;The `tRNS` chunk must not contain more alpha values than there are&#10;palette entries, but it may contain fewer values than there are&#10;palette entries. In this case, the alpha value for all remaining&#10;palette entries is assumed to be 255. If all palette indices are&#10;opaque, the `tRNS` chunk may be omitted." repeat-eos="True"><type k="prim" n="u1" /></field><field name="transparent_color" doc="Pixels of the specified grey sample value or RGB sample values are&#10;treated as transparent (equivalent to alpha value 0); all other pixels&#10;are to be treated as fully opaque (alpha value `2^{bitdepth} - 1`).&#10;&#10;If the image bit depth is less than 16, the least significant bits of&#10;these sample values are used. Encoders should set the other bits to 0,&#10;and decoders must mask the other bits to 0 before the value is used.&#10;&#10;Note: in this Kaitai Struct implementation, the bitmask used to&#10;implement this masking is stored in the value instance `sample_mask`."><type k="switch" on="_root.ihdr.color_type"><case value="color_type::greyscale"><type k="named" n="trns_greyscale_color" /></case><case value="color_type::truecolor"><type k="named" n="trns_truecolor_color" /></case></type></field><field name="sample_mask" value="(1 &lt;&lt; _root.ihdr.bit_depth) - 1" /></struct><struct name="trns_greyscale_color"><field name="grey_raw"><type k="prim" n="u2" /></field><field name="grey" value="grey_raw &amp; _parent.sample_mask" /></struct><struct name="trns_truecolor_color"><field name="red_raw"><type k="prim" n="u2" /></field><field name="green_raw"><type k="prim" n="u2" /></field><field name="blue_raw"><type k="prim" n="u2" /></field><field name="red" value="red_raw &amp; _parent.sample_mask" /><field name="green" value="green_raw &amp; _parent.sample_mask" /><field name="blue" value="blue_raw &amp; _parent.sample_mask" /></struct><struct name="phys_chunk" doc="Physical pixel dimensions (`pHYs`) chunk specifies the intended physical&#10;size of the pixels (in meters) or pixel aspect ratio for display of the&#10;image.&#10;"><field name="pixels_per_unit_x" doc="Number of pixels per physical unit (typically, 1 meter) by X&#10;axis."><type k="prim" n="u4" /></field><field name="pixels_per_unit_y" doc="Number of pixels per physical unit (typically, 1 meter) by Y&#10;axis."><type k="prim" n="u4" /></field><field name="unit" enum="phys_unit"><type k="prim" n="u1" /></field><field name="dots_per_inch_x" value="pixels_per_unit_x * 0.0254" doc="Horizontal resolution (DPI)" /><field name="dots_per_inch_y" value="pixels_per_unit_y * 0.0254" doc="Vertical resolution (DPI)" /></struct><struct name="splt_chunk" doc="Suggested palette (`sPLT`) chunk.&#10;&#10;Multiple `sPLT` chunks are permitted, but each must have a different&#10;palette name.&#10;"><field name="palette_name" doc="Any convenient name for referring to the palette. It is&#10;case-sensitive. The palette name may aid the choice of the appropriate&#10;suggested palette when more than one appears in a PNG datastream.&#10;&#10;Palette names must contain only printable ISO-8859-1 (Latin-1)&#10;characters and spaces; that is, only code points 0x20-0x7E and&#10;0xA1-0xFF are allowed. Leading, trailing, and consecutive spaces are&#10;not permitted." enc="ISO-8859-1"><type k="named" n="strz" /></field><field name="sample_depth"><type k="prim" n="u1" /></field><field name="entries" doc="There may be any number of entries. Entries must appear &quot;in decreasing&#10;order of frequency&quot; (note: strictly speaking, I think the W3C&#10;specification actually meant &quot;non-increasing&quot;). There is no&#10;requirement that the entries all be used by the image, nor that they&#10;all be different.&#10;&#10;The color samples are not premultiplied by alpha, nor are they&#10;precomposited against any background.&#10;&#10;Entries in `sPLT` use the same gamma value and chromaticity values as&#10;the PNG image, but may fall outside the range of values used in the&#10;color space of the PNG image; for example, in a greyscale PNG image,&#10;each `sPLT` entry would typically have equal red, green, and blue&#10;values, but this is not required. Similarly, `sPLT` entries can have&#10;non-opaque alpha values even when the PNG image does not use&#10;transparency." repeat-eos="True"><type k="named" n="splt_entry" /></field></struct><struct name="splt_entry"><field name="red"><type k="switch" on="_parent.sample_depth"><case value="8"><type k="prim" n="u1" /></case><case value="_"><type k="prim" n="u2" /></case></type></field><field name="green"><type k="switch" on="_parent.sample_depth"><case value="8"><type k="prim" n="u1" /></case><case value="_"><type k="prim" n="u2" /></case></type></field><field name="blue"><type k="switch" on="_parent.sample_depth"><case value="8"><type k="prim" n="u1" /></case><case value="_"><type k="prim" n="u2" /></case></type></field><field name="alpha" doc="An alpha value of 0 means fully transparent. An alpha value of 255&#10;(when `_parent.sample_depth` is 8) or 65535 (when&#10;`_parent.sample_depth` is 16) means fully opaque."><type k="switch" on="_parent.sample_depth"><case value="8"><type k="prim" n="u1" /></case><case value="_"><type k="prim" n="u2" /></case></type></field><field name="freq" doc="Each frequency value is proportional to the fraction of the pixels in&#10;the image for which that palette entry is the closest match in RGBA&#10;space, before the image has been composited against any background.&#10;&#10;The exact scale factor is chosen by the PNG encoder; it is recommended&#10;that the resulting range of individual values reasonably fills the&#10;range 0 to 65535.&#10;&#10;Zero is a valid frequency meaning that the color is &quot;least important&quot;&#10;or that it is rarely, if ever, used. When all the frequencies are&#10;zero, they are meaningless, that is to say, nothing may be inferred&#10;about the actual frequencies with which the colors appear in the PNG&#10;image."><type k="prim" n="u2" /></field></struct><struct name="exif_chunk" doc="Exchangeable Image File (Exif) Profile (`eXIf`) chunk.&#10;&#10;Only one `eXIf` chunk is allowed in a PNG datastream.&#10;&#10;The `eXIf` chunk contains metadata concerning the original image data. If&#10;the image has been edited subsequent to creation of the Exif profile, this&#10;data might no longer apply to the PNG image data.&#10;"><field name="exif"><type k="named" n="exif" /></field></struct><struct name="time_chunk" doc="Time chunk stores time stamp of last modification of this image,&#10;up to 1 second precision in UTC timezone.&#10;"><field name="year"><type k="prim" n="u2" /></field><field name="month"><type k="prim" n="u1" /></field><field name="day"><type k="prim" n="u1" /></field><field name="hour"><type k="prim" n="u1" /></field><field name="minute"><type k="prim" n="u1" /></field><field name="second"><type k="prim" n="u1" /></field></struct><struct name="international_text_chunk" doc="International textual data (`iTXt`) chunk effectively allows you to store&#10;key-value string pairs in the PNG container.&#10;&#10;The &quot;key&quot; part (`keyword`) is restricted to printable ISO-8859-1 (Latin-1)&#10;characters and spaces. The translated keyword and the &quot;value&quot; part&#10;(`text`) are stored in UTF-8 and thus can store text in any language -&#10;this language can be indicated via the language tag (`language_tag`).&#10;"><field name="keyword" doc="Indicates the type of information represented by the text string.&#10;&#10;Keywords must consist exclusively of printable ISO-8859-1 (Latin-1)&#10;characters and spaces; that is, only code points 0x20-0x7E and&#10;0xA1-0xFF are allowed. To reduce the chances for human misreading of a&#10;keyword, leading spaces, trailing spaces, and consecutive spaces are&#10;not permitted." enc="ISO-8859-1"><type k="named" n="strz" /></field><field name="compression_flag" doc="0 = text is uncompressed, 1 = text is compressed with a&#10;method specified in `compression_method`."><type k="prim" n="u1" /></field><field name="compression_method" enum="compression_methods"><type k="prim" n="u1" /></field><field name="language_tag" doc="Human language used in the `translated_keyword` and `text` fields.&#10;&#10;From the [official&#10;specification](https://www.w3.org/TR/2025/REC-png-3-20250624/#11iTXt):&#10;&#10;&gt; The language tag is a well-formed language tag defined by [RFC 5646:&#10;&gt; BCP 47: Tags for Identifying&#10;&gt; Languages](https://www.rfc-editor.org/info/rfc5646/). Unlike the&#10;&gt; keyword, the language tag is case-insensitive. Subtags must appear&#10;&gt; in the [IANA language subtag&#10;&gt; registry](https://www.iana.org/assignments/language-subtag-registry/language-subtag-registry).&#10;&gt; If the language tag is empty, the language is unspecified. Examples&#10;&gt; of language tags include: `en`, `en-GB`, `es-419`, `zh-Hans`,&#10;&gt; `zh-Hans-CN`, `tlh-Cyrl-AQ`, `ar-AE-u-nu-latn`, and `x-private`." enc="ASCII"><type k="named" n="strz" /></field><field name="translated_keyword" doc="The keyword (`keyword`) translated into the language specified in&#10;`language_tag`.&#10;&#10;It must not contain a zero byte (U+0000 NULL character). Line breaks&#10;should not appear. The remaining control characters (U+0001..U+0009,&#10;U+000B..0+001F, U+007F..U+009F) are discouraged." enc="UTF-8"><type k="named" n="strz" /></field><field name="text_plain" if="compression_flag == 0"><type k="named" n="international_text" /></field><field name="text_zlib" if="compression_flag == 1" process="zlib"><type k="named" n="international_text" /></field><field name="text" value="(compression_flag == 0 ? text_plain : text_zlib).value" doc="Text string (the &quot;value&quot; of this key-value pair), written in language&#10;specified in `language_tag`.&#10;&#10;Although it is not null-terminated (unlike other textual data in the&#10;`iTXt` chunk), it must not contain a zero byte&#10;(U+0000 NULL character). A newline should be represented by a single&#10;U+000A LINE FEED (LF) character (aka `\n`). The remaining control&#10;characters (U+0001..U+0009, U+000B..0+001F, U+007F..U+009F) are&#10;discouraged." /></struct><struct name="international_text"><field name="value" doc="Text string (the &quot;value&quot; of this key-value pair), written in language&#10;specified in `_parent.language_tag`.&#10;&#10;Although it is not null-terminated (unlike other textual data in the&#10;`iTXt` chunk), it must not contain a zero byte&#10;(U+0000 NULL character). A newline should be represented by a single&#10;U+000A LINE FEED (LF) character (aka `\n`). The remaining control&#10;characters (U+0001..U+0009, U+000B..0+001F, U+007F..U+009F) are&#10;discouraged." enc="UTF-8"><type k="str" enc="UTF-8" /></field></struct><struct name="text_chunk" doc="Textual data (`tEXt`) chunk effectively allows you to store key-value&#10;string pairs in the PNG container.&#10;&#10;Both the &quot;key&quot; (`keyword`) and &quot;value&quot; (`text`) parts are restricted to&#10;printable ISO-8859-1 (Latin-1) characters and ASCII spaces, with the&#10;exception that `text` can also contain newlines (U+000A LINE FEED (LF)&#10;characters) and U+00A0 NON-BREAKING SPACE characters.&#10;"><field name="keyword" doc="Indicates the type of information represented by the text string.&#10;&#10;Keywords must consist exclusively of printable ISO-8859-1 (Latin-1)&#10;characters and spaces; that is, only code points 0x20-0x7E and&#10;0xA1-0xFF are allowed. To reduce the chances for human misreading of a&#10;keyword, leading spaces, trailing spaces, and consecutive spaces are&#10;not permitted." enc="ISO-8859-1"><type k="named" n="strz" /></field><field name="text" doc="Text string (the &quot;value&quot; of this key-value pair).&#10;&#10;Although it is not null-terminated (unlike the keyword), it must not&#10;contain a zero byte (U+0000 NULL character). A newline should be&#10;represented by a single U+000A LINE FEED (LF) character (aka `\n`).&#10;The remaining control characters (U+0001..U+0009, U+000B..0+001F,&#10;U+007F..U+009F) are discouraged." enc="ISO-8859-1"><type k="str" enc="ISO-8859-1" /></field></struct><struct name="compressed_text_chunk" doc="Compressed textual data (`zTXt`) chunk effectively allows you to store&#10;key-value string pairs in the PNG container, compressing the &quot;value&quot; part&#10;(which can be quite lengthy) with zlib compression.&#10;&#10;The `zTXt` and `tEXt` chunks are semantically equivalent, but the `zTXt`&#10;chunk is recommended for storing large blocks of text.&#10;"><field name="keyword" doc="Indicates the type of information represented by the text string.&#10;&#10;Keywords must consist exclusively of printable ISO-8859-1 (Latin-1)&#10;characters and spaces; that is, only code points 0x20-0x7E and&#10;0xA1-0xFF are allowed. To reduce the chances for human misreading of a&#10;keyword, leading spaces, trailing spaces, and consecutive spaces are&#10;not permitted." enc="ISO-8859-1"><type k="named" n="strz" /></field><field name="compression_method" enum="compression_methods"><type k="prim" n="u1" /></field><field name="text" process="zlib"><type k="named" n="compressed_text" /></field></struct><struct name="compressed_text"><field name="value" doc="Text string (the &quot;value&quot; of this key-value pair).&#10;&#10;Although it is not null-terminated (unlike the keyword), it must not&#10;contain a zero byte (U+0000 NULL character). A newline should be&#10;represented by a single U+000A LINE FEED (LF) character (aka `\n`).&#10;The remaining control characters (U+0001..U+0009, U+000B..0+001F,&#10;U+007F..U+009F) are discouraged." enc="ISO-8859-1"><type k="str" enc="ISO-8859-1" /></field></struct><struct name="animation_control_chunk"><field name="num_frames" doc="Number of frames, must be equal to the number of `fcTL` chunks (i.e.&#10;`frame_control_chunk` objects)"><type k="prim" n="u4" /></field><field name="num_plays" doc="Number of times to loop, 0 indicates infinite looping."><type k="prim" n="u4" /></field></struct><struct name="frame_control_chunk"><field name="sequence_number" doc="Sequence number of the animation chunk, starting from 0.&#10;&#10;The `fcTL` and `fdAT` chunks have a 4-byte sequence number. Both chunk&#10;types share the sequence. The purpose of this number is to detect (and&#10;optionally correct) sequence errors in an Animated PNG, since the PNG&#10;specification does not impose ordering restrictions on ancillary&#10;chunks (which means that a PNG editor is technically allowed to&#10;reorder them arbitrarily, see [14.2 Behavior of PNG&#10;editors](https://www.w3.org/TR/png/#14Ordering) in the spec).&#10;&#10;The first `fcTL` chunk must contain sequence number 0, and the&#10;sequence numbers in the remaining `fcTL` and `fdAT` chunks must be in&#10;ascending order, with no gaps or duplicates."><type k="prim" n="u4" /></field><field name="width" doc="Width of the following frame"><type k="prim" n="u4" /></field><field name="height" doc="Height of the following frame"><type k="prim" n="u4" /></field><field name="x_offset" doc="X position at which to render the following frame"><type k="prim" n="u4" /></field><field name="y_offset" doc="Y position at which to render the following frame"><type k="prim" n="u4" /></field><field name="delay_num" doc="Frame delay fraction numerator"><type k="prim" n="u2" /></field><field name="delay_den" doc="Frame delay fraction denominator"><type k="prim" n="u2" /></field><field name="dispose_op" enum="dispose_op_values" doc="Type of frame area disposal to be done after rendering this frame"><type k="prim" n="u1" /></field><field name="blend_op" enum="blend_op_values" doc="Type of frame area rendering for this frame"><type k="prim" n="u1" /></field><field name="delay" value="delay_num / (delay_den == 0 ? 100.0 : delay_den)" doc="Time to display this frame, in seconds" /></struct><struct name="frame_data_chunk"><field name="sequence_number" doc="Sequence number of the animation chunk, starting from 0.&#10;&#10;The `fcTL` and `fdAT` chunks have a 4-byte sequence number. Both chunk&#10;types share the sequence. The purpose of this number is to detect (and&#10;optionally correct) sequence errors in an Animated PNG, since the PNG&#10;specification does not impose ordering restrictions on ancillary&#10;chunks (which means that a PNG editor is technically allowed to&#10;reorder them arbitrarily, see [14.2 Behavior of PNG&#10;editors](https://www.w3.org/TR/png/#14Ordering) in the spec).&#10;&#10;The first `fcTL` chunk must contain sequence number 0, and the&#10;sequence numbers in the remaining `fcTL` and `fdAT` chunks must be in&#10;ascending order, with no gaps or duplicates."><type k="prim" n="u4" /></field><field name="frame_data" doc="Frame data for the frame. At least one `fdAT` chunk is required for&#10;each frame, except for the first frame, if that frame is represented&#10;by an `IDAT` chunk. The compressed datastream for each frame is the&#10;concatenation of the contents of the data fields of all the `fdAT`&#10;chunks within a frame." /></struct><struct name="adobe_fireworks_chunk"><field name="preview_data" process="zlib" /></struct><struct name="evernote_skmf_chunk"><field name="json" doc="JSON document with information about editable annotations (text,&#10;lines, paths, etc.) in Evernote/Skitch.&#10;&#10;It refers to the original image stored in the `skRf` chunk (which&#10;usually follows immediately after `skMf`) via the&#10;`.children[0].children[0].uri` JSON property. This has the format&#10;`&quot;skitch+uuid:///$UUID&quot;`, where `$UUID` is a random UUIDv4 value that&#10;matches the `uuid` field in `evernote_skrf_chunk` (i.e. in the first&#10;16 bytes of the `skRf` chunk)." enc="UTF-8"><type k="str" enc="UTF-8" /></field></struct><struct name="evernote_skrf_chunk"><field name="uuid" doc="Random UUIDv4 value used to identify the image. It is referenced by&#10;the `skMf` chunk - see the documentation for the `json` field in&#10;`evernote_skmf_chunk`."><type k="bytes" size="0x10" /></field><field name="orig_img" doc="The original source image without annotations. It's usually a PNG&#10;image as well, but it can also be a JPEG or possibly other formats." /></struct><struct name="atch_chunk"><field name="file_name" doc="From the [official&#10;specification](https://github.com/skeeto/scratch/tree/58470254f4a95cdf7a53888e405c851c21eb2cae/pngattach#atch-chunk-specification):&#10;&#10;&gt; The name can be any length that fits in the chunk, and should be&#10;&gt; encoded with UTF-8. It's up to each implementation to determine how&#10;&gt; to appropriately interpret the bytestring for the local system.&#10;&#10;&gt; The name must be at least one byte long, not counting the null&#10;&gt; terminator. It cannot begin with a period (`0x2e`), nor contain&#10;&gt; control bytes (anything less than `0x20`), nor slash (`0x2f`), nor&#10;&gt; backslash (`0x5c`), i.e. no directory hierarchies.&#10;&#10;As of Kaitai Struct 0.11, we cannot easily check whether a string&#10;contains certain characters, so we only enforce that the file name is&#10;not empty and that it doesn't start with a period." enc="UTF-8"><type k="named" n="strz" /></field><field name="compression" enum="compression_attach_methods"><type k="prim" n="u1" /></field><field name="data_plain" if="compression == compression_attach_methods.none" /><field name="data_zlib" if="compression == compression_attach_methods.zlib" process="zlib" /><field name="data" value="compression == compression_attach_methods.none ? data_plain : data_zlib" /></struct><struct name="__root__" doc="NOTICE: Many of the documentation comments (or docstrings) in this file were&#10;copied from or derived from the [Portable Network Graphics (PNG) Specification&#10;(Third Edition)](https://www.w3.org/TR/2025/REC-png-3-20250624/).&#10;Copyright © 1996-2025 [World Wide Web Consortium](https://www.w3.org/).&#10;&lt;https://www.w3.org/copyright/software-license-2023/&gt;&#10;&#10;The full text of the license for the original W3C PNG specification is&#10;provided below:&#10;&#10;&gt; ## Software and Document license - 2023 version&#10;&gt;&#10;&gt; This work is being provided by the copyright holders under the following&#10;&gt; license.&#10;&gt;&#10;&gt; ### License&#10;&gt;&#10;&gt; By obtaining and/or copying this work, you (the licensee) agree that you&#10;&gt; have read, understood, and will comply with the following terms and&#10;&gt; conditions.&#10;&gt;&#10;&gt; Permission to copy, modify, and distribute this work, with or without&#10;&gt; modification, for any purpose and without fee or royalty is hereby granted,&#10;&gt; provided that you include the following on ALL copies of the work or&#10;&gt; portions thereof, including modifications:&#10;&gt;&#10;&gt; * The full text of this NOTICE in a location viewable to users of the&#10;&gt;   redistributed or derivative work.&#10;&gt; * Any pre-existing intellectual property disclaimers, notices, or terms and&#10;&gt;   conditions. If none exist, the [W3C software and document short&#10;&gt;   notice](https://www.w3.org/Consortium/Legal/2023/copyright-software-short-notice.html)&#10;&gt;   should be included.&#10;&gt; * Notice of any changes or modifications, through a copyright statement on&#10;&gt;   the new code or document such as &quot;This software or document includes&#10;&gt;   material copied from or derived from [title and URI of the W3C document].&#10;&gt;   Copyright © [$year-of-document] [World Wide Web&#10;&gt;   Consortium](https://www.w3.org/).&#10;&gt;   &lt;https://www.w3.org/copyright/software-license-2023/&gt;&quot;&#10;&gt;&#10;&gt; ### Disclaimers&#10;&gt;&#10;&gt; THIS WORK IS PROVIDED &quot;AS IS,&quot; AND COPYRIGHT HOLDERS MAKE NO REPRESENTATIONS&#10;&gt; OR WARRANTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO, WARRANTIES&#10;&gt; OF MERCHANTABILITY OR FITNESS FOR ANY PARTICULAR PURPOSE OR THAT THE USE OF&#10;&gt; THE SOFTWARE OR DOCUMENT WILL NOT INFRINGE ANY THIRD PARTY PATENTS,&#10;&gt; COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.&#10;&gt;&#10;&gt; COPYRIGHT HOLDERS WILL NOT BE LIABLE FOR ANY DIRECT, INDIRECT, SPECIAL OR&#10;&gt; CONSEQUENTIAL DAMAGES ARISING OUT OF ANY USE OF THE SOFTWARE OR DOCUMENT.&#10;&gt;&#10;&gt; The name and trademarks of copyright holders may NOT be used in advertising&#10;&gt; or publicity pertaining to the work without specific, written prior&#10;&gt; permission. Title to copyright in this work will at all times remain with&#10;&gt; copyright holders.&#10;&#10;---&#10;&#10;Test files for APNG can be found at the following locations:&#10;&#10;  * &lt;https://philip.html5.org/tests/apng/tests.html&gt;&#10;  * &lt;http://littlesvr.ca/apng/&gt;&#10;" endian="be"><field name="magic" /><field name="ihdr_len"><type k="prim" n="u4" /></field><field name="ihdr_type" /><field name="ihdr"><type k="named" n="ihdr_chunk" /></field><field name="ihdr_crc"><type k="prim" n="u4" /></field><field name="chunks" repeat-until="_.type == &quot;IEND&quot; or _io.eof"><type k="named" n="chunk" /></field></struct><enum name="color_type" base="u4"><entry key="0" value="greyscale" /><entry key="2" value="truecolor" /><entry key="3" value="indexed" /><entry key="4" value="greyscale_alpha" /><entry key="6" value="truecolor_alpha" /></enum><enum name="phys_unit" base="u4"><entry key="0" value="unknown" /><entry key="1" value="meter" /></enum><enum name="compression_methods" base="u4"><entry key="0" value="zlib" /></enum><enum name="dispose_op_values" base="u4"><entry key="0" value="none" /><entry key="1" value="background" /><entry key="2" value="previous" /></enum><enum name="blend_op_values" base="u4"><entry key="0" value="source" /><entry key="1" value="over" /></enum><enum name="filter_method" base="u4"><entry key="0" value="base" /></enum><enum name="interlace_method" base="u4"><entry key="0" value="none" /><entry key="1" value="adam7" /></enum></hfb-schema>
 </ufwb>

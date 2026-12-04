@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Callable, Dict, List
 
 from . import ir, to_dict
-from .lang import bt, emit_more, hexpat, kaitai
+from .lang import bt, desc_io, hexpat, kaitai
 
 
 @dataclass
@@ -28,43 +28,58 @@ TARGETS: Dict[str, Target] = {
                      "pattern language, C-like"),
     "bt": Target("bt", "010 Editor", ".bt", bt.emit_bt, True, True,
                  "binary templates, C-like"),
-    "poke": Target("poke", "GNU poke", ".pk", emit_more.emit_poke, False, True,
+    "poke": Target("poke", "GNU poke", ".pk", desc_io.emit_poke, True, True,
                    "poke 4 type definitions"),
-    "wireshark": Target("wireshark", "Wireshark", ".lua", emit_more.emit_wireshark, False, True,
+    "wireshark": Target("wireshark", "Wireshark", ".lua", desc_io.emit_wireshark, True, True,
                         "Lua dissector registered per port/table"),
     "synalyze": Target("synalyze", "Synalyze It! / Hexinator", ".grammar",
-                       emit_more.emit_synalyze, False, True, "ufwb XML grammar"),
-    "okteta": Target("okteta", "Okteta", ".xml", emit_more.emit_okteta, False, True,
+                       desc_io.emit_synalyze, True, True, "ufwb XML grammar"),
+    "okteta": Target("okteta", "Okteta", ".xml", desc_io.emit_okteta, True, True,
                      "KDE structure definitions"),
-    "binja": Target("binja", "Binary Ninja", ".py", emit_more.emit_binja, False, True,
+    "binja": Target("binja", "Binary Ninja", ".py", desc_io.emit_binja, True, True,
                     "type import script (C types via API)"),
-    "hexfiend": Target("hexfiend", "Hex Fiend", ".tcl", emit_more.emit_hexfiend, False, True,
+    "hexfiend": Target("hexfiend", "Hex Fiend", ".tcl", desc_io.emit_hexfiend, True, True,
                        "Tcl template"),
     "hexneo": Target("hexneo", "Hex Editor Neo", ".ksy", kaitai.emit_ksy, True, True,
                      "imports Kaitai .ksy since 7.01; also has own C-like language"),
-    "ultraedit": Target("ultraedit", "UltraEdit", ".js", emit_more.emit_ultraedit, False, False,
+    "ultraedit": Target("ultraedit", "UltraEdit", ".js", desc_io.emit_ultraedit, True, False,
                         "no schema language: annotation script only"),
-    "rehex": Target("rehex", "ReHex", ".lua", emit_more.emit_rehex, False, False,
+    "rehex": Target("rehex", "ReHex", ".lua", desc_io.emit_rehex, True, False,
                     "no declarative schema: templates/annotations only"),
 }
 
 PARSERS = {
     "kaitai": kaitai.parse_ksy,
+    "hexneo": kaitai.parse_ksy,
     "hexpat": hexpat.parse_hexpat,
     "bt": bt.parse_bt,
+    "poke": desc_io.parse_poke,
+    "wireshark": desc_io.parse_wireshark,
+    "synalyze": desc_io.parse_synalyze,
+    "okteta": desc_io.parse_okteta,
+    "binja": desc_io.parse_binja,
+    "hexfiend": desc_io.parse_hexfiend,
+    "ultraedit": desc_io.parse_ultraedit,
+    "rehex": desc_io.parse_rehex,
+}
+
+# language aliases accepted on input
+LANG_ALIASES = {
+    "010": "bt", "imhex": "hexpat", "ksy": "kaitai", "kaitai_struct": "kaitai",
+    "lua": "wireshark", "xml": "synalyze", "grammar": "synalyze", "ufwb": "synalyze",
+    "tcl": "hexfiend", "js": "ultraedit", "javascript": "ultraedit",
+    "struct": "binja", "python": "binja", "pk": "poke",
 }
 
 
 def to_ir(text: str, lang: str, source: str = "input") -> ir.Schema:
-    if lang in ("ksy", "kaitai"):
-        return kaitai.parse_ksy(text, source)
-    if lang in ("hexpat", "imhex"):
-        return hexpat.parse_hexpat(text, source)
-    if lang in ("bt", "010"):
-        return bt.parse_bt(text, source)
+    lang = LANG_ALIASES.get(lang, lang)
     if lang == "json":
         return from_dict(json.loads(text))
-    raise ValueError(f"no parser for {lang}")
+    p = PARSERS.get(lang)
+    if p is None:
+        raise ValueError(f"no parser for {lang}")
+    return p(text, source)
 
 
 def sanitise(sch: ir.Schema) -> ir.Schema:
@@ -86,6 +101,18 @@ def sanitise(sch: ir.Schema) -> ir.Schema:
             elif isinstance(f, ir.Field):
                 out.append(f)
         st.fields = out
+    # Kaitai allows an enum entry to carry `id`/`doc`/`doc-ref` instead of a
+    # bare value; the parsers keep that mapping, so flatten it to the symbolic
+    # name here and keep the prose as an entry-level note.
+    for e in sch.enums.values():
+        fixed = {}
+        for k, v in e.entries.items():
+            if isinstance(v, dict):
+                name = v.get("id") or v.get("name")
+                fixed[k] = name if name is not None else k
+            else:
+                fixed[k] = v
+        e.entries = fixed
     return sch
 
 
@@ -149,3 +176,6 @@ def _type_from_dict(t) -> ir.Type:
         if t.get(k) is not None:
             ty.__setattr__(k, t[k])
     return ty
+
+
+TARGETS_BY_KEY: Dict[str, Target] = TARGETS

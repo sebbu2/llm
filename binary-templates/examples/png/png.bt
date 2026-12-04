@@ -4,40 +4,40 @@
 BigEndian();
 
 typedef enum <uint32> color_type {
-    0 = greyscale,
-    2 = truecolor,
-    3 = indexed,
-    4 = greyscale_alpha,
-    6 = truecolor_alpha,
+    0 = 0, // 'greyscale'
+    2 = 1, // 'truecolor'
+    3 = 2, // 'indexed'
+    4 = 3, // 'greyscale_alpha'
+    6 = 4, // 'truecolor_alpha'
 } color_type;
 
 typedef enum <uint32> phys_unit {
-    0 = unknown,
-    1 = meter,
+    0 = 0, // 'unknown'
+    1 = 1, // 'meter'
 } phys_unit;
 
 typedef enum <uint32> compression_methods {
-    0 = zlib,
+    0 = 0, // 'zlib'
 } compression_methods;
 
 typedef enum <uint32> dispose_op_values {
-    0 = {'id': 'none', '-orig-id': 'APNG_DISPOSE_OP_NONE', 'doc': 'No disposal is done on this frame before rendering the next;\nthe contents of the output buffer are left as is.\n', 'doc-ref': 'https://www.w3.org/TR/png/#fcTL-chunk'},
-    1 = {'id': 'background', '-orig-id': 'APNG_DISPOSE_OP_BACKGROUND', 'doc': "The frame's region of the output buffer is to be cleared to\nfully transparent black before rendering the next frame.\n", 'doc-ref': 'https://www.w3.org/TR/png/#fcTL-chunk'},
-    2 = {'id': 'previous', '-orig-id': 'APNG_DISPOSE_OP_PREVIOUS', 'doc': "The frame's region of the output buffer is to be reverted\nto the previous contents before rendering the next frame.\n", 'doc-ref': 'https://www.w3.org/TR/png/#fcTL-chunk'},
+    0 = 0, // 'none'
+    1 = 1, // 'background'
+    2 = 2, // 'previous'
 } dispose_op_values;
 
 typedef enum <uint32> blend_op_values {
-    0 = {'id': 'source', '-orig-id': 'APNG_BLEND_OP_SOURCE', 'doc': "All color components of the frame, including alpha,\noverwrite the current contents of the frame's output buffer region.\n", 'doc-ref': 'https://www.w3.org/TR/png/#fcTL-chunk'},
-    1 = {'id': 'over', '-orig-id': 'APNG_BLEND_OP_OVER', 'doc': 'The frame is composited onto the output buffer based on its alpha, using\na simple OVER operation as described in [Alpha Channel\nProcessing](https://www.w3.org/TR/png/#13Alpha-channel-processing).\n', 'doc-ref': 'https://www.w3.org/TR/png/#fcTL-chunk'},
+    0 = 0, // 'source'
+    1 = 1, // 'over'
 } blend_op_values;
 
 typedef enum <uint32> filter_method {
-    0 = {'id': 'base', '-orig-id': 'PNG_FILTER_TYPE_BASE', 'doc': 'Single row per-byte filtering', 'doc-ref': ['https://github.com/pnggroup/libpng/blob/dd5d363ae1fc7778f2734bf51b10d3fe65028671/png.h#L599', 'https://www.w3.org/TR/png/#9Filter-types']},
+    0 = 0, // 'base'
 } filter_method;
 
 typedef enum <uint32> interlace_method {
-    0 = none,
-    1 = adam7,
+    0 = 0, // 'none'
+    1 = 1, // 'adam7'
 } interlace_method;
 
 typedef struct {

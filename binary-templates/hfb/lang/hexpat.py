@@ -9,6 +9,7 @@ that cannot be carried into the other languages.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import List, Optional
 
@@ -129,7 +130,8 @@ def parse_hexpat(text: str, source: str = "input.hexpat") -> ir.Schema:
     if "__root__" not in sch.types:
         sch.types["__root__"] = ir.Struct("__root__")
     rf = sch.types["__root__"].fields
-    if len(rf) == 1 and rf[0].type is not None and rf[0].type.kind == "named":
+    if (len(rf) == 1 and rf[0].type is not None and rf[0].type.kind == "named"
+            and rf[0].type.name in sch.types):
         sch.root = rf[0].type.name
         sch.types["__root__"].fields = []
     return sch
@@ -205,21 +207,30 @@ def _conditional(p: P, sch, st):
     p.expect("(")
     cond_txt = _collect_until(p, ")")
     cond = _safe_expr(cond_txt, sch)
-    body = _block(p)
     inner = ir.Struct(f"__cond_{len(st.fields)}")
-    sub = P(tokenize(body))
-    while sub.peek()[0] != "eof" and not sub.at("}"):
-        if sub.at("if"):
-            _conditional(sub, sch, inner)
-            continue
+    if p.at("{"):
+        sub = P(tokenize(_block(p)))
+        while sub.peek()[0] != "eof" and not sub.at("}"):
+            if sub.at("if"):
+                _conditional(sub, sch, inner)
+                continue
+            try:
+                f = _field(sub, sch)
+                for one in (f if isinstance(f, list) else ([f] if f else [])):
+                    inner.fields.append(one)
+            except ParseError:
+                _recover(sub)
+            if sub.at(";"):
+                sub.next()
+    else:
+        # `if (cond) u8 field;` single-statement form
         try:
-            f = _field(sub, sch)
-            if f:
-                inner.fields.append(f)
+            f = _field(p, sch)
         except ParseError:
-            _recover(sub)
-        if sub.at(";"):
-            sub.next()
+            _recover(p)
+            f = None
+        for one in (f if isinstance(f, list) else ([f] if f else [])):
+            inner.fields.append(one)
     if p.at("else"):
         p.next()
         if p.at("if"):
@@ -463,7 +474,9 @@ def _hexpat_type(t: ir.Type) -> str:
         return "u8"
     if t.kind == "bits":
         return "u8"
-    raise Unsupported(f"hexpat: type {t.kind}")
+    # switch / nested array used as an element type: ImHex has no such
+    # construct, so the caller degrades to a byte blob.
+    return "u8"
 
 
 _EMPTY_STRUCTS: set = set()
@@ -477,11 +490,13 @@ def emit_hexpat(sch: ir.Schema) -> str:
     for name, e in sch.enums.items():
         base = HEXPAT_PRIM.get(e.base, "u8")
         out.append(f"enum {name} : {base} {{")
-        for k, v in e.entries.items():
-            if isinstance(v, int):
+        for i, (k, v) in enumerate(e.entries.items()):
+            if isinstance(v, int) and not isinstance(v, bool):
                 out.append(f"    {k} = {v:#x}," if v > 9 else f"    {k} = {v},")
             else:
-                out.append(f"    {k} = {v},")
+                # ImHex enums are integer-only: keep the symbolic name as a
+                # comment and use a stable ordinal so the file stays valid.
+                out.append(f'    {k} = {i},  // {v!r}')
         out.append("};")
         out.append("")
     for name, st in sch.types.items():
@@ -507,7 +522,7 @@ def emit_hexpat(sch: ir.Schema) -> str:
 def _hexpat_field(f: ir.Field) -> str:
     attrs = []
     if f.doc:
-        attrs.append(f'comment("{f.doc.strip()[:200]}")')
+        attrs.append("comment(" + json.dumps(f.doc.strip()[:200]) + ")")
     for k in ("color", "format", "name", "sealed", "inline"):
         if k in f.ext and f.ext[k] not in (None, True):
             v = f.ext[k]
@@ -518,12 +533,16 @@ def _hexpat_field(f: ir.Field) -> str:
     if t is None:
         return f"u8 {f.name or 'x'}[{_hexpat_expr(f.size)}];"
     if f.value is not None:
-        return f"u32 {f.name} [[comment(\"computed: {expr.render(f.value, 'hexpat')}\")]];"
+        return "u32 " + (f.name or "x") + " [[comment(" + json.dumps(
+            "computed: " + expr.render(f.value, "hexpat")) + ")]];"
     prefix = ""
     if f.if_ is not None:
         prefix = f"if ({_hexpat_expr(f.if_)}) "
     if t.kind == "array":
-        s = f"{_hexpat_type(t.elem)} {f.name or 'x'}[{_hexpat_expr(t.count)}]"
+        if t.elem is None:
+            s = f"u8 {f.name or 'x'}[{_hexpat_expr(t.count if t.count is not None else f.size)}]"
+        else:
+            s = f"{_hexpat_type(t.elem)} {f.name or 'x'}[{_hexpat_expr(t.count)}]"
     elif t.kind == "str":
         s = f"char {f.name or 'x'}[{_hexpat_expr(t.size) if t.size is not None else _hexpat_expr(f.size)}]"
     elif t.kind in ("bytes",):
@@ -537,7 +556,8 @@ def _hexpat_field(f: ir.Field) -> str:
         # ImHex has no switch type: keep the bytes, note the discriminator
         size = f.size if f.size is not None else t.size
         s = f"u8 {f.name or 'x'}[{_hexpat_expr(size)}]"
-        attrs.append(f'comment("switch on {expr.render(t.on, "hexpat")}")')
+        attrs.append("comment(" + json.dumps(
+            "switch on " + expr.render(t.on, "hexpat")) + ")")
     elif t.kind == "prim" and t.name not in HEXPAT_PRIM:
         n = ir.prim_size(t.name) or 1
         s = f"u8 {f.name or 'x'}[{n}]"

@@ -7,8 +7,10 @@ import json
 import os
 import sys
 
-from . import batch, catalog, coverage, lint, samples, testkit, validate
-from .convert import TARGETS, convert, to_ir
+from . import batch, catalog, coverage, crossmatrix, lint, samples, testkit, validate
+from .convert import LANG_ALIASES, PARSERS, TARGETS, convert, to_ir
+
+FROM_CHOICES = sorted(set(PARSERS) | set(LANG_ALIASES) | {"json"})
 
 
 def cmd_list(args):
@@ -58,7 +60,19 @@ def cmd_test(args):
         s["path"] = os.path.join(args.samples, f"{s['name']}.{s['ext']}")
     rep = testkit.run_sample_suite(samples.SAMPLES)
     print(json.dumps(testkit.summarise(rep), indent=1))
-    return 0 if all(r["ok"] for r in rep) else 1
+    return 0 if all(r["status"] == "ok" for r in rep) else 1
+
+
+def cmd_batch(args):
+    res = batch.run(outdir=args.outdir, limit=args.limit,
+                    targets=args.targets, globs=args.source)
+    batch.write_csv("report/conversions.csv", res)
+    print(json.dumps(batch.stats(res), indent=1))
+
+
+def cmd_cross(args):
+    s = crossmatrix.run(root=args.root, per_lang=args.per_lang, seed=args.seed)
+    print(json.dumps({k: v for k, v in s.items() if k not in ("matrix", "failures")}, indent=1))
 
 
 def cmd_lint(args):
@@ -72,6 +86,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="hfb", description="Convert structure definitions between hex editors")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
+
     p = sub.add_parser("list", help="list every known format")
     p.add_argument("--category", default="file", choices=["file", "protocol", "all"])
     p.set_defaults(func=cmd_list)
@@ -81,7 +96,8 @@ def main(argv=None):
 
     p = sub.add_parser("convert", help="convert one schema to every target language")
     p.add_argument("input")
-    p.add_argument("--from", dest="from_lang", required=True, choices=["ksy", "hexpat", "bt", "json"])
+    p.add_argument("--from", dest="from_lang", required=True, choices=FROM_CHOICES,
+                   help="input dialect (all twelve dialects are accepted)")
     p.add_argument("--targets", nargs="*", choices=list(TARGETS))
     p.add_argument("--outdir", default="out/converted")
     p.set_defaults(func=cmd_convert)
@@ -94,9 +110,24 @@ def main(argv=None):
     p.add_argument("--samples", default="out/samples")
     p.set_defaults(func=cmd_test)
 
+    p = sub.add_parser("batch", help="convert a whole tree of schemas to all targets")
+    p.add_argument("--source", action="append", metavar="LANG:GLOB",
+                   help="source files, e.g. poke:out/converted/poke/*.pk "
+                        "(default: the upstream bt/hexpat/ksy libraries)")
+    p.add_argument("--targets", nargs="*", choices=list(TARGETS))
+    p.add_argument("--outdir", default="out/converted")
+    p.add_argument("--limit", type=int)
+    p.set_defaults(func=cmd_batch)
+
+    p = sub.add_parser("cross", help="run the full 12x12 source/target matrix")
+    p.add_argument("--root", default="out/converted")
+    p.add_argument("--per-lang", dest="per_lang", type=int, default=40)
+    p.add_argument("--seed", type=int, default=7)
+    p.set_defaults(func=cmd_cross)
+
     p = sub.add_parser("lint", help="check schemas for stale or missing metadata")
     p.add_argument("--root", required=True)
-    p.add_argument("--lang", required=True, choices=["ksy", "hexpat", "bt"])
+    p.add_argument("--lang", required=True, choices=sorted(set(["ksy", "hexpat", "bt"]) | set(LANG_ALIASES)))
     p.add_argument("--fix", action="store_true")
     p.add_argument("--outdir")
     p.add_argument("--limit", type=int)

@@ -31,10 +31,22 @@ def sources(bt_dir="/tmp/bt010", hexpat_dir="/tmp/ImHex-Patterns/patterns",
     return out
 
 
-def run(outdir="out/converted", limit=None, targets=None) -> List[dict]:
+def sources_from_globs(patterns) -> List[dict]:
+    """``["ksy:/path/**/*.ksy", "poke:out/converted/poke/*.pk"]`` -> source rows."""
+    out = []
+    for pat in patterns:
+        lang, _, glob_pat = pat.partition(":")
+        if not glob_pat:
+            raise ValueError(f"expected lang:glob, got {pat!r}")
+        for p in sorted(glob.glob(glob_pat, recursive=True)):
+            out.append({"lang": lang, "path": p, "name": os.path.basename(p).rsplit(".", 1)[0]})
+    return out
+
+
+def run(outdir="out/converted", limit=None, targets=None, globs=None) -> List[dict]:
     rows = []
     targets = targets or list(TARGETS)
-    srcs = sources()
+    srcs = sources_from_globs(globs) if globs else sources()
     if limit:
         srcs = srcs[:limit]
     for s in srcs:

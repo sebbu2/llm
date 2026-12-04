@@ -171,9 +171,15 @@ class _Dumper(yaml.SafeDumper):
         return super().increase_indent(flow, False)
 
 
+_YAML_PLAIN = re.compile(r"[A-Za-z0-9_./][A-Za-z0-9_./ \-]*")
+
+
 def _str_rep(dumper, data):
     if "\n" in data:
         return dumper.represent_scalar("tag:yaml.org,2002:str", data, style="|")
+    if not _YAML_PLAIN.fullmatch(data):
+        # expressions like `?("ASCII")` must stay a quoted scalar
+        return dumper.represent_scalar("tag:yaml.org,2002:str", data, style="'")
     return dumper.represent_scalar("tag:yaml.org,2002:str", data)
 
 

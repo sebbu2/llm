@@ -310,14 +310,14 @@ def _parse_body(body: str, sch: ir.Schema, name: str, _orig=None) -> ir.Struct:
             continue
         try:
             f = _decl(sub, sch)
-            if isinstance(f, list):
-                for x in f:
-                    if isinstance(x, list):
-                        x = [y for y in x if isinstance(y, ir.Field)]
-                        st.fields.extend(x)
-                    elif isinstance(x, ir.Field):
-                        st.fields.append(x)
+            if isinstance(f, ir.Field):
                 st.fields.append(f)
+            elif isinstance(f, list):
+                for x in f:
+                    if isinstance(x, ir.Field):
+                        st.fields.append(x)
+                    elif isinstance(x, list):
+                        st.fields.extend(y for y in x if isinstance(y, ir.Field))
         except ParseError as e:
             sch.warnings.append(f"{name}: {e}")
             _recover(sub)
@@ -368,9 +368,20 @@ def _cond(p: P, sch, st):
         cond = expr.parse(" ".join(out).replace("this.", ""))
     except Exception:
         cond = None
-    body = _collect_struct_body(p)
     inner = ir.Struct(f"{st.name}_c{len(st.fields)}")
-    _parse_body(body, sch, inner.name)
+    if p.at("{"):
+        body = _collect_struct_body(p)
+        _parse_body(body, sch, inner.name)
+    else:
+        # `if (cond) uint32 x;` -- single-statement form
+        try:
+            one = _decl(p, sch)
+        except Exception:
+            _recover(p)
+            one = None
+        for x in (one if isinstance(one, list) else ([one] if one else [])):
+            if isinstance(x, ir.Field):
+                inner.fields.append(x)
     if p.at("else"):
         p.next()
         if p.at("if"):
@@ -515,11 +526,12 @@ def emit_bt(sch: ir.Schema) -> str:
     for name, e in sch.enums.items():
         base = BT_PRIM.get(e.base, "uint8")
         out.append(f"typedef enum <{base}> {name} {{")
-        for k, v in e.entries.items():
-            if isinstance(v, int):
+        for i, (k, v) in enumerate(e.entries.items()):
+            if isinstance(v, int) and not isinstance(v, bool):
                 out.append(f"    {k} = {v:#x}," if v > 9 else f"    {k} = {v},")
             else:
-                out.append(f"    {k} = {v},")
+                # 010 enums are integer-only: keep the symbolic name as a comment
+                out.append(f'    {k} = {i}, // {v!r}')
         out.append(f"}} {name};\n")
     order = [n for n in sch.types if n not in ("root", "__root__")]
     for name in order:
@@ -542,7 +554,10 @@ def _bt_field(f: ir.Field) -> str:
     if f.value is not None:
         return f"// computed: {f.name} = {expr.render(f.value, 'c')}"
     if t.kind == "array":
-        s = f"{BT_PRIM.get(t.elem.name, t.elem.name) if t.elem.kind == 'prim' else t.elem.name} {f.name or 'x'}[{_bt_expr(t.count)}]"
+        if t.elem is None:
+            s = f"uint8 {f.name or 'x'}[{_bt_expr(t.count if t.count is not None else f.size)}]"
+        else:
+            s = f"{BT_PRIM.get(t.elem.name, t.elem.name) if t.elem.kind == 'prim' else t.elem.name} {f.name or 'x'}[{_bt_expr(t.count)}]"
     elif t.kind == "str":
         s = f"char {f.name or 'x'}[{_bt_expr(t.size) if t.size is not None else _bt_expr(f.size)}]"
     elif t.kind == "bytes":

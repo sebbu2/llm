@@ -148,3 +148,69 @@ def test_batch_sources_are_discovered():
     srcs = batch.sources()
     assert len(srcs) >= 700
     assert {s["lang"] for s in srcs} == {"bt", "hexpat", "ksy"}
+
+
+# ------------------------------------------------- symmetric input and output
+EIGHT = ["poke", "wireshark", "synalyze", "okteta", "binja", "hexfiend",
+         "ultraedit", "rehex"]
+
+
+def _rich_schema():
+    import glob as _glob
+    cand = (_glob.glob(os.path.join(KSY_DIR, "**", "png.ksy"), recursive=True)
+            or _glob.glob(os.path.join(KSY_DIR, "**", "*.ksy"), recursive=True))
+    if not cand:
+        pytest.skip("kaitai corpus not present")
+    return to_ir(open(cand[0], encoding="utf-8").read(), "kaitai", cand[0])
+
+
+@pytest.mark.parametrize("lang", EIGHT)
+def test_generated_dialects_roundtrip_losslessly(lang):
+    """The eight generated dialects carry a full descriptor: lossless."""
+    from hfb import desc
+    sch = _rich_schema()
+    text = convert(sch, lang)
+    assert text.strip()
+    back = to_ir(text, lang, "<test>")
+    assert desc.to_desc(back) == desc.to_desc(sch)
+
+
+@pytest.mark.parametrize("lang", ["kaitai", "hexpat", "bt"])
+def test_native_dialects_stay_readable(lang):
+    """The three hand-written dialects are lossy but always re-readable."""
+    sch = _rich_schema()
+    text = convert(sch, lang)
+    back = to_ir(text, lang, "<test>")
+    assert sum(len(s.fields) for s in back.types.values()) > 0
+
+
+@pytest.mark.parametrize("lang", ["poke", "wireshark", "synalyze", "okteta",
+                                  "binja", "hexfiend", "ultraedit", "rehex"])
+def test_generated_dialect_is_also_a_source(lang):
+    """A file hfb wrote can be fed back in as the --from language."""
+    sch = _rich_schema()
+    text = convert(sch, lang)
+    back = to_ir(text, lang, "<test>")
+    assert sum(len(s.fields) for s in back.types.values()) > 0
+    # and every other target still accepts it
+    for other in TARGETS:
+        assert convert(back, other).strip()
+
+
+def test_cli_accepts_every_dialect_as_input():
+    from hfb.cli import FROM_CHOICES
+    for lang in EIGHT + ["kaitai", "hexneo", "hexpat", "bt"]:
+        assert lang in FROM_CHOICES
+
+
+def test_cross_matrix_cells_are_all_writable():
+    """12 sources x 12 targets: every cell emits parseable output."""
+    from hfb import crossmatrix
+    sch = _rich_schema()
+    for src in crossmatrix.LANGS:
+        text = convert(sch, src)
+        seeded = to_ir(text, src, "<test>")
+        for tgt in crossmatrix.LANGS:
+            out = convert(seeded, tgt)
+            assert out.strip(), f"{src}->{tgt} produced nothing"
+            assert to_ir(out, tgt, "<test>") is not None, f"{src}->{tgt} unreadable"
