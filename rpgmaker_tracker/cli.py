@@ -8,10 +8,12 @@ from typing import Any
 
 from .analyzer import RPGMakerAnalyzer
 from .loader import (
+    _decode_translation_file,
     apply_manual_translations,
     find_data_dir,
     load_game_data,
     load_manual_translations,
+    load_manual_translations_with_info,
     load_save_state,
 )
 from .models import StateKey
@@ -188,7 +190,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "-t",
         "--translate",
         action="store_true",
-        help="Translate items, armors, weapons, switches, variables, common events, actors, maps, comments, and other text via ManualTransFile.json",
+        help="Translate items, armors, weapons, switches, variables, common events, actors, maps, comments, and other text via TrsData.bin / ManualTransFile.json",
+    )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Print diagnostic details (such as loaded translation files, counts, and decoding status)",
     )
 
     sub = parser.add_subparsers(
@@ -346,28 +354,30 @@ def main() -> None:
     data_dir = find_data_dir(root)
     game_data = load_game_data(data_dir)
     translations: dict[str, str] = {}
-    if args.translate:
-        translations, trans_path = load_manual_translations(root, data_dir)
-        if translations:
-            apply_manual_translations(game_data, translations)
-        elif not args.json:
+    if args.translate or args.verbose:
+        translations_cand, trans_path, trans_notes = load_manual_translations_with_info(root, data_dir)
+        diag_summary = "; ".join(trans_notes) if trans_notes else f"file: {trans_path or 'none'}"
+        if args.translate:
+            translations = translations_cand
+            if translations:
+                apply_manual_translations(game_data, translations)
+                if args.verbose:
+                    import sys
+                    print(
+                        f"Translations loaded: {len(translations)} lookup keys ({diag_summary})",
+                        file=sys.stderr,
+                    )
+            else:
+                import sys
+                if args.verbose or not args.json:
+                    print(
+                        f"Warning: -t/--translate enabled, but no translations loaded ({diag_summary})",
+                        file=sys.stderr,
+                    )
+        elif args.verbose:
             import sys
-            detail = ""
-            if trans_path is not None and trans_path.is_file():
-                try:
-                    sz = trans_path.stat().st_size
-                    sample_raw = json.loads(trans_path.read_text(encoding="utf-8", errors="replace"))
-                    if isinstance(sample_raw, dict):
-                        non_empty = sum(1 for k, v in sample_raw.items() if isinstance(v, str) and v.strip() and v != k)
-                        detail = f"; {sz} bytes, {len(sample_raw)} keys, {non_empty} non-empty translations"
-                    elif isinstance(sample_raw, list):
-                        detail = f"; {sz} bytes, list of {len(sample_raw)} items, 0 non-empty translations"
-                    else:
-                        detail = f"; {sz} bytes, JSON type {type(sample_raw).__name__}"
-                except Exception as exc:
-                    detail = f"; parse error: {exc}"
             print(
-                f"Warning: -t/--translate enabled, but no translations loaded (file: {trans_path or 'ManualTransFile.json not found'}{detail})",
+                f"Translation check (-t not set): {len(translations_cand)} lookup keys available ({diag_summary})",
                 file=sys.stderr,
             )
     save = load_save_state(root)

@@ -779,9 +779,8 @@ def load_game_data(data_dir: Path) -> dict[str, Any]:
     }
 
 
-def find_manual_trans_file(root: Path, data_dir: Path | None = None) -> Path | None:
-    """Locate ManualTransFile.json in standard RPG Maker / MTool / Translator++ locations."""
-    search_dirs: list[Path] = [
+def _candidate_translation_dirs(root: Path, data_dir: Path | None = None) -> list[Path]:
+    dirs: list[Path] = [
         root,
         root.parent,
         root / "www",
@@ -791,37 +790,61 @@ def find_manual_trans_file(root: Path, data_dir: Path | None = None) -> Path | N
         root / "www" / "Translations",
     ]
     if data_dir is not None:
-        search_dirs.extend([
+        dirs.extend([
             data_dir,
             data_dir.parent,
             data_dir.parent.parent,
             data_dir.parent / "translation",
             data_dir.parent / "Translations",
         ])
-
-    candidates: list[Path] = []
-    for d in search_dirs:
-        candidates.append(d / "ManualTransFile.json")
-
+    out: list[Path] = []
     seen: set[Path] = set()
-    for c in candidates:
+    for d in dirs:
         try:
-            rc = c.resolve()
+            rd = d.resolve()
         except Exception:
-            rc = c
-        if rc in seen:
-            continue
-        seen.add(rc)
+            rd = d
+        if rd not in seen:
+            seen.add(rd)
+            out.append(d)
+    return out
+
+
+def find_manual_trans_file(root: Path, data_dir: Path | None = None) -> Path | None:
+    """Locate ManualTransFile.json in standard RPG Maker / MTool / Translator++ locations."""
+    search_dirs = _candidate_translation_dirs(root, data_dir)
+    for d in search_dirs:
+        c = d / "ManualTransFile.json"
         if c.is_file():
             return c
 
-    # Case-insensitive or variant fallback (e.g. manualtransfile.json, ManualTransFile_en.json)
     for d in search_dirs:
         if not d.is_dir():
             continue
         try:
             for p in sorted(d.iterdir()):
                 if p.is_file() and p.suffix.lower() == ".json" and "manualtransfile" in p.name.lower():
+                    return p
+        except Exception:
+            continue
+    return None
+
+
+def find_trs_data_file(root: Path, data_dir: Path | None = None) -> Path | None:
+    """Locate MTool's TrsData.bin in standard RPG Maker / MTool locations."""
+    search_dirs = _candidate_translation_dirs(root, data_dir)
+    for d in search_dirs:
+        for name in ("TrsData.bin", "trsdata.bin", "TrsData.dat", "trsdata.dat"):
+            c = d / name
+            if c.is_file():
+                return c
+
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        try:
+            for p in sorted(d.iterdir()):
+                if p.is_file() and "trsdata" in p.name.lower() and p.suffix.lower() in (".bin", ".dat", ".json"):
                     return p
         except Exception:
             continue
@@ -873,8 +896,7 @@ def _norm_compat_key(text: str) -> str:
     return unicodedata.normalize("NFKC", s)
 
 
-def _decode_translation_file(path: Path) -> tuple[Any | None, str | None]:
-    raw_bytes = path.read_bytes()
+def _try_decode_json_bytes(raw_bytes: bytes) -> tuple[Any | None, str | None]:
     for enc in _CHARSET_FALLBACKS:
         try:
             text = raw_bytes.decode(enc)
@@ -883,6 +905,111 @@ def _decode_translation_file(path: Path) -> tuple[Any | None, str | None]:
                 return parsed, enc
         except Exception:
             continue
+
+    # Try extracting outermost JSON object/array if surrounded by binary header/footer bytes
+    for enc in ("utf-8", "utf-16-le", "cp932"):
+        try:
+            text = raw_bytes.decode(enc, errors="ignore")
+            s_obj = text.find("{")
+            e_obj = text.rfind("}")
+            if s_obj != -1 and e_obj > s_obj:
+                parsed = json.loads(text[s_obj : e_obj + 1])
+                if isinstance(parsed, dict):
+                    return parsed, enc
+        except Exception:
+            continue
+    return None, None
+
+
+MTOOL_TRSDATA_MAGIC = b"\x99\x99\x99\x98"
+
+
+def _inspect_mtool_trsdata_header(raw: bytes) -> str | None:
+    """Inspect MTool encrypted TrsData.bin header (magic 99 99 99 98 + version + 32-char hash)."""
+    if len(raw) >= 37 and raw[:4] == MTOOL_TRSDATA_MAGIC:
+        ver = raw[4]
+        key_id = raw[5:37].decode("ascii", errors="replace")
+        return f"MTool encrypted TrsData.bin v{ver} (magic 99999998, key_id={key_id!r}, payload={len(raw) - 37} bytes)"
+    if len(raw) >= 4 and raw[:4] == MTOOL_TRSDATA_MAGIC:
+        return f"MTool encrypted TrsData.bin (magic 99999998, {len(raw)} bytes)"
+    return None
+
+
+def _decode_trs_data_bin(path: Path) -> tuple[Any | None, str | None]:
+    """Decode MTool TrsData.bin (raw JSON, zlib/gzip compressed, header+zlib stream, or XOR-obfuscated)."""
+    raw = path.read_bytes()
+    if not raw:
+        return None, None
+
+    # 1. Direct JSON bytes
+    parsed, enc = _try_decode_json_bytes(raw)
+    if parsed is not None:
+        return parsed, f"raw:{enc}"
+
+    # 2. Direct gzip / zlib / raw deflate at offset 0
+    for wbits, label in (
+        (zlib.MAX_WBITS + 32, "gzip/zlib"),
+        (zlib.MAX_WBITS, "zlib"),
+        (-zlib.MAX_WBITS, "deflate"),
+    ):
+        try:
+            decomp = zlib.decompress(raw, wbits)
+            parsed, enc = _try_decode_json_bytes(decomp)
+            if parsed is not None:
+                return parsed, f"{label}:{enc}"
+        except Exception:
+            pass
+
+    # 3. Scan for embedded zlib/gzip headers after a binary prefix (MTool header + zlib payload)
+    scan_limit = min(len(raw), 512)
+    zlib_magics = (b"\x78\x9c", b"\x78\xda", b"\x78\x01", b"\x78\x5e", b"\x1f\x8b")
+    for offset in range(1, scan_limit):
+        if raw[offset : offset + 2] in zlib_magics:
+            wbits = zlib.MAX_WBITS + 32 if raw[offset : offset + 2] == b"\x1f\x8b" else zlib.MAX_WBITS
+            try:
+                decomp = zlib.decompress(raw[offset:], wbits)
+                parsed, enc = _try_decode_json_bytes(decomp)
+                if parsed is not None:
+                    return parsed, f"offset@{offset}:{enc}"
+            except Exception:
+                continue
+
+    # 4. Single-byte XOR brute-force check on header (looking for `{` = 0x7B or zlib `78 9c` / `78 da`)
+    first_b = raw[0]
+    for target_b in (0x7B, 0x78, 0x1F):
+        xor_key = first_b ^ target_b
+        if xor_key == 0:
+            continue
+        xored = bytes(b ^ xor_key for b in raw)
+        parsed, enc = _try_decode_json_bytes(xored)
+        if parsed is not None:
+            return parsed, f"xor(0x{xor_key:02x}):{enc}"
+        for wbits in (zlib.MAX_WBITS + 32, zlib.MAX_WBITS, -zlib.MAX_WBITS):
+            try:
+                decomp = zlib.decompress(xored, wbits)
+                parsed, enc = _try_decode_json_bytes(decomp)
+                if parsed is not None:
+                    return parsed, f"xor(0x{xor_key:02x})+zlib:{enc}"
+            except Exception:
+                continue
+
+    mtool_hdr_info = _inspect_mtool_trsdata_header(raw)
+    if mtool_hdr_info is not None:
+        return None, mtool_hdr_info
+
+    return None, None
+
+
+def _decode_translation_file(path: Path) -> tuple[Any | None, str | None]:
+    if path.suffix.lower() in (".bin", ".dat") or "trsdata" in path.name.lower():
+        parsed, enc = _decode_trs_data_bin(path)
+        if parsed is not None:
+            return parsed, enc
+
+    raw_bytes = path.read_bytes()
+    parsed, enc = _try_decode_json_bytes(raw_bytes)
+    if parsed is not None:
+        return parsed, enc
 
     # Last-resort lossy UTF-8 decode so non-standard or partially corrupted files still load
     try:
@@ -895,27 +1022,13 @@ def _decode_translation_file(path: Path) -> tuple[Any | None, str | None]:
     return None, None
 
 
-def load_manual_translations(root: Path, data_dir: Path | None = None) -> tuple[dict[str, str], Path | None]:
-    """Load non-empty string translations from ManualTransFile.json with charset detection and Unicode normalization."""
-    path = find_manual_trans_file(root, data_dir)
-    if path is None:
-        return {}, None
-
-    raw, detected_enc = _decode_translation_file(path)
-    if raw is None:
-        return {}, path
-
-    # Optionally re-normalize file to clean UTF-8 without BOM if it came from a non-UTF-8/BOM encoding
-    if detected_enc and detected_enc not in ("utf-8",) and not detected_enc.endswith("(replace)"):
-        try:
-            normalized_json = json.dumps(raw, ensure_ascii=False, indent=2)
-            path.write_text(normalized_json + "\n", encoding="utf-8")
-        except Exception:
-            pass
-
-    mapping: dict[str, str] = {}
+def _collect_translation_pairs(raw: Any, mapping: dict[str, str]) -> int:
+    """Index valid (non-empty, changed) translation pairs from a parsed JSON dict/list into mapping."""
+    added = 0
 
     def _index_pair(src_key: str, dst_val: str) -> None:
+        nonlocal added
+        added += 1
         for k_var in _repair_mojibake(src_key):
             nk = _norm_trans_key(k_var)
             ck = _norm_compat_key(k_var)
@@ -954,11 +1067,22 @@ def load_manual_translations(root: Path, data_dir: Path | None = None) -> tuple[
                     return v[subk]
         return None
 
+    # Handle nested MTool TrsData structures like {"data": {...}} or {"translations": {...}}
+    target_obj = raw
     if isinstance(raw, dict):
-        items_iter = list(raw.items())
-    elif isinstance(raw, list):
+        for wrapper_k in ("data", "translations", "trsData", "dict"):
+            if isinstance(raw.get(wrapper_k), dict) and len(raw[wrapper_k]) > 0:
+                # Only unwrap if top-level doesn't already look like a direct string map
+                direct_str_vals = sum(1 for v in raw.values() if isinstance(v, str))
+                if direct_str_vals == 0:
+                    target_obj = raw[wrapper_k]
+                    break
+
+    if isinstance(target_obj, dict):
+        items_iter = list(target_obj.items())
+    elif isinstance(target_obj, list):
         items_iter = []
-        for entry in raw:
+        for entry in target_obj:
             if isinstance(entry, dict):
                 k_cand = entry.get("key") or entry.get("source") or entry.get("src") or entry.get("original") or entry.get("jp")
                 v_cand = _extract_val_str(entry)
@@ -977,7 +1101,101 @@ def load_manual_translations(root: Path, data_dir: Path | None = None) -> tuple[
             continue
         _index_pair(k, val_str)
 
-    return mapping, path
+    return added
+
+
+def load_manual_translations_with_info(
+    root: Path, data_dir: Path | None = None
+) -> tuple[dict[str, str], Path | None, list[str]]:
+    """Load translations from ManualTransFile.json and/or MTool TrsData.bin and return diagnostic notes."""
+    json_path = find_manual_trans_file(root, data_dir)
+    trs_path = find_trs_data_file(root, data_dir)
+
+    mapping: dict[str, str] = {}
+    used_path: Path | None = None
+    notes: list[str] = []
+
+    if trs_path is not None:
+        sz = trs_path.stat().st_size
+        raw_trs, trs_mode = _decode_translation_file(trs_path)
+        if raw_trs is not None:
+            before = len(mapping)
+            added = _collect_translation_pairs(raw_trs, mapping)
+            total_keys = len(raw_trs) if isinstance(raw_trs, (dict, list)) else 0
+            notes.append(
+                f"TrsData={trs_path} ({sz} bytes, {trs_mode}, {total_keys} entries, {added} non-empty translations, +{len(mapping) - before} indexed keys)"
+            )
+            if added > 0:
+                used_path = trs_path
+        else:
+            head_hex = trs_path.read_bytes()[:16].hex(" ")
+            detail_mode = trs_mode or f"unrecognized binary/text format (head: {head_hex})"
+            notes.append(f"TrsData={trs_path} ({sz} bytes, {detail_mode}, 0 non-empty translations)")
+
+    if json_path is not None:
+        sz = json_path.stat().st_size
+        raw_json, detected_enc = _decode_translation_file(json_path)
+        if raw_json is not None:
+            if detected_enc and detected_enc not in ("utf-8",) and not detected_enc.endswith("(replace)"):
+                try:
+                    normalized_json = json.dumps(raw_json, ensure_ascii=False, indent=2)
+                    json_path.write_text(normalized_json + "\n", encoding="utf-8")
+                except Exception:
+                    pass
+            before = len(mapping)
+            added_json = _collect_translation_pairs(raw_json, mapping)
+            total_keys = len(raw_json) if isinstance(raw_json, (dict, list)) else 0
+            notes.append(
+                f"ManualTransFile={json_path} ({sz} bytes, {detected_enc}, {total_keys} keys, {added_json} non-empty translations, +{len(mapping) - before} indexed keys)"
+            )
+            if added_json > 0 and used_path is None:
+                used_path = json_path
+        else:
+            notes.append(f"ManualTransFile={json_path} ({sz} bytes, failed to decode)")
+
+    if trs_path is None and json_path is None:
+        notes.append("no TrsData.bin or ManualTransFile.json found")
+
+    if used_path is None:
+        used_path = trs_path or json_path
+
+    return mapping, used_path, notes
+
+
+def load_manual_translations(root: Path, data_dir: Path | None = None) -> tuple[dict[str, str], Path | None]:
+    """Load translations from ManualTransFile.json and/or MTool TrsData.bin with charset & binary decompression."""
+    json_path = find_manual_trans_file(root, data_dir)
+    trs_path = find_trs_data_file(root, data_dir)
+
+    mapping: dict[str, str] = {}
+    used_path: Path | None = None
+
+    # 1. Try TrsData.bin first if present (since MTool stores live/packed translations here)
+    if trs_path is not None:
+        raw_trs, _ = _decode_translation_file(trs_path)
+        if raw_trs is not None:
+            added = _collect_translation_pairs(raw_trs, mapping)
+            if added > 0:
+                used_path = trs_path
+
+    # 2. Also load ManualTransFile.json (fills in any extra keys or serves as primary when TrsData.bin is absent)
+    if json_path is not None:
+        raw_json, detected_enc = _decode_translation_file(json_path)
+        if raw_json is not None:
+            if detected_enc and detected_enc not in ("utf-8",) and not detected_enc.endswith("(replace)"):
+                try:
+                    normalized_json = json.dumps(raw_json, ensure_ascii=False, indent=2)
+                    json_path.write_text(normalized_json + "\n", encoding="utf-8")
+                except Exception:
+                    pass
+            added_json = _collect_translation_pairs(raw_json, mapping)
+            if added_json > 0 and used_path is None:
+                used_path = json_path
+
+    if used_path is None:
+        used_path = trs_path or json_path
+
+    return mapping, used_path
 
 
 def _tr_str(val: Any, trans: dict[str, str]) -> Any:
