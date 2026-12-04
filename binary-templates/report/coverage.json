@@ -1,83 +1,63 @@
 {
  "formats_total": 2794,
- "formats_gained_any": 722,
+ "formats_gained_any": 698,
  "impls_before": 3023,
- "impls_after": 10742,
+ "impls_after": 10481,
  "formats_multi_before": 133,
- "formats_multi_after": 727,
+ "formats_multi_after": 706,
  "formats_single_before": 2661,
- "formats_single_after": 2067,
+ "formats_single_after": 2088,
  "per_tool": {
-  "wireshark": {
-   "native": 1799,
-   "converted": 700
-  },
-  "synalyze": {
-   "native": 122,
-   "converted": 702
-  },
-  "poke": {
-   "native": 108,
-   "converted": 713
-  },
   "010": {
    "native": 343,
    "converted": 380
   },
-  "hexfiend": {
-   "native": 55,
-   "converted": 693
+  "kaitai": {
+   "native": 193,
+   "converted": 505
   },
-  "hexneo": {
-   "native": 26,
-   "converted": 703
+  "wireshark": {
+   "native": 1799,
+   "converted": 678
   },
   "okteta": {
    "native": 9,
-   "converted": 720
-  },
-  "kaitai": {
-   "native": 193,
-   "converted": 529
-  },
-  "imhex": {
-   "native": 302,
-   "converted": 420
+   "converted": 696
   },
   "rehex": {
    "native": 4,
-   "converted": 719
+   "converted": 695
   },
-  "binja": {
-   "native": 62,
-   "converted": 718
+  "synalyze": {
+   "native": 122,
+   "converted": 678
   },
   "ultraedit": {
    "native": 0,
-   "converted": 722
+   "converted": 698
+  },
+  "hexfiend": {
+   "native": 55,
+   "converted": 669
+  },
+  "poke": {
+   "native": 108,
+   "converted": 690
+  },
+  "binja": {
+   "native": 62,
+   "converted": 694
+  },
+  "hexneo": {
+   "native": 26,
+   "converted": 679
+  },
+  "imhex": {
+   "native": 302,
+   "converted": 396
   }
  },
  "top_gains": [
-  {
-   "format": "010",
-   "ext": "bt,1sc",
-   "native": [
-    "010"
-   ],
-   "added": [
-    "binja",
-    "hexfiend",
-    "hexneo",
-    "imhex",
-    "kaitai",
-    "okteta",
-    "poke",
-    "rehex",
-    "synalyze",
-    "ultraedit",
-    "wireshark"
-   ]
-  },
   {
    "format": "010theme",
    "ext": "1tm",
@@ -499,48 +479,68 @@
    ]
   },
   {
-   "format": "bash",
-   "ext": "sh,bash,bsh,csh,bashrc,profile",
-   "native": [
-    "010"
-   ],
-   "added": [
-    "binja",
-    "hexfiend",
-    "hexneo",
-    "imhex",
-    "kaitai",
-    "okteta",
-    "poke",
-    "rehex",
-    "synalyze",
-    "ultraedit",
-    "wireshark"
-   ]
-  },
-  {
-   "format": "batch",
-   "ext": "bat,cmd",
-   "native": [
-    "010"
-   ],
-   "added": [
-    "binja",
-    "hexfiend",
-    "hexneo",
-    "imhex",
-    "kaitai",
-    "okteta",
-    "poke",
-    "rehex",
-    "synalyze",
-    "ultraedit",
-    "wireshark"
-   ]
-  },
-  {
    "format": "biowareauroramodule",
    "ext": "mod",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "boltdb",
+   "ext": "db",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "cap",
+   "ext": "cap",
+   "native": [
+    "010"
+   ],
+   "added": [
+    "binja",
+    "hexfiend",
+    "hexneo",
+    "imhex",
+    "kaitai",
+    "okteta",
+    "poke",
+    "rehex",
+    "synalyze",
+    "ultraedit",
+    "wireshark"
+   ]
+  },
+  {
+   "format": "cfb",
+   "ext": "cfb",
    "native": [
     "010"
    ],

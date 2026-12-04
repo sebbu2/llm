@@ -92,7 +92,9 @@ def parse_ksy(text: str, source: str = "input.ksy") -> ir.Schema:
     for name, body in (doc.get("enums") or {}).items():
         if isinstance(body, dict):
             base = body.get("base", "u4")
-            entries = {k: v for k, v in body.items() if isinstance(k, int)}
+            # ksy maps value -> name; the IR stores name -> value.
+            entries = {v: k for k, v in body.items()
+                       if isinstance(k, int) and isinstance(v, str)}
             if not entries and "seq" in body:
                 entries = {}
             sch.enums[name] = ir.Enum(name, base, entries)
@@ -204,6 +206,13 @@ def _read_struct_body(sch: ir.Schema, name: str, body: dict, meta: dict, source:
 
 # ------------------------------------------------------------------ writing
 
+class _HexInt(int):
+    """Enum keys must be written as ``0x01``; PyYAML would print decimal."""
+
+    def __str__(self):
+        return f"0x{int(self):02x}"
+
+
 class _Dumper(yaml.SafeDumper):
     def increase_indent(self, flow=False, indentless=False):
         return super().increase_indent(flow, False)
@@ -222,6 +231,8 @@ def _str_rep(dumper, data):
 
 
 _Dumper.add_representer(str, _str_rep)
+_Dumper.add_representer(
+    _HexInt, lambda d, v: d.represent_scalar("tag:yaml.org,2002:int", str(v)))
 
 
 def _emit_expr(e):
@@ -281,7 +292,16 @@ def emit_ksy(sch: ir.Schema, doc: bool = True) -> str:
             if f.ext.get("instance"):
                 pass
     if sch.enums:
-        out["enums"] = {n: e.entries for n, e in sch.enums.items() if e.entries}
+        block = {}
+        for n, e in sch.enums.items():
+            if not e.entries:
+                continue
+            body = {"base": e.base or "u4"}
+            for name_, val in e.entries.items():
+                body[_HexInt(val)] = name_
+            block[n] = body
+        if block:
+            out["enums"] = block
     types = {}
     for name, st in sch.types.items():
         if name == (sch.root or "root"):
@@ -354,6 +374,10 @@ def _emit_fields(st: ir.Struct, sch: ir.Schema) -> List[Dict[str, Any]]:
                     d["repeat-expr"] = _emit_expr(count)
                 if f.repeat is not None:
                     pass  # already expressed as repeat-expr above
+            elif t.kind == "named" and t.name in sch.enums and not f.enum:
+                base = sch.enums[t.name].base or "u4"
+                d["type"] = _emit_type(ir.Type("prim", base))
+                d["enum"] = t.name
             else:
                 d["type"] = _emit_type(t)
                 if f.size is not None and t.kind not in ("bytes", "str"):

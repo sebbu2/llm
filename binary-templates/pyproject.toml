@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hfb"
+version = "0.5.0"
+description = "Hex Format Bridge: convert binary structure definitions between hex editors and reverse-engineering tools"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Hex Format Bridge" }]
+keywords = ["hex", "binary", "template", "kaitai", "imhex", "010editor", "reverse-engineering"]
+dependencies = ["PyYAML>=5.4"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Disassemblers",
+    "Topic :: Utilities",
+]
+
+[project.scripts]
+hfb = "hfb.cli:main"
+
+[tool.setuptools]
+packages = ["hfb", "hfb.lang"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

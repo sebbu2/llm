@@ -1,4 +1,10 @@
-"""Hex Format Bridge command line."""
+"""Hex Format Bridge command line.
+
+Two ways in.  ``hfb -i schema.bt -o out/png.ksy -f bt -t kaitai`` is the
+one-file converter; the subcommands (``list``, ``matrix``, ``batch``,
+``cross``, ``test``, ``lint``) drive the corpus-wide reports.  ``-v`` narrates
+what was parsed and what was written; ``-V`` prints the version.
+"""
 
 from __future__ import annotations
 
@@ -10,7 +16,92 @@ import sys
 from . import batch, catalog, coverage, crossmatrix, lint, samples, testkit, validate
 from .convert import LANG_ALIASES, PARSERS, TARGETS, convert, to_ir
 
+VERSION = "0.5.0"
+
 FROM_CHOICES = sorted(set(PARSERS) | set(LANG_ALIASES) | {"json"})
+
+# extension -> dialect, used when -f / -t are left out
+EXT_LANG = {
+    ".ksy": "kaitai", ".hexpat": "hexpat", ".bt": "bt", ".pk": "poke",
+    ".grammar": "synalyze", ".tcl": "hexfiend", ".osd": "okteta",
+    ".py": "binja", ".json": "hexneo",
+}
+
+
+
+def _note(args, msg):
+    """Progress lines for -v; silent otherwise."""
+    if getattr(args, "verbose", 0):
+        print(f"hfb: {msg}", file=sys.stderr)
+
+
+def _lang_for(path, explicit, direction):
+    if explicit:
+        return explicit
+    ext = os.path.splitext(path)[1].lower()
+    lang = EXT_LANG.get(ext)
+    if lang is None:
+        raise SystemExit(f"hfb: cannot tell the {direction} format from {ext!r}; "
+                         f"pass --{ 'from' if direction == 'input' else 'to' }")
+    return lang
+
+
+def _describe_schema(sch):
+    total = sum(len(st.fields) for st in sch.types.values())
+    named = [n for n in sch.types if n not in ("root", "__root__")]
+    return (f"{len(sch.types)} type(s), {total} field(s), "
+            f"{len(sch.enums)} enum(s), endian={sch.endian}"
+            + (f", root={sch.root}" if sch.root else "")
+            + (f", examples: {', '.join(named[:4])}" if named else ""))
+
+
+def cmd_convert_file(args):
+    """`hfb -i IN -o OUT -f LANG -t LANG` -- convert a single file."""
+    src = args.input
+    if not os.path.isfile(src):
+        raise SystemExit(f"hfb: no such file: {src}")
+    from_lang = _lang_for(src, args.from_lang, "input")
+    if from_lang not in FROM_CHOICES:
+        raise SystemExit(f"hfb: unknown input format {from_lang!r}; "
+                         f"choose from {', '.join(FROM_CHOICES)}")
+    text = open(src, encoding="utf-8", errors="replace").read()
+    _note(args, f"read {len(text)} bytes from {src}")
+    _note(args, f"parsing as {from_lang}")
+    sch = to_ir(text, from_lang, src)
+    _note(args, "schema: " + _describe_schema(sch))
+    for w in sch.warnings:
+        _note(args, f"warning: {w.replace(chr(10), ' ')[:160]}")
+
+    out_path = args.output
+    to_lang = args.to
+    if to_lang is None:
+        if out_path:
+            to_lang = _lang_for(out_path, None, "output")
+        else:
+            to_lang = "kaitai"
+            _note(args, "no --to given, emitting kaitai")
+    if to_lang not in TARGETS and to_lang not in LANG_ALIASES:
+        raise SystemExit(f"hfb: unknown output format {to_lang!r}; "
+                         f"choose from {', '.join(sorted(TARGETS))}")
+
+    _note(args, f"converting {from_lang} -> {to_lang}")
+    out = convert(sch, to_lang)
+    _note(args, f"emitted {len(out)} bytes, {out.count(chr(10)) + 1} lines")
+
+    if out_path is None:
+        out_path = os.path.join(".", f"{sch.id or 'schema'}.{TARGETS[to_lang].ext.lstrip('.')}")
+    if os.path.isdir(out_path) or out_path.endswith(os.sep):
+        os.makedirs(out_path, exist_ok=True)
+        out_path = os.path.join(out_path, f"{sch.id or 'schema'}.{TARGETS[to_lang].ext.lstrip('.')}")
+    else:
+        parent = os.path.dirname(os.path.abspath(out_path))
+        os.makedirs(parent, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as fh:
+        fh.write(out)
+    _note(args, f"wrote {out_path}")
+    if not args.verbose:
+        print(out_path)
+    return 0
 
 
 def cmd_list(args):
@@ -93,18 +184,38 @@ def cmd_lint(args):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="hfb", description="Convert structure definitions between hex editors")
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    ap = argparse.ArgumentParser(
+        prog="hfb",
+        description="Hex Format Bridge -- convert binary structure definitions "
+                    "between hex editors and reverse-engineering tools.",
+        epilog="Run `hfb <command> --help` for the corpus-wide reports.")
+    ap.add_argument("-V", "--version", action="version",
+                    version=f"hfb {VERSION}")
+    ap.add_argument("-v", "--verbose", action="count", default=0,
+                    help="explain the parse and the conversion (repeat for more)")
+    ap.add_argument("-i", "--input", metavar="FILE",
+                    help="schema to read")
+    ap.add_argument("-o", "--output", metavar="FILE",
+                    help="file to write (a directory is also accepted)")
+    ap.add_argument("-f", "--from", dest="from_lang", metavar="LANG",
+                    choices=FROM_CHOICES,
+                    help="input dialect; guessed from the extension when omitted")
+    ap.add_argument("-t", "--to", metavar="LANG", choices=sorted(TARGETS),
+                    help="output dialect; guessed from -o, else kaitai")
+    # `-v` before or after the subcommand
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("-v", "--verbose", action="count", default=0,
+                        help=argparse.SUPPRESS)
+    sub = ap.add_subparsers(dest="cmd")
 
-
-    p = sub.add_parser("list", help="list every known format")
+    p = sub.add_parser("list", help="list every known format", parents=[common])
     p.add_argument("--category", default="file", choices=["file", "protocol", "all"])
     p.set_defaults(func=cmd_list)
 
-    p = sub.add_parser("matrix", help="write the support matrix")
+    p = sub.add_parser("matrix", help="write the support matrix", parents=[common])
     p.set_defaults(func=cmd_matrix)
 
-    p = sub.add_parser("convert", help="convert one schema to every target language")
+    p = sub.add_parser("convert", help="convert one schema to every target language", parents=[common])
     p.add_argument("input")
     p.add_argument("--from", dest="from_lang", required=True, choices=FROM_CHOICES,
                    help="input dialect (all twelve dialects are accepted)")
@@ -112,15 +223,15 @@ def main(argv=None):
     p.add_argument("--outdir", default="out/converted")
     p.set_defaults(func=cmd_convert)
 
-    p = sub.add_parser("samples", help="write the reference sample corpus")
+    p = sub.add_parser("samples", help="write the reference sample corpus", parents=[common])
     p.add_argument("--outdir", default="out/samples")
     p.set_defaults(func=cmd_samples)
 
-    p = sub.add_parser("test", help="parse the sample corpus with every emitted schema")
+    p = sub.add_parser("test", help="parse the sample corpus with every emitted schema", parents=[common])
     p.add_argument("--samples", default="out/samples")
     p.set_defaults(func=cmd_test)
 
-    p = sub.add_parser("batch", help="convert a whole tree of schemas to all targets")
+    p = sub.add_parser("batch", help="convert a whole tree of schemas to all targets", parents=[common])
     p.add_argument("--source", action="append", metavar="LANG:GLOB",
                    help="source files, e.g. poke:out/converted/poke/*.pk "
                         "(default: the upstream bt/hexpat/ksy libraries)")
@@ -129,13 +240,13 @@ def main(argv=None):
     p.add_argument("--limit", type=int)
     p.set_defaults(func=cmd_batch)
 
-    p = sub.add_parser("cross", help="run the full 12x12 source/target matrix")
+    p = sub.add_parser("cross", help="run the full 12x12 source/target matrix", parents=[common])
     p.add_argument("--root", default="out/converted")
     p.add_argument("--per-lang", dest="per_lang", type=int, default=40)
     p.add_argument("--seed", type=int, default=7)
     p.set_defaults(func=cmd_cross)
 
-    p = sub.add_parser("lint", help="check schemas for stale or missing metadata")
+    p = sub.add_parser("lint", help="check schemas for stale or missing metadata", parents=[common])
     p.add_argument("--root", required=True)
     p.add_argument("--lang", required=True, choices=sorted(set(["ksy", "hexpat", "bt"]) | set(LANG_ALIASES)))
     p.add_argument("--fix", action="store_true")
@@ -144,6 +255,14 @@ def main(argv=None):
     p.set_defaults(func=cmd_lint)
 
     args = ap.parse_args(argv)
+    # `-v` is a global flag, so let it follow the subcommand too
+    if args.cmd is None:
+        if args.input:
+            return cmd_convert_file(args) or 0
+        ap.print_help(sys.stderr)
+        return 2
+    if not hasattr(args, "verbose"):
+        args.verbose = 0
     return args.func(args) or 0
 
 

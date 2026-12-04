@@ -1,5 +1,5 @@
 format,name,category,extensions,native_tools,converted_tools,native_count,total_count
-010,Syntax highlighting for 010 Editor,file,bt;1sc,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+010,Syntax highlighting for 010 Editor,file,bt;1sc,010,,1,1
 010theme,Template for 010 Editor color/theme export files.,file,1tm,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 2bit,Decode the UCSC 2bit genome file format,file,2bit,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 3ds,Parse an 3D Studio MAX scene files,file,3ds;x-3ds,010;imhex,binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,2,12
@@ -102,8 +102,8 @@ bachmannmmodulefile,Bachmann M-Module File,file,,wireshark,,1,1
 banjo,Banjo,file,,binja,,1,1
 base64,base64,file,,poke,,1,1
 basemedia,Parse ISO Base Media File Format files,file,id,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
-bash,Syntax highlighting for Bash shell files.,file,sh;bash;bsh;csh;bashrc;profile,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
-batch,Syntax highlighting for Windows batch files.,file,bat;cmd,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+bash,Syntax highlighting for Bash shell files.,file,sh;bash;bsh;csh;bashrc;profile,010,,1,1
+batch,Syntax highlighting for Windows batch files.,file,bat;cmd,010,,1,1
 bbcmicrocuts,BBC Micro CUTS,file,,synalyze,,1,1
 bcd,BCD (Binary Coded Decimals),file,,kaitai,010;binja;hexfiend;hexneo;imhex;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 bcss,BeyondCompare Snapshot (BCSS) file,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
@@ -214,7 +214,7 @@ cpio,Old Binary CPIO,file,x-cpio,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;p
 cpionewascii,"""New"" ASCII CPIO",file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 cpiooldle,"cpio archive, old binary variant, little-endian",file,cpio,kaitai,010;binja;hexfiend;hexneo;imhex;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 cpioportableascii,Portable ASCII CPIO,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
-cpp,Syntax highlighting for C/C++ files.,file,cpp;c;h;hpp;cxx,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+cpp,Syntax highlighting for C/C++ files.,file,cpp;c;h;hpp;cxx,010,,1,1
 cramfs,cramfs,file,,kaitai,010;binja;hexfiend;hexneo;imhex;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 crashlvl,Crash Bandicoot - Back in Time (fan game) User created level,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 crc16,crc16,file,,poke,,1,1
@@ -224,12 +224,12 @@ crn,Header parsing for crunch texture files in .crn format.,file,crn,010,binja;h
 crx,Template for packaged Google Chrome,file,crx,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 cryptfs,Parse the Cryptfs footer from encrypted drives (specifically Android),file,bin,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 cryptoscan,cryptoscan,file,,binja,,1,1
-csharp,Syntax highlighting for C# files.,file,cs,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+csharp,Syntax highlighting for C# files.,file,cs,010,,1,1
 csidsiplog,CSIDS IPLog,file,,wireshark,,1,1
 csnap,ClipboardEdit Clipboard Snapshot format,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
-css,Syntax highlighting for Cascading Style Sheets (CSS).,file,css,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+css,Syntax highlighting for Cascading Style Sheets (CSS).,file,css,010,,1,1
 csselectronicsclx000canlog,CSS Electronics CLX000 CAN log,file,,wireshark,,1,1
-csv,"Syntax highlighting for CSV files. Supports comma, tab, semicolon, space, and pipe delimiters.",file,csv;tsv,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+csv,"Syntax highlighting for CSV files. Supports comma, tab, semicolon, space, and pipe delimiters.",file,csv;tsv,010,,1,1
 csvgrammar,CSV grammar,file,csv,synalyze,,1,1
 ctf,ctf,file,,poke,,1,1
 ctfdump,ctf-dump,file,,poke,,1,1
@@ -250,7 +250,7 @@ delphimapper,Delphi Mapper,file,,binja,,1,1
 dex,A template for analyzing Dalvik VM,file,dex,010;imhex;kaitai,binja;hexfiend;hexneo;okteta;poke;rehex;synalyze;ultraedit;wireshark,3,12
 dhtb,Spreadtrum/Unisoc  Container,file,,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 dicom,DICOM medical imaging format.,file,dicom;dcm,010;imhex;kaitai,binja;hexfiend;hexneo;okteta;poke;rehex;synalyze;ultraedit;wireshark,3,12
-diff,Syntax highlighting for diff files.,file,diff,010;poke,binja;hexfiend;hexneo;imhex;kaitai;okteta;rehex;synalyze;ultraedit;wireshark,2,12
+diff,Syntax highlighting for diff files.,file,diff,010;poke,,2,2
 diffthunk,Diff_Thunk,file,,poke,,1,1
 dimemessage,DIME (Direct Internet Message Encapsulation) Message,file,dim;dime,kaitai,010;binja;hexfiend;hexneo;imhex;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 diskparser,DFIR_DISK_PARSER_v2.0,file,x-ima,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
@@ -339,7 +339,7 @@ fixstompedimports,Fix stomped imports,file,,binja,,1,1
 flac,This template is used to parse Free Lossless Audio Codec file,file,flac;fla,010;hexfiend;imhex;synalyze,binja;hexneo;kaitai;okteta;poke;rehex;ultraedit;wireshark,4,12
 flags,flags,file,,okteta,,1,1
 flashvideo,Flash Video,file,flv,synalyze,,1,1
-flatbuffers,Simple syntax highlighting for FlatBuffers schema definition files (.fbs).,file,fbs,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+flatbuffers,Simple syntax highlighting for FlatBuffers schema definition files (.fbs).,file,fbs,010,,1,1
 flc,FLC/FLIC animation file,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 flex,Parses floppy and harddisk images for TSC FLEX.,file,img;dsk,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 flic,FLIC,file,flc;fli,synalyze,,1,1
@@ -357,7 +357,7 @@ ftldat,ftl_dat,file,dat,kaitai,010;binja;hexfiend;hexneo;imhex;okteta;poke;rehex
 ftlsave,FTL save,file,sav,synalyze,,1,1
 fts,Microsoft Exchange FTS (Fast Transfer Stream) format template.,file,,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 futx,Interpret user accounting information exposed by FreeBSD,file,,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
-g,Syntax highlighting for G files. These are,file,g,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+g,Syntax highlighting for G files. These are,file,g,010,,1,1
 gameboyloaderandarchitectureplugin,Game Boy Loader and Architecture Plugin,file,,binja,,1,1
 gamecubedol,GameCube DOL,file,,binja,,1,1
 gameromloader,Game ROM Loader,file,,binja,,1,1
@@ -373,7 +373,7 @@ gbs,Parser for Aonyx Software's OtterUI scene files https://github.com/ppiecuch/
 gbuascript,Gold Box Games - UA Script,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 gbvlt,Gold Box Games - Vault,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 gbx,GameBoy ROM file GBX footer,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
-gcode,Syntax highlighting for G-code files.,file,gcode,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+gcode,Syntax highlighting for G-code files.,file,gcode,010,,1,1
 gcov,gcov,file,,poke,,1,1
 gcovmagic,GCOV_Magic,file,,poke,,1,1
 gemfiresnes,"Written for Gemfire (U) [!].sfc on SNES (may work with other ROM versions), with help from DragonAtma. Reading and editing game and scenario starting data values.",file,sfc,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
@@ -396,7 +396,7 @@ gmd,Game Maker 4.0-6.1A data (GMD/GMR/GM6),file,,imhex,010;binja;hexfiend;hexneo
 gmf,Game Maker 3.x data,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 gnf,Parse PS4 GNF texture file,file,gnf,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 gnomekeyring,"Parse the GNOME Keyring ""encrypted binary format"" used by",file,keyring,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
-go,Syntax highlighting for Go files.,file,go;go2,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+go,Syntax highlighting for Go files.,file,go;go2,010,,1,1
 goclever,Template for the GOCLEVER GPS Navigation log format,file,,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 godeaterres,To Read + Highlight Important RES Data,file,res,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 googleprotobuf,Google Protocol Buffers (protobuf),file,,kaitai,010;binja;hexfiend;hexneo;imhex;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
@@ -435,7 +435,7 @@ hldem,GoldSRC DEM,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex
 hprof,Java HPROF Profiler Data Format,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 hpuxnettltrace,HP-UX nettl trace,file,,wireshark,,1,1
 hsdt,HiSilicon HSDT device-tree table,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
-html,Syntax highlighting for HTML files.,file,html;htm;xhtml;xht,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+html,Syntax highlighting for HTML files.,file,html;htm;xhtml;xht,010,,1,1
 hvif,HVIF,file,,hexfiend,,1,1
 hypercardstack,HyperCard Stack,file,stak,hexfiend;synalyze,,2,2
 i4bisdntrace,I4B ISDN trace,file,,wireshark,,1,1
@@ -508,9 +508,9 @@ itcgrammar,ITC grammar,file,itc,synalyze,,1,1
 itembin,item.bin,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 itunessdipodshuffle3g,iTunesSD (iPod Shuffle 3G),file,,hexfiend,,1,1
 ixiaixveriwavevwrrawcapture,Ixia IxVeriWave .vwr Raw Capture,file,vwr;raw;capture,wireshark,,1,1
-java,Syntax highlighting for Java files.,file,java,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+java,Syntax highlighting for Java files.,file,java,010,,1,1
 javaclass,Java Class,file,x-java-applet;class,imhex;kaitai,010;binja;hexfiend;hexneo;okteta;poke;rehex;synalyze;ultraedit;wireshark,2,12
-javascript,Syntax highlighting for JavaScript files.,file,js;jsm,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+javascript,Syntax highlighting for JavaScript files.,file,js;jsm,010,,1,1
 javascriptobjectnotation,JavaScript Object Notation,file,,wireshark,,1,1
 javaserializationstream,Parse Java Object Serialization Stream,file,ser,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 jffs2,jffs2,file,,poke,,1,1
@@ -618,7 +618,7 @@ modo,"Reads all known chunks in Modo *.lxo, *.lxp. *.lxe and *.lxl 3D files as d
 moduleanalysiscache,PSModuleCacheFile (ModuleAnalysisCache),file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 monbin,mon.bin,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 moncom,moncom,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
-mongodbwireprotocol,Analyze captured data from a MongoDB client request.,file,id,010,,1,1
+mongodbwireprotocol,Analyze captured data from a MongoDB client request.,file,id,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 monomakhsaprchg,monomakh_sapr_chg,file,chg,kaitai,010;binja;hexfiend;hexneo;imhex;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 moonanalyzer,Moon Analyzer,file,,binja,,1,1
 moqobjectfile,MoQ Object File,file,,wireshark,,1,1
@@ -703,7 +703,7 @@ pak,Parsing chrome pak files.,file,pak,010,binja;hexfiend;hexneo;imhex;kaitai;ok
 pal,Parses a Microsoft PAL palette file.,file,pal,010;hexneo,binja;hexfiend;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,2,12
 panelbin,panel.bin,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 parquet,Apache Parquet File Format,file,x-thrift-compact,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
-pas,Syntax highlighting for Pascal files.,file,pas,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+pas,Syntax highlighting for Pascal files.,file,pas,010,,1,1
 pattern,Drive File System,file,x-ima,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 pb,Parsing google protocol buffers format.,file,pb,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 pbz,Apple pbz,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
@@ -745,7 +745,7 @@ pgpversion,PGP_Version,file,,poke,,1,1
 pgs,PGS,file,,hexfiend,,1,1
 pharwithoutstub,PHP phar archive (without stub),file,phar,kaitai,010;binja;hexfiend;hexneo;imhex;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 photoshoppsd,Photoshop PSD,file,psd,hexneo,,1,1
-php,Syntax highlighting for PHP files.,file,php,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+php,Syntax highlighting for PHP files.,file,php,010,,1,1
 phpserializedvalue,Serialized PHP value,file,,kaitai,010;binja;hexfiend;hexneo;imhex;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 pic,PIC,file,pic,hexneo,,1,1
 pickle,Python Binary Object Serialization Protocol,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
@@ -766,7 +766,7 @@ pokmonromfile,Pokémon ROM File,file,gba,synalyze,,1,1
 popcapluc,PopCap's proprietary Lua bytecode (.luc),file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 portableexecutable,Portable Executable,file,exe;dll,hexneo;synalyze,,2,2
 postgrescopybinaryformat,Postgres COPY BINARY Format,file,,synalyze,,1,1
-powershell,Syntax highlighting for Windows PowerShell scripts.,file,ps1;psm1,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+powershell,Syntax highlighting for Windows PowerShell scripts.,file,ps1;psm1,010,,1,1
 ppf,Parse PPF3.0 patch files.,file,ppf,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 pppdlog,pppd log (pppdump format),file,,wireshark,,1,1
 prg,PRG,file,,hexfiend,,1,1
@@ -785,13 +785,13 @@ psychonautsdff,DFF Psychonauts Font File,file,dff,010,binja;hexfiend;hexneo;imhe
 pvrfileheaderv2,PVR file header V2,file,pvr,synalyze,,1,1
 pyc,"Parse python bytecode .pyc and .pyo files,support python 1.5 to 3.13.",file,pyc;pyo;x-bytecode.python,010;imhex,binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,2,12
 pyinstaller,PyInstaller binray,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
-python,Syntax highlighting for Python script files.,file,py;pyw,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+python,Syntax highlighting for Python script files.,file,py;pyw,010,,1,1
 pythonbytecode,Python Bytecode,file,pyc;pyo,binja;synalyze,,2,2
 pythonpickle,Python pickle serialization format,file,pickle;pkl,kaitai,010;binja;hexfiend;hexneo;imhex;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 pythonpyc27,python_pyc_27,file,pyc,kaitai,010;binja;hexfiend;hexneo;imhex;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 q3demo,Quake 3 Engine demo,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 qbcl,Qubicle voxel scene project,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
-qbdi,Syntax highlighting for qbdi trace files,file,qbdi,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+qbdi,Syntax highlighting for qbdi trace files,file,qbdi,010,,1,1
 qcow2,QEMU Copy-On-Write v2 format parser.,file,qcow2,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 qoi,Parse QOI image files.,file,qoi,010;hexneo;imhex,binja;hexfiend;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,3,12
 quake2md2,Quake II player model (version 8),file,md2,kaitai,010;binja;hexfiend;hexneo;imhex;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
@@ -910,7 +910,7 @@ spheregridnodesdat,sphere_grid_nodes.dat,file,,imhex,010;binja;hexfiend;hexneo;k
 spirv,Khronos Group SPIR-V,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 sporepdr,Spore EAPd Resource (Binary Patch),file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 sprmsb,"Parses the sprite data format from sprites.gfs, used in Z-Engine (SkullGirls).",file,,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
-sql,Syntax highlighting for SQL files.,file,sql,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+sql,Syntax highlighting for SQL files.,file,sql,010,,1,1
 sqlite,SQLite data file,file,sqlite;db,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 sqlite3,SQLite 3 database,file,vnd.sqlite3;sqlite;db;db3;sqlite3,imhex;kaitai,010;binja;hexfiend;hexneo;okteta;poke;rehex;synalyze;ultraedit;wireshark,2,12
 squashfs,Parses the SquashFS compressed read-only file,file,sqsh;squashfs,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
@@ -990,7 +990,7 @@ uefite,TE (Terse Executable) file,file,efi;te,kaitai,010;binja;hexfiend;hexneo;i
 uefunifiedemulatorformat,UEF [Unified Emulator Format],file,,synalyze,,1,1
 uf2,Parsing USB Flashing Format (UF2) images,file,id;microformats+json;uf2,010;hexfiend;imhex;kaitai,binja;hexneo;okteta;poke;rehex;synalyze;ultraedit;wireshark,4,12
 uimage,Parsing uboot images.,file,bin;img;scr;trx;bix;uimg,010;kaitai;synalyze,binja;hexfiend;hexneo;imhex;okteta;poke;rehex;ultraedit;wireshark,3,12
-ulp,Syntax highlighting for Eagle 5 user language programs.,file,ulp,010;wireshark,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit,2,12
+ulp,Syntax highlighting for Eagle 5 user language programs.,file,ulp,010;wireshark,,2,2
 umse,Template for Universal Malware Sample Encryption,file,umse,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 unif,Universal NES Image Format,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 uniflex,Parses floppy and harddisk images for Uniflex.,file,img;dsk,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
@@ -1011,7 +1011,7 @@ utils,utils,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synal
 utmp,Interpret entries in utmp and wtmp login,file,utmp;wtmp,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 uuid,uuid,file,,poke,,1,1
 valvevpk,Valve VPK,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
-vb,Syntax highlighting for Visual Basic files.,file,vb;vbs,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+vb,Syntax highlighting for Visual Basic files.,file,vb;vbs,010,,1,1
 vbmeta,Android VBMeta image,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 vdf,Valve Binary Value Data Format (.vdf),file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 vdi,Oracle VirtualBox VDI format parser.,file,vdi,010;kaitai,binja;hexfiend;hexneo;imhex;okteta;poke;rehex;synalyze;ultraedit;wireshark,2,12
@@ -1076,10 +1076,10 @@ xgspak,Exient XGS Engine Pak,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta
 xgstexture,Exient XGS Engine Texture,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 xilinxbit,Xilinx FPGA Bitstream,file,,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 xilinxbootgen,Xilinx Zynq UltraScale+ Boot Image,file,x-xilinx-boot-zynqmp,imhex,010;binja;hexfiend;hexneo;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
-xml,Syntax highlighting for XML files.,file,xml;xsl;xslt,010;wireshark,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit,2,12
+xml,Syntax highlighting for XML files.,file,xml;xsl;xslt,010;wireshark,,2,2
 xtensaarchitecturesupportandesp8266loader,Xtensa Architecture Support and ESP8266 Loader,file,,binja,,1,1
 xwd,xwd (X Window Dump) bitmap image,file,xwd,kaitai,010;binja;hexfiend;hexneo;imhex;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
-yara,Syntax highlighting for Yara files,file,yr;yar;yara,010,binja;hexfiend;hexneo;imhex;kaitai;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
+yara,Syntax highlighting for Yara files,file,yr;yar;yara,010,,1,1
 yarascan,YARA Scan,file,,binja,,1,1
 zchunk,Zchunk,file,zck;zhr,kaitai,010;binja;hexfiend;hexneo;imhex;okteta;poke;rehex;synalyze;ultraedit;wireshark,1,12
 zeldasolarusdxsavedgames,Zelda solarus DX saved games,file,dat,synalyze,,1,1

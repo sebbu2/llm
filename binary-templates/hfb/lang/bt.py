@@ -134,7 +134,7 @@ def _recover(p: P):
 
 
 def _skip_function(p: P):
-    """`type name(args) { body }` -- 010 functions have no IR equivalent."""
+    """Fallback for a function signature we cannot read: skip it whole."""
     while p.peek()[0] != "eof" and not p.at("(") and not p.at(";"):
         p.next()
     if p.at(";"):
@@ -154,6 +154,129 @@ def _skip_function(p: P):
         _skip_block(p)
     elif p.at(";"):
         p.next()
+
+
+def _function_def(p: P, sch: ir.Schema):
+    """`type name(params) { body }` -- remembered, then inlined at each call.
+
+    010 templates are ordinary programs: a template very often reads its
+    structures inside a function and calls it from main.  Skipping the body
+    loses those fields entirely, so the definition is stored with its
+    parameter list and replayed at every call site (``_inline_call``).
+    """
+    head = []
+    while p.peek()[0] != "eof" and not p.at("(") and not p.at(";"):
+        head.append(p.next()[1])
+    name = head[-1] if head else None
+    if p.at(";") or name is None:
+        p.eat(";")
+        return
+    params = []
+    if p.at("("):
+        ptxt = _collect_parens(p)
+        for part in _split_commas(ptxt):
+            part = part.strip()
+            if not part or part == "void":
+                continue
+            mm = re.match(r"^(.*?)([A-Za-z_]\w*)\s*(\[[^\]]*\])?$", part)
+            if not mm:
+                continue
+            ptype = mm.group(1).replace("&", " ").strip()
+            params.append((ptype, mm.group(2)))
+    if not p.at("{"):
+        p.eat(";")
+        return
+    body = _collect_struct_body(p)
+    if name not in sch.funcs:
+        sch.funcs[name] = {"params": params, "body": body}
+    p.eat(";")
+    # A function may also declare local struct types that later code reads.
+    if "typedef" in body or "struct " in body:
+        _scan_local_types(body, sch)
+
+
+def _scan_local_types(body: str, sch: ir.Schema):
+    sub = P(tokenize(body))
+    while sub.peek()[0] != "eof":
+        if sub.at("typedef"):
+            sub.next()
+            try:
+                _typedef(sub, sch)
+            except ParseError:
+                _recover(sub)
+            continue
+        sub.next()
+
+
+def _collect_parens(p: P) -> str:
+    p.expect("(")
+    depth, out = 1, []
+    while p.peek()[0] != "eof" and depth:
+        t = p.next()
+        if t[1] == "(":
+            depth += 1
+        elif t[1] == ")":
+            depth -= 1
+            if depth == 0:
+                break
+        out.append(t[1])
+    return " ".join(out)
+
+
+def _split_commas(txt: str):
+    out, depth, quote, buf = [], 0, None, []
+    prev = ""
+    for ch in txt or "":
+        if quote:
+            buf.append(ch)
+            if ch == quote and prev != "\\":
+                quote = None
+            prev = ch
+            continue
+        if ch in "\"'":
+            quote = ch
+        elif ch in "([{<":
+            depth += 1
+        elif ch in ")]}>":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+        prev = ch
+    out.append("".join(buf))
+    return out
+
+
+def _inline_call(p: P, sch: ir.Schema, st: ir.Struct) -> bool:
+    """`Name(args);` -> parse the stored body into ``st`` with args bound."""
+    name = p.ident()
+    if not p.at("("):
+        _recover(p)
+        return True
+    arg_txt = _collect_parens(p)
+    p.eat(";")
+    fn = sch.funcs.get(name)
+    if fn is None:
+        sch.warnings.append(f"call to unknown function {name}() kept as a comment")
+        return True
+    stack = sch.meta.setdefault("_inline_stack", [])
+    if name in stack or len(stack) > 8:
+        sch.warnings.append(f"recursive call {name}() not inlined")
+        return True
+    binds = {}
+    for (ptype, pname), arg in zip(fn["params"], _split_commas(arg_txt)):
+        binds[pname] = arg.strip()
+    body = fn["body"]
+    for pname, arg in binds.items():
+        body = re.sub(r"(?<![\w.])" + re.escape(pname) + r"(?![\w(])", arg or pname, body)
+    stack.append(name)
+    try:
+        _parse_body(body, sch, st.name)
+    finally:
+        stack.pop()
+    return True
 
 
 def _skip_block(p: P):
@@ -193,21 +316,27 @@ def _top(p: P, sch: ir.Schema):
     if p.at("enum"):
         _enum(p, sch, None)
         return
-    if p.at("void") or p.at("fn"):
-        _skip_function(p)
+    if p.at("void") or p.at("fn") or (p.peek()[0] == "id" and p.peek(1)[0] == "id"
+                                      and p.peek(2)[1] == "("):
+        _function_def(p, sch)
         return
     if p.at("while"):
         _while(p, sch, sch.types["root"])
         return
+    if p.at("for"):
+        _for(p, sch, sch.types["root"])
+        return
+    if p.at("do"):
+        _do_while(p, sch, sch.types["root"])
+        return
+    if p.at("switch"):
+        _switch(p, sch, sch.types["root"])
+        return
     if p.at("if"):
         _cond(p, sch, sch.types["root"])
         return
-    if p.at("for") or p.at("switch"):
-        sch.warnings.append("top-level control flow skipped")
-        _skip_block(p)
-        return
-    if p.peek()[0] == "id" and p.peek(1)[0] == "id" and p.peek(2)[1] == "(":
-        _skip_function(p)
+    if p.peek()[0] == "id" and p.peek(1)[1] == "(" and p.peek()[1] in sch.funcs:
+        _inline_call(p, sch, sch.types["root"])
         return
     if p.peek()[0] == "id" and p.peek(1)[1] in ("=", ".", "(", "["):
         _recover(p)
@@ -233,14 +362,26 @@ def _typedef(p: P, sch: ir.Schema):
     if p.at("struct") or p.at("union"):
         p.next()
         name = None
-        if p.peek()[0] == "id":
+        if p.peek()[0] == "id" and not p.at("("):
             name = p.ident()
+        params = _struct_params(p)
+        if p.at(";"):
+            p.next()      # `typedef struct FOO;` forward declaration
+            return
         body = _collect_struct_body(p)
         # 010 allows the name either before the body (`typedef struct FOO {...};`)
         # or after it in C style (`typedef struct {...} FOO;`).
-        alias = (name if p.at(";") else p.ident())
+        alias = (name if p.at(";") or p.at("<") else p.ident())
+        attrs = _attrs(p)          # `} NAME <bgcolor=..., read=...>;`
         p.eat(";")
         st = _parse_body(body, sch, alias, name)
+        if attrs:
+            st.ext.update({k: v for k, v in attrs.items() if k != "comment"})
+        if params:
+            st.ext["params"] = [n for _, n in params]
+            sch.warnings.append(
+                f"{alias}: template parameter(s) {', '.join(n for _, n in params)} "
+                f"modelled as free values")
         sch.types[alias] = st
         return
     if p.at("enum"):
@@ -269,6 +410,8 @@ def _enum(p: P, sch: ir.Schema, _ignored):
         alias = p.ident()
     if not alias:
         alias = "enum_%d" % (len(sch.enums) + 1)
+    if p.at("<"):
+        _attrs(p)
     p.eat(";")
     entries, cur = {}, 0
     for m in re.finditer(r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:=\s*([^,]+?))?\s*(?:,|$)", body):
@@ -285,6 +428,23 @@ def _enum(p: P, sch: ir.Schema, _ignored):
     sch.enums[alias] = ir.Enum(alias, base, entries)
     if name and name != alias:
         sch.enums[name] = sch.enums[alias]
+
+
+def _struct_params(p: P):
+    """010 allows ``typedef struct (int count) {...} NAME;`` -- capture the
+    parameter names so the body renders instead of aborting at the ``(``."""
+    if not p.at("("):
+        return []
+    txt = _collect_parens(p)
+    out = []
+    for part in _split_commas(txt):
+        part = part.strip()
+        if not part:
+            continue
+        mm = re.match(r"^(.*?)([A-Za-z_]\w*)\s*$", part)
+        if mm:
+            out.append((mm.group(1).replace("&", " ").strip(), mm.group(2)))
+    return out
 
 
 def _collect_struct_body(p: P) -> str:
@@ -307,6 +467,10 @@ def _anon_or_named_struct(p: P, sch: ir.Schema, parent: ir.Struct = None):
     name = None
     if p.peek()[0] == "id" and not p.at("{"):
         name = p.ident()
+    if p.at(";"):
+        p.next()          # `struct FOO;` forward declaration
+        return
+    _struct_params(p)
     body = _collect_struct_body(p)
     if name is None:
         name = f"anon_{len(sch.types)}"
@@ -314,11 +478,13 @@ def _anon_or_named_struct(p: P, sch: ir.Schema, parent: ir.Struct = None):
     sch.types[name] = st
     if p.peek()[0] == "id":
         var = p.ident()
-        _attrs(p)
+        dims = []
+        while p.eat("["):
+            dims.append(_read_until(p, "]"))
+        attrs = _attrs(p)
         p.eat(";")
-        (parent or sch.types["root"]).fields.append(ir.Field(name=var, type=ir.Type("named", name)))
-        if p.at("["):
-            pass
+        f = _mk_field(var, name, dims, attrs, sch, True)
+        (parent or sch.types["root"]).fields.append(f)
         return
     p.eat(";")
 
@@ -341,18 +507,44 @@ def _parse_body(body: str, sch: ir.Schema, name: str, _orig=None) -> ir.Struct:
         if sub.at("while"):
             _while(sub, sch, st)
             continue
-        if sub.at("for") or sub.at("switch"):
-            sch.warnings.append(f"{name}: loop skipped")
-            _skip_block(sub)
+        if sub.at("for"):
+            _for(sub, sch, st)
+            continue
+        if sub.at("do"):
+            _do_while(sub, sch, st)
+            continue
+        if sub.at("{"):
+            # a bare scope block: its declarations belong to this struct
+            _parse_body(_collect_struct_body(sub), sch, st.name)
+            continue
+        if sub.at("enum"):
+            _enum(sub, sch, None)
+            continue
+        if sub.at("typedef"):
+            sub.next()
+            _typedef(sub, sch)
+            continue
+        if sub.at("switch"):
+            _switch(sub, sch, st)
             continue
         if sub.at("struct") or sub.at("union"):
             # nested/anonymous struct declaration: becomes a named field
             _anon_or_named_struct(sub, sch, parent=st)
             continue
+        if sub.at("break") or sub.at("continue"):
+            sub.next()
+            sub.eat(";")
+            continue
         if sub.at(";"):
             sub.next()
             continue
-        if sub.peek()[0] == "id" and sub.peek(1)[1] in ("=", ".", "(", "["):
+        if sub.peek()[0] == "id" and sub.peek(1)[1] == "(":
+            if sub.peek()[1] in sch.funcs:
+                _inline_call(sub, sch, st)
+            else:
+                _recover(sub)
+            continue
+        if sub.peek()[0] == "id" and sub.peek(1)[1] in ("=", ".", "[", "+=", "-=", "++", "--"):
             _recover(sub)
             continue
         try:
@@ -413,6 +605,221 @@ def _while(p: P, sch, st):
                                   repeat=ir.Repeat(count=None)))
 
 
+def _for(p: P, sch, st):
+    """`for (i = 0; i < n; i++) { Type v; }` -> field repeated n times.
+
+    This is how 010 templates write arrays of structures, so the body is kept
+    and the trip count becomes the field's repeat count.  A loop whose bound
+    cannot be read keeps its body once and records why.
+    """
+    p.expect("for")
+    p.expect("(")
+    init = _read_until(p, ";")
+    cond = _read_until(p, ";")
+    step = _read_until(p, ")")
+    count, var = _trip_count(init, cond, step, sch)
+    inner = ir.Struct(f"{st.name}_loop{len(st.fields)}")
+    sch.types[inner.name] = inner
+    if p.at("{"):
+        body = _collect_struct_body(p)
+        _parse_body(body, sch, inner.name)
+    else:
+        try:
+            one = _decl(p, sch)
+        except ParseError:
+            _recover(p)
+            one = None
+        for x in (one if isinstance(one, list) else ([one] if one else [])):
+            if isinstance(x, ir.Field):
+                inner.fields.append(x)
+    inner = sch.types[inner.name]
+    if not inner.fields:
+        sch.types.pop(inner.name, None)      # loop that only computes
+        return
+    if count is None:
+        sch.warnings.append(f"for loop over {var or '?'}: bound not modelled, body kept once")
+        st.fields.extend(inner.fields)
+        sch.types.pop(inner.name, None)
+        return
+    if len(inner.fields) == 1:
+        f = inner.fields[0]
+        f.repeat = ir.Repeat(count=count)
+        st.fields.append(f)
+    else:
+        st.fields.append(ir.Field(name=None, type=ir.Type("named", inner.name),
+                                  repeat=ir.Repeat(count=count)))
+
+
+def _read_until(p: P, stop: str) -> str:
+    depth, out = 0, []
+    while p.peek()[0] != "eof":
+        if p.at(stop) and depth == 0:
+            p.next()
+            break
+        if p.at("(") or p.at("["):
+            depth += 1
+        elif p.at(")") or p.at("]"):
+            depth -= 1
+        out.append(p.next()[1])
+    return " ".join(out)
+
+
+def _trip_count(init: str, cond: str, step: str, sch):
+    m = re.match(r"^\s*(?:[A-Za-z_]\w*\s+)?([A-Za-z_]\w*)\s*=\s*(.+?)\s*$", init or "")
+    if not m:
+        return None, None
+    var, start = m.group(1), m.group(2)
+    m = re.match(r"^\s*[A-Za-z_]\w*\s*<=?\s*(.+?)\s*$", cond or "")
+    if not m:
+        return None, var
+    upper = _expr(m.group(1), sch)
+    lo = _expr(start, sch)
+    if upper is None:
+        return None, var
+    if not _is_const(lo, 0):
+        upper = ("bin", "-", upper, lo) if lo is not None else None
+    step_txt = re.sub(r"\s+", "", step or "")
+    if step_txt not in (f"{var}++", f"++{var}", f"{var}+=1"):
+        sch.warnings.append(f"for loop with non-unit step {step_txt!r}: count may be off")
+    return upper, var
+
+
+def _is_const(e, val):
+    return e is None or (e[0] == "num" and e[1] == val)
+
+
+def _expr(txt, sch):
+    try:
+        return expr.parse((txt or "").replace("this.", ""))
+    except Exception:
+        return None
+
+
+def _switch(p: P, sch, st):
+    """010 `switch (on) { case 1: ... break; default: ... }` -> IR switch."""
+    p.expect("switch")
+    p.expect("(")
+    on = _expr(_read_until(p, ")"), sch)
+    p.expect("{")
+    cases, default, names = {}, None, []
+    while p.peek()[0] != "eof" and not p.at("}"):
+        if p.at("case"):
+            p.next()
+            key_txt = _read_until(p, ":")
+            ctype, cname = _case_arm(p, sch)
+            if cname:
+                names.append(cname)
+            for k in _split_commas(key_txt):
+                key = _case_key(k, sch)
+                if key is None:
+                    sch.warnings.append(f"switch: case {k.strip()!r} is not a literal")
+                else:
+                    cases[key] = ctype
+            continue
+        if p.at("default"):
+            p.next()
+            p.eat(":")
+            default, cname = _case_arm(p, sch)
+            if cname:
+                names.append(cname)
+            continue
+        p.next()
+    p.expect("}")
+    p.eat(";")
+    if not cases and default is None:
+        return
+    name = names[0] if names and len(set(names)) == 1 else None
+    st.fields.append(ir.Field(name=name, type=ir.Type("switch", "switch", on=on,
+                                                      cases=cases, default=default)))
+
+
+def _case_arm(p: P, sch):
+    inner = ir.Struct(f"__case_{len(sch.types)}")
+    sch.types[inner.name] = inner
+    while p.peek()[0] != "eof" and not p.at("}") and not p.at("case") and not p.at("default"):
+        if p.at("break"):
+            p.next()
+            p.eat(";")
+            break
+        if p.at("{"):
+            body = _collect_struct_body(p)
+            _parse_body(body, sch, inner.name)
+            continue
+        if p.at(";") or p.at("break") or p.at("continue"):
+            p.next()
+            p.eat(";")
+            continue
+        try:
+            f = _decl(p, sch)
+        except ParseError:
+            _recover(p)
+            continue
+        for x in (f if isinstance(f, list) else ([f] if f else [])):
+            if isinstance(x, ir.Field):
+                inner.fields.append(x)
+    inner = sch.types[inner.name]
+    if not inner.fields:
+        sch.types.pop(inner.name, None)
+        return ir.Type("bytes", "bytes", size=expr.num(0)), None
+    if len(inner.fields) == 1:
+        f = inner.fields[0]
+        return f.type, f.name
+    return ir.Type("named", inner.name), None
+
+
+def _case_key(txt, sch):
+    txt = (txt or "").strip().replace(" ", "")
+    if re.fullmatch(r"-?\d+", txt):
+        return int(txt)
+    if re.fullmatch(r"0[xX][0-9a-fA-F]+", txt):
+        return int(txt, 16)
+    if len(txt) >= 2 and txt[0] in "\"'" and txt[-1] == txt[0]:
+        return txt[1:-1]
+    for e in sch.enums.values():
+        if txt in e.entries:
+            return e.entries[txt]
+    return None
+
+
+def _do_while(p: P, sch, st):
+    """`do { ... } while (cond);` -- one or more iterations of the body."""
+    p.expect("do")
+    inner = ir.Struct(f"{st.name}_do{len(st.fields)}")
+    sch.types[inner.name] = inner
+    if p.at("{"):
+        _parse_body(_collect_struct_body(p), sch, inner.name)
+    else:
+        try:
+            one = _decl(p, sch)
+        except ParseError:
+            _recover(p)
+            one = None
+        for x in (one if isinstance(one, list) else ([one] if one else [])):
+            if isinstance(x, ir.Field):
+                inner.fields.append(x)
+    cond = None
+    if p.at("while"):
+        p.next()
+        p.expect("(")
+        cond = _expr(_read_until(p, ")"), sch)
+        p.eat(";")
+    inner = sch.types[inner.name]
+    if not inner.fields:
+        sch.types.pop(inner.name, None)
+        return
+    if cond is not None:
+        # do..while runs while cond holds, i.e. until it fails
+        rep = ir.Repeat(until=("un", "!", cond))
+    else:
+        rep = ir.Repeat(count=None)
+    if len(inner.fields) == 1:
+        f = inner.fields[0]
+        f.repeat = rep
+        st.fields.append(f)
+    else:
+        st.fields.append(ir.Field(name=None, type=ir.Type("named", inner.name), repeat=rep))
+
+
 def _cond(p: P, sch, st):
     p.expect("if")
     p.expect("(")
@@ -438,11 +845,21 @@ def _cond(p: P, sch, st):
         inner = sch.types[inner.name]
     else:
         # `if (cond) uint32 x;` -- single-statement form
-        try:
-            one = _decl(p, sch)
-        except Exception:
+        if p.peek()[0] == "id" and p.peek(1)[1] == "(":
+            if p.peek()[1] in sch.funcs:
+                _inline_call(p, sch, inner)
+            else:
+                _recover(p)
+            one = None
+        elif p.peek()[0] == "id" and p.peek(1)[1] in ("=", ".", "[", "+=", "-=", "++", "--"):
             _recover(p)
             one = None
+        else:
+            try:
+                one = _decl(p, sch)
+            except Exception:
+                _recover(p)
+                one = None
         for x in (one if isinstance(one, list) else ([one] if one else [])):
             if isinstance(x, ir.Field):
                 inner.fields.append(x)
@@ -451,8 +868,13 @@ def _cond(p: P, sch, st):
         if p.at("if"):
             _cond(p, sch, st)
             return
-        p.eat("{")
-        _skip_block(p)
+        if p.at("{"):
+            _collect_struct_body(p)      # the alternative branch declares nothing
+        else:
+            _recover(p)                  # `else pos = ...;` is one statement
+    if not inner.fields:
+        sch.types.pop(inner.name, None)   # branch declares nothing
+        return
     if len(inner.fields) == 1:
         f = inner.fields[0]
         f.if_ = cond
@@ -477,7 +899,7 @@ def _attrs(p: P) -> dict:
                 if depth == 0:
                     break
             buf.append(t[1])
-        for part in " ".join(buf).split(","):
+        for part in _split_commas(" ".join(buf)):
             if "=" in part:
                 k, v = part.split("=", 1)
                 v = v.strip()
@@ -488,10 +910,14 @@ def _attrs(p: P) -> dict:
 
 
 def _decl(p: P, sch: ir.Schema):
-    # optional qualifiers
-    while p.peek()[0] == "id" and p.peek()[1] in ("local", "const", "static", "register"):
-        p.next()
+    # Qualifiers.  `local`/`static`/`register` declare variables, not fields,
+    # so the whole statement is consumed and nothing is emitted -- treating
+    # them as fields used to invent phantom layout.
+    if p.peek()[0] == "id" and p.peek()[1] in ("local", "static", "register"):
+        _recover(p)
         return None
+    while p.peek()[0] == "id" and p.peek()[1] == "const":
+        p.next()
     tname = p.ident()
     is_struct = False
     if tname == "unsigned":
@@ -502,6 +928,10 @@ def _decl(p: P, sch: ir.Schema):
         tname = p.ident()
         is_struct = True
     name = p.ident()
+    call_args = None
+    if p.at("("):
+        # `IMAGE channel(width, height);` -- a parameterised template instance
+        call_args = _collect_parens(p)
     dims = []
     while p.eat("["):
         d = []
@@ -526,10 +956,22 @@ def _decl(p: P, sch: ir.Schema):
                 break
         p.eat(";")
         return out
+    if p.at("="):
+        # `uint32 x = expr;` is an assignment, not a field declaration.
+        while p.peek()[0] != "eof" and not p.at(";"):
+            p.next()
+        p.eat(";")
+        return None
     p.eat(";")
     if bits:
         return ir.Field(name=name, type=ir.Type("bits", "bits", width=1, raw=bits), ext={"bit": True})
-    return _mk_field(name, tname, dims, attrs, sch, is_struct)
+    f = _mk_field(name, tname, dims, attrs, sch, is_struct)
+    if call_args is not None and isinstance(f, ir.Field):
+        f.ext["args"] = call_args.strip()
+        sch.warnings.append(
+            f"{tname}: template instance {name or ''}({call_args.strip()}) "
+            f"modelled with free parameter values")
+    return f
 
 
 def _mk_field(name, tname, dims, attrs, sch, is_struct=False) -> ir.Field:

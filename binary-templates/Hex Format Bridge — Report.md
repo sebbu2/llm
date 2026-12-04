@@ -109,18 +109,20 @@ ImHex, `meta/file-extension` in Kaitai, `File Mask:` in the 010 header,
 
 ## 4. Conversion runs
 
-848 source files were parsed and pushed to every target. 847 of them parse far
-enough to produce a field tree; the one that does not is reported, never skipped
-silently.
+848 source files were parsed and pushed to every target: 343 010 templates, 312
+ImHex patterns and 193 Kaitai definitions. 823 of them declare a field layout
+and convert to all twelve targets; the other 25 declare no layout at all and are
+reported as `empty`, never skipped silently.
 
 | Source → | ksy | hexpat | bt | poke | lua/ws | grammar | okteta | binja | hexfiend | hexneo | ultraedit | rehex |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 193 of 193 ksy | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 | 193 |
 | 312 of 312 hexpat | 312 | 312 | 312 | 312 | 312 | 312 | 312 | 312 | 312 | 312 | 312 | 312 |
-| 342 of 343 bt | 342 | 342 | 342 | 342 | 342 | 342 | 342 | 342 | 342 | 342 | 342 | 342 |
+| 318 of 343 bt | 318 | 318 | 318 | 318 | 318 | 318 | 318 | 318 | 318 | 318 | 318 | 318 |
 
-- **10164 of 10164 attempted conversions succeeded (100%)**, zero crashes and
-  zero refusals.
+- **9876 of 9876 attempted conversions succeeded (100%)**, zero crashes and
+  zero refusals. Every target receives the same number of schemas, with 51315
+  fields in each emitted tree.
 - **Zero files fail to parse now.** Two reader bugs accounted for almost all of
   it. First, the ImHex reader had no `namespace` support, and since the corpus
   groups most patterns in namespaces the whole file aborted at the first one;
@@ -133,10 +135,36 @@ silently.
 - The 010 reader now accepts `typedef struct FOO {...};` (name before the body,
   the form 010 actually writes), `struct {...} NAME;` at file scope, nested
   anonymous structs as named fields, and `while (cond) BYTE Pad;` as a repeated
-  field. That brings the last templates that produced no fields down to one.
-- 1 file still declares no fields: `MongoDBWireProtocol.bt` is a list of
-  functions with no static layout, so there is nothing to convert. It is counted
-  as `empty`, not as a failure.
+  field.
+- **ImHex `match` and `for`.** `match (expr) { PATTERN: { ... } }` becomes a
+  switch on `expr`; every arm becomes a case, `_` becomes the default, and a
+  block arm becomes an anonymous struct. Case patterns are resolved through the
+  schema's enums when they name one, so `ShapeType::Null` and `ShapeType :: Null`
+  both land on the same integer key. `for (u32 i = 0, i < n, i += 1)` becomes a
+  repeat with a derived trip count; a loop body with no field in it is dropped
+  as pure computation. `shp.hexpat` now contributes all 14 of its match arms and
+  no warnings.
+- **010 loops, switches and functions.** `for (i = 0; i < n; i++)`,
+  `switch (x) { case 0: ... }`, `do { ... } while (cond);` and bare scope blocks
+  are mapped onto repeats, switches and until-loops instead of being skipped.
+  Function definitions are recorded in the schema and inlined textually at each
+  call site (with a recursion guard of depth 8), so a template that wraps its
+  layout in helper functions still yields its fields. Parameterised struct
+  instantiations (`IMAGE channel(w, h);`) keep their arguments, and forward
+  declarations (`struct FOO;`, `typedef struct FOO;`) no longer terminate the
+  enclosing struct early.
+- Three regressions were found and fixed while doing that, each of which had
+  been inflating or deflating the numbers: `local`/`static`/`register`
+  statements were being emitted as phantom fields (removing them turned the 24
+  syntax-highlighting templates into honest `empty` rows); an
+  `else pos = ...;` single statement was swallowing the inner struct on
+  `Inspector.bt` and leaving it with zero fields; and `continue`/`break` were
+  parsed as field declarations.
+- 25 files still declare no fields. Twenty-four are the syntax-highlighting
+  templates that ship with 010 Editor (`CSS.bt`, `SQL.bt`, `Python.bt`, `GO.bt`,
+  `XML.bt` and the rest): they define colouring rules and declare no structure.
+  The twenty-fifth, `MongoDBWireProtocol.bt`, contains only functions. Both kinds
+  are counted as `empty`, not as failures.
 
 ### Every dialect is a source, not only a target
 
@@ -184,7 +212,7 @@ now escaped and unescaped symmetrically.
 
 Every emitted file in all twelve target directories was re-parsed:
 
-**9696 of 9696 re-parsed cleanly (100%).** Expressions the parser cannot model
+**9708 of 9708 re-parsed cleanly (100%).** Expressions the parser cannot model
 (`[a, b].as<bytes>.to_s("ASCII")` in `edid.ksy`) are now carried as verbatim
 text instead of being re-spelled into something meaningless, so the file still
 round-trips. Per-file detail is in `report/validation.json`.
@@ -193,10 +221,10 @@ round-trips. Per-file detail is in `report/validation.json`.
 
 | Metric | Before | After |
 |---|---|---|
-| Format/tool implementations | 1319 | 9038 |
-| Formats with ≥2 tools | 131 | 725 |
-| Formats still single-tool | 962 | 368 |
-| Formats that gained at least one new tool | — | **722** |
+| Format/tool implementations (all 2794 rows) | 3023 | 10481 |
+| Formats with ≥2 tools | 133 | 706 |
+| Formats still single-tool | 2661 | 2088 |
+| Formats that gained at least one new tool | — | **698** |
 
 `report/coverage.json` lists each gain; `report/support_matrix.csv` marks
 native support `Y` and converted support `C`.
@@ -274,13 +302,17 @@ the run.
 3. **Expression coverage is a subset.** Kaitai's `_io` helpers, ImHex's
    `std::` library and 010's `ReadProcessMemory` cannot be translated in
    general; those fields degrade to raw bytes with a comment.
-4. **Parsing is now complete, but not every construct is modelled.** All 312
-   ImHex patterns and all 343 010 templates parse; what the parsers cannot map
-   onto the IR is skipped with a recorded warning rather than aborting the file.
-   The largest remaining class is imperative bodies: `fn {}` functions,
-   `for`/`match` loops whose iteration count is a running index, and Wireshark
-   or ReHex code that computes offsets at runtime. These show up in
-   `conversion_results.csv` warnings, not as silent loss.
+4. **Parsing is now complete; modelling is not.** All 343 010 templates and all
+   312 ImHex patterns parse, and `match`, `for`, `switch`, `do .. while`, bare
+   scope blocks, parameterised struct templates and 010 functions are all mapped
+   onto the IR. What cannot be modelled is expression-level, and it is degraded
+   with a recorded warning rather than dropped: a loop whose trip count comes
+   from an element read earlier in the same struct (`s_header.SectionFileOffsets[i]`
+   in the ELF templates) is emitted once; a value that only 010 can compute
+   (`ReadProcessMemory`, `FTell()` arithmetic on runtime state) becomes a raw
+   byte blob; Wireshark and ReHex code that derives offsets at runtime keeps its
+   field tree but not its offset rule. Those warnings are in
+   `report/conversions.csv`.
 5. **Re-parse success is 100% across all twelve dialects and all 144 cells of
    the 12 × 12 matrix.** The two limits that used to show here are gone:
    unmodellable expressions are preserved verbatim rather than re-spelled, and
@@ -310,7 +342,8 @@ hfb/
   catalog.py coverage.py         # 12-tool format catalog, matrix, deltas
   lint.py                        # freshness rules and auto-fix
   samples.py testkit.py          # 21 byte-exact samples, 252 checks, 101 assertions
-  cli.py                         # list | matrix | convert | samples | test
+  cli.py                         # -i/-o/-f/-t converter, plus the subcommands
+                                 # list | matrix | convert | samples | test
                                  # batch | cross | lint
 report/
   formats.csv support_matrix.csv conversions.csv coverage.json
@@ -323,14 +356,24 @@ out/
 Usage:
 
 ```bash
+# one file, both dialects guessed from the extensions
+hfb -i ../bt010/PNG.bt -o out/png.ksy -t kaitai -v
+
+# the same conversion with the explicit spellings
+hfb --input PNG.bt --output out/png.ksy --from bt --to kaitai --verbose
+
+# corpus-wide reports
 python3 -m hfb list --category file
-python3 -m hfb convert foo.ksy --from ksy --targets bt hexpat poke
-python3 -m hfb samples && python3 -m hfb test
-python3 -m hfb batch --source poke:out/converted/poke/*.pk --targets bt ksy
+python3 -m hfb batch
 python3 -m hfb cross --per-lang 60
-python3 -m hfb lint --root /tmp/ImHex-Patterns/patterns --lang hexpat --fix --outdir out/linted
+python3 -m hfb matrix
+python3 -m hfb samples && python3 -m hfb test
 python3 -m pytest tests -q
 ```
+
+`README.md` documents the same commands in full: the flag table, how to harvest
+each tool's corpus (and the `HFB_*` variables that relocate them), how to
+regenerate the three listings, and how to run the sample suite.
 
 ## Sources
 

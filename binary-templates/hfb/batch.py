@@ -13,8 +13,11 @@ from .catalog import _norm
 from .errors import HfbError
 
 
-def sources(bt_dir="/tmp/bt010", hexpat_dir="/tmp/ImHex-Patterns/patterns",
-            ksy_dir="/tmp/kaitai_struct_formats") -> List[dict]:
+def sources(bt_dir=None, hexpat_dir=None, ksy_dir=None) -> List[dict]:
+    from .catalog import corpus
+    bt_dir = bt_dir or corpus("HFB_BT_DIR", "/tmp/bt010")
+    hexpat_dir = hexpat_dir or corpus("HFB_HEXPAT_DIR", "/tmp/ImHex-Patterns/patterns")
+    ksy_dir = ksy_dir or corpus("HFB_KSY_DIR", "/tmp/kaitai_struct_formats")
     out = []
     for p in sorted(glob.glob(os.path.join(bt_dir, "*.bt"))):
         out.append({"lang": "bt", "path": p, "name": os.path.basename(p)[:-3]})

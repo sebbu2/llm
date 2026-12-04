@@ -193,6 +193,12 @@ def _struct(p: P, sch: ir.Schema, is_union: bool):
         if p.at("fn") or p.at("union"):
             _skip_block(p, sch, "nested function/union")
             continue
+        if p.at("match"):
+            _match(p, sch, st)
+            continue
+        if p.at("for"):
+            _for(p, sch, st)
+            continue
         if p.at(";") or p.at("return") or p.at("else"):
             _recover(p)
             continue
@@ -250,8 +256,12 @@ def _conditional(p: P, sch, st):
         if p.at("if"):
             _conditional(p, sch, st)
             return
-        p.expect("{")
-        _skip_block_body(p)
+        if p.at("{"):
+            _skip_block_body(p)
+        else:
+            _recover(p)
+    if not inner.fields:
+        return                            # branch declares nothing
     if len(inner.fields) == 1:
         f = inner.fields[0]
         f.if_ = cond
@@ -259,6 +269,205 @@ def _conditional(p: P, sch, st):
     else:
         st.fields.append(ir.Field(name=None, type=ir.Type("named", inner.name), if_=cond))
         sch.types[inner.name] = inner
+
+
+def _body_fields(p: P, sch, st):
+    """Parse a braced or single-statement body into ``st`` (shared by
+    ``if``/``for``/``match`` arms)."""
+    if p.at("{"):
+        sub = P(tokenize(_block(p)))
+        _statements(sub, sch, st)
+        return
+    _statements(p, sch, st, single=True)
+
+
+def _statements(p: P, sch, st, single: bool = False):
+    while p.peek()[0] != "eof" and not p.at("}"):
+        if p.at("match"):
+            _match(p, sch, st)
+        elif p.at("for"):
+            _for(p, sch, st)
+        elif p.at("if"):
+            _conditional(p, sch, st)
+        elif p.at(";"):
+            p.next()
+        elif p.peek()[0] == "id" and p.peek(1)[1] in ("=", ".", "[", "+=", "-="):
+            _recover(p)
+        else:
+            try:
+                f = _field(p, sch)
+            except ParseError:
+                _recover(p)
+                f = None
+            for one in (f if isinstance(f, list) else ([f] if f else [])):
+                if isinstance(one, ir.Field):
+                    st.fields.append(one)
+        if p.at(";"):
+            p.next()
+        if single:
+            return
+
+
+def _case_value(txt, sch):
+    """Turn one ``match`` arm pattern into an IR switch key.
+
+    Returns ``(_DEFAULT)`` for the ``_`` wildcard and ``None`` when the
+    pattern is not a literal this bridge can spell in another dialect.
+    """
+    txt = re.sub(r"\s*::\s*", "::", (txt or "").strip())
+    if txt in ("_", "default"):
+        return _DEFAULT
+    if len(txt) >= 2 and txt[0] in "\"'" and txt[-1] == txt[0]:
+        return txt[1:-1]
+    if re.fullmatch(r"-?\d+", txt):
+        return int(txt)
+    m = re.fullmatch(r"([A-Za-z_][\w:]*?)::([A-Za-z_]\w*)", txt)
+    if m:
+        e = sch.enums.get(m.group(1).split("::")[-1])
+        if e is not None and m.group(2) in e.entries:
+            return e.entries[m.group(2)]
+    if re.fullmatch(r"0x[0-9a-fA-F]+", txt):
+        return int(txt, 16)
+    return None
+
+
+_DEFAULT = object()
+
+
+def _match(p: P, sch, st):
+    """ImHex ``match (on) { (pattern): Type name; ... }`` -> IR switch.
+
+    The construct is a switch in all but spelling, so the whole body is
+    preserved instead of being skipped: each arm becomes a case type, ``_``
+    becomes the default, and arms written as blocks become anonymous structs.
+    """
+    p.expect("match")
+    p.expect("(")
+    on = _safe_expr(_collect_until(p, ")"), sch)
+    p.expect("{")
+    cases, default, names = {}, None, []
+    while p.peek()[0] != "eof" and not p.at("}"):
+        if not p.at("("):
+            sch.warnings.append("match: arm without a pattern")
+            _recover(p)
+            continue
+        p.next()
+        pattern = _collect_until(p, ")")
+        p.expect(":")
+        ctype, cname = _arm_type(p, sch)
+        if cname:
+            names.append(cname)
+        for key in _split_cases(pattern):
+            k = _case_value(key, sch)
+            if k is _DEFAULT:
+                default = ctype
+            elif k is None:
+                sch.warnings.append(f"match: pattern {key.strip()!r} is not a literal")
+            else:
+                cases[k] = ctype
+        if p.at(";"):
+            p.next()
+    p.expect("}")
+    p.eat(";")
+    if not cases and default is None:
+        return
+    name = names[0] if names and len(set(names)) == 1 else None
+    st.fields.append(ir.Field(name=name, type=ir.Type("switch", "switch", on=on,
+                                                      cases=cases, default=default)))
+
+
+def _arm_type(p: P, sch):
+    """Return ``(type, field name)`` for one ``match`` arm."""
+    if p.at("{"):
+        inner = ir.Struct(f"__arm_{len(sch.types)}")
+        sch.types[inner.name] = inner
+        _body_fields(p, sch, inner)
+        inner = sch.types[inner.name]
+        if len(inner.fields) == 1:
+            f = inner.fields[0]
+            return f.type, f.name
+        return ir.Type("named", inner.name), None
+    try:
+        f = _field(p, sch)
+    except ParseError:
+        _recover(p)
+        return None, None
+    if isinstance(f, list):
+        f = f[0] if f else None
+    if f is None:
+        return None, None
+    return f.type, f.name
+
+
+def _split_cases(pattern: str):
+    out, depth, buf = [], 0, []
+    for ch in pattern:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    out.append("".join(buf))
+    return [c for c in (x.strip() for x in out) if c]
+
+
+def _for(p: P, sch, st):
+    """ImHex ``for (T i = a, i < b, i += s) { ... }`` -> repeated field.
+
+    The body is kept and the iteration count becomes the field's repeat count.
+    Only the canonical counting form is modelled; anything else keeps the body
+    once and says so in the warnings.
+    """
+    p.expect("for")
+    p.expect("(")
+    init = _collect_until(p, ",")
+    cond = _collect_until(p, ",")
+    _collect_until(p, ")")           # step: derived from the condition instead
+    count, var = _loop_count(init, cond, sch)
+    inner = ir.Struct(f"{st.name}_loop{len(st.fields)}")
+    sch.types[inner.name] = inner
+    _body_fields(p, sch, inner)
+    inner = sch.types[inner.name]
+    if not inner.fields:
+        sch.types.pop(inner.name, None)   # pure computation loop
+        return
+    if count is None:
+        sch.warnings.append(f"for loop over {var or '?'}: bound not modelled, body kept once")
+        st.fields.extend(inner.fields)
+        sch.types.pop(inner.name, None)
+        return
+    if len(inner.fields) == 1:
+        f = inner.fields[0]
+        f.repeat = ir.Repeat(count=count)
+        st.fields.append(f)
+    else:
+        st.fields.append(ir.Field(name=None, type=ir.Type("named", inner.name),
+                                  repeat=ir.Repeat(count=count)))
+
+
+def _loop_count(init: str, cond: str, sch):
+    """Derive ``(count expr, loop var name)`` from ``for`` initialiser+condition."""
+    m = re.match(r"^\s*(?:[A-Za-z_]\w*\s+)?([A-Za-z_]\w*)\s*=\s*(.+?)\s*$", init or "")
+    if not m:
+        return None, None
+    var, start = m.group(1), m.group(2)
+    m = re.match(r"^\s*[A-Za-z_]\w*\s*<\s*(.+?)\s*$", cond or "")
+    if not m:
+        return None, var
+    upper = _safe_expr(m.group(1), sch)
+    try:
+        lo = expr.parse(start)
+    except Exception:
+        lo = None
+    if upper is None:
+        return None, var
+    if lo is None or (lo[0] == "num" and lo[1] == 0):
+        return upper, var
+    return ("bin", "-", upper, lo), var
 
 
 def _block(p: P) -> str:

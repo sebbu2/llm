@@ -1,5 +1,5 @@
 format,category,extensions,010,imhex,kaitai,wireshark,poke,synalyze,hexneo,binja,rehex,ultraedit,okteta,hexfiend,native_count,total_count,gained
-010,file,bt 1sc,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+010,file,bt 1sc,Y,,,,,,,,,,,,1,1,
 010theme,file,1tm,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 2bit,file,2bit,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 3ds,file,3ds x-3ds,Y,Y,C,C,C,C,C,C,C,C,C,C,2,12,"binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
@@ -102,8 +102,8 @@ bachmannmmodulefile,file,,,,,Y,,,,,,,,,1,1,
 banjo,file,,,,,,,,,Y,,,,,1,1,
 base64,file,,,,,,Y,,,,,,,,1,1,
 basemedia,file,id,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
-bash,file,sh bash bsh csh bashrc profile,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
-batch,file,bat cmd,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+bash,file,sh bash bsh csh bashrc profile,Y,,,,,,,,,,,,1,1,
+batch,file,bat cmd,Y,,,,,,,,,,,,1,1,
 bbcmicrocuts,file,,,,,,,Y,,,,,,,1,1,
 bcd,file,,C,C,Y,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,imhex,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 bcss,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
@@ -214,7 +214,7 @@ cpio,file,x-cpio,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,
 cpionewascii,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 cpiooldle,file,cpio,C,C,Y,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,imhex,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 cpioportableascii,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
-cpp,file,cpp c h hpp cxx,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+cpp,file,cpp c h hpp cxx,Y,,,,,,,,,,,,1,1,
 cramfs,file,,C,C,Y,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,imhex,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 crashlvl,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 crc16,file,,,,,,Y,,,,,,,,1,1,
@@ -224,12 +224,12 @@ crn,file,crn,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,ok
 crx,file,crx,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 cryptfs,file,bin,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 cryptoscan,file,,,,,,,,,Y,,,,,1,1,
-csharp,file,cs,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+csharp,file,cs,Y,,,,,,,,,,,,1,1,
 csidsiplog,file,,,,,Y,,,,,,,,,1,1,
 csnap,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
-css,file,css,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+css,file,css,Y,,,,,,,,,,,,1,1,
 csselectronicsclx000canlog,file,,,,,Y,,,,,,,,,1,1,
-csv,file,csv tsv,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+csv,file,csv tsv,Y,,,,,,,,,,,,1,1,
 csvgrammar,file,csv,,,,,,Y,,,,,,,1,1,
 ctf,file,,,,,,Y,,,,,,,,1,1,
 ctfdump,file,,,,,,Y,,,,,,,,1,1,
@@ -250,7 +250,7 @@ delphimapper,file,,,,,,,,,Y,,,,,1,1,
 dex,file,dex,Y,Y,Y,C,C,C,C,C,C,C,C,C,3,12,"binja,hexfiend,hexneo,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 dhtb,file,,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 dicom,file,dicom dcm,Y,Y,Y,C,C,C,C,C,C,C,C,C,3,12,"binja,hexfiend,hexneo,okteta,poke,rehex,synalyze,ultraedit,wireshark"
-diff,file,diff,Y,C,C,C,Y,C,C,C,C,C,C,C,2,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,rehex,synalyze,ultraedit,wireshark"
+diff,file,diff,Y,,,,Y,,,,,,,,2,2,
 diffthunk,file,,,,,,Y,,,,,,,,1,1,
 dimemessage,file,dim dime,C,C,Y,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,imhex,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 diskparser,file,x-ima,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
@@ -339,7 +339,7 @@ fixstompedimports,file,,,,,,,,,Y,,,,,1,1,
 flac,file,flac fla,Y,Y,C,C,C,Y,C,C,C,C,C,Y,4,12,"binja,hexneo,kaitai,okteta,poke,rehex,ultraedit,wireshark"
 flags,file,,,,,,,,,,,,Y,,1,1,
 flashvideo,file,flv,,,,,,Y,,,,,,,1,1,
-flatbuffers,file,fbs,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+flatbuffers,file,fbs,Y,,,,,,,,,,,,1,1,
 flc,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 flex,file,img dsk,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 flic,file,flc fli,,,,,,Y,,,,,,,1,1,
@@ -357,7 +357,7 @@ ftldat,file,dat,C,C,Y,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,imhex,ok
 ftlsave,file,sav,,,,,,Y,,,,,,,1,1,
 fts,file,,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 futx,file,,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
-g,file,g,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+g,file,g,Y,,,,,,,,,,,,1,1,
 gameboyloaderandarchitectureplugin,file,,,,,,,,,Y,,,,,1,1,
 gamecubedol,file,,,,,,,,,Y,,,,,1,1,
 gameromloader,file,,,,,,,,,Y,,,,,1,1,
@@ -373,7 +373,7 @@ gbs,file,gbs,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,ok
 gbuascript,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 gbvlt,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 gbx,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
-gcode,file,gcode,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+gcode,file,gcode,Y,,,,,,,,,,,,1,1,
 gcov,file,,,,,,Y,,,,,,,,1,1,
 gcovmagic,file,,,,,,Y,,,,,,,,1,1,
 gemfiresnes,file,sfc,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
@@ -396,7 +396,7 @@ gmd,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,
 gmf,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 gnf,file,gnf,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 gnomekeyring,file,keyring,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
-go,file,go go2,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+go,file,go go2,Y,,,,,,,,,,,,1,1,
 goclever,file,,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 godeaterres,file,res,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 googleprotobuf,file,,C,C,Y,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,imhex,okteta,poke,rehex,synalyze,ultraedit,wireshark"
@@ -435,7 +435,7 @@ hldem,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,oktet
 hprof,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 hpuxnettltrace,file,,,,,Y,,,,,,,,,1,1,
 hsdt,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
-html,file,html htm xhtml xht,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+html,file,html htm xhtml xht,Y,,,,,,,,,,,,1,1,
 hvif,file,,,,,,,,,,,,,Y,1,1,
 hypercardstack,file,stak,,,,,,Y,,,,,,Y,2,2,
 i4bisdntrace,file,,,,,Y,,,,,,,,,1,1,
@@ -508,9 +508,9 @@ itcgrammar,file,itc,,,,,,Y,,,,,,,1,1,
 itembin,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 itunessdipodshuffle3g,file,,,,,,,,,,,,,Y,1,1,
 ixiaixveriwavevwrrawcapture,file,vwr raw capture,,,,Y,,,,,,,,,1,1,
-java,file,java,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+java,file,java,Y,,,,,,,,,,,,1,1,
 javaclass,file,x-java-applet class,C,Y,Y,C,C,C,C,C,C,C,C,C,2,12,"010,binja,hexfiend,hexneo,okteta,poke,rehex,synalyze,ultraedit,wireshark"
-javascript,file,js jsm,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+javascript,file,js jsm,Y,,,,,,,,,,,,1,1,
 javascriptobjectnotation,file,,,,,Y,,,,,,,,,1,1,
 javaserializationstream,file,ser,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 jffs2,file,,,,,,Y,,,,,,,,1,1,
@@ -618,7 +618,7 @@ modo,file,,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okte
 moduleanalysiscache,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 monbin,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 moncom,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
-mongodbwireprotocol,file,id,Y,,,,,,,,,,,,1,1,
+mongodbwireprotocol,file,id,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 monomakhsaprchg,file,chg,C,C,Y,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,imhex,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 moonanalyzer,file,,,,,,,,,Y,,,,,1,1,
 moqobjectfile,file,,,,,Y,,,,,,,,,1,1,
@@ -703,7 +703,7 @@ pak,file,pak,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,ok
 pal,file,pal,Y,C,C,C,C,C,Y,C,C,C,C,C,2,12,"binja,hexfiend,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 panelbin,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 parquet,file,x-thrift-compact,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
-pas,file,pas,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+pas,file,pas,Y,,,,,,,,,,,,1,1,
 pattern,file,x-ima,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 pb,file,pb,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 pbz,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
@@ -745,7 +745,7 @@ pgpversion,file,,,,,,Y,,,,,,,,1,1,
 pgs,file,,,,,,,,,,,,,Y,1,1,
 pharwithoutstub,file,phar,C,C,Y,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,imhex,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 photoshoppsd,file,psd,,,,,,,Y,,,,,,1,1,
-php,file,php,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+php,file,php,Y,,,,,,,,,,,,1,1,
 phpserializedvalue,file,,C,C,Y,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,imhex,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 pic,file,pic,,,,,,,Y,,,,,,1,1,
 pickle,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
@@ -766,7 +766,7 @@ pokmonromfile,file,gba,,,,,,Y,,,,,,,1,1,
 popcapluc,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 portableexecutable,file,exe dll,,,,,,Y,Y,,,,,,2,2,
 postgrescopybinaryformat,file,,,,,,,Y,,,,,,,1,1,
-powershell,file,ps1 psm1,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+powershell,file,ps1 psm1,Y,,,,,,,,,,,,1,1,
 ppf,file,ppf,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 pppdlog,file,,,,,Y,,,,,,,,,1,1,
 prg,file,,,,,,,,,,,,,Y,1,1,
@@ -785,13 +785,13 @@ psychonautsdff,file,dff,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhe
 pvrfileheaderv2,file,pvr,,,,,,Y,,,,,,,1,1,
 pyc,file,pyc pyo x-bytecode.python,Y,Y,C,C,C,C,C,C,C,C,C,C,2,12,"binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 pyinstaller,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
-python,file,py pyw,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+python,file,py pyw,Y,,,,,,,,,,,,1,1,
 pythonbytecode,file,pyc pyo,,,,,,Y,,Y,,,,,2,2,
 pythonpickle,file,pickle pkl,C,C,Y,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,imhex,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 pythonpyc27,file,pyc,C,C,Y,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,imhex,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 q3demo,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 qbcl,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
-qbdi,file,qbdi,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+qbdi,file,qbdi,Y,,,,,,,,,,,,1,1,
 qcow2,file,qcow2,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 qoi,file,qoi,Y,Y,C,C,C,C,Y,C,C,C,C,C,3,12,"binja,hexfiend,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 quake2md2,file,md2,C,C,Y,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,imhex,okteta,poke,rehex,synalyze,ultraedit,wireshark"
@@ -910,7 +910,7 @@ spheregridnodesdat,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo
 spirv,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 sporepdr,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 sprmsb,file,,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
-sql,file,sql,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+sql,file,sql,Y,,,,,,,,,,,,1,1,
 sqlite,file,sqlite db,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 sqlite3,file,vnd.sqlite3 sqlite db db3 sqlite3,C,Y,Y,C,C,C,C,C,C,C,C,C,2,12,"010,binja,hexfiend,hexneo,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 squashfs,file,sqsh squashfs,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
@@ -990,7 +990,7 @@ uefite,file,efi te,C,C,Y,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,imhex
 uefunifiedemulatorformat,file,,,,,,,Y,,,,,,,1,1,
 uf2,file,id microformats+json uf2,Y,Y,Y,C,C,C,C,C,C,C,C,Y,4,12,"binja,hexneo,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 uimage,file,bin img scr trx bix uimg,Y,C,Y,C,C,Y,C,C,C,C,C,C,3,12,"binja,hexfiend,hexneo,imhex,okteta,poke,rehex,ultraedit,wireshark"
-ulp,file,ulp,Y,C,C,Y,C,C,C,C,C,C,C,C,2,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit"
+ulp,file,ulp,Y,,,Y,,,,,,,,,2,2,
 umse,file,umse,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 unif,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 uniflex,file,img dsk,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
@@ -1011,7 +1011,7 @@ utils,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,oktet
 utmp,file,utmp wtmp,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 uuid,file,,,,,,Y,,,,,,,,1,1,
 valvevpk,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
-vb,file,vb vbs,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+vb,file,vb vbs,Y,,,,,,,,,,,,1,1,
 vbmeta,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 vdf,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 vdi,file,vdi,Y,C,Y,C,C,C,C,C,C,C,C,C,2,12,"binja,hexfiend,hexneo,imhex,okteta,poke,rehex,synalyze,ultraedit,wireshark"
@@ -1076,10 +1076,10 @@ xgspak,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okte
 xgstexture,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 xilinxbit,file,,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 xilinxbootgen,file,x-xilinx-boot-zynqmp,C,Y,C,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
-xml,file,xml xsl xslt,Y,C,C,Y,C,C,C,C,C,C,C,C,2,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit"
+xml,file,xml xsl xslt,Y,,,Y,,,,,,,,,2,2,
 xtensaarchitecturesupportandesp8266loader,file,,,,,,,,,Y,,,,,1,1,
 xwd,file,xwd,C,C,Y,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,imhex,okteta,poke,rehex,synalyze,ultraedit,wireshark"
-yara,file,yr yar yara,Y,C,C,C,C,C,C,C,C,C,C,C,1,12,"binja,hexfiend,hexneo,imhex,kaitai,okteta,poke,rehex,synalyze,ultraedit,wireshark"
+yara,file,yr yar yara,Y,,,,,,,,,,,,1,1,
 yarascan,file,,,,,,,,,Y,,,,,1,1,
 zchunk,file,zck zhr,C,C,Y,C,C,C,C,C,C,C,C,C,1,12,"010,binja,hexfiend,hexneo,imhex,okteta,poke,rehex,synalyze,ultraedit,wireshark"
 zeldasolarusdxsavedgames,file,dat,,,,,,Y,,,,,,,1,1,

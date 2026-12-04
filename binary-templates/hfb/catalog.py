@@ -84,14 +84,28 @@ def _exts(raw) -> List[str]:
     return out
 
 
-def scan(bt_dir="/tmp/bt010", hexpat_dir="/tmp/ImHex-Patterns/patterns",
-         ksy_dir="/tmp/kaitai_struct_formats", ws_dir="/tmp/ws/epan/dissectors",
-         wiretap_dir="/tmp/ws/wiretap", grammars_dir="/tmp/Grammars",
-         hexfiend_dir="/tmp/HexFiend/templates", okteta_dir="/tmp/okteta",
-         poke_dir="/tmp/poke/pickles", rehex_dir="/tmp/rehex/plugins",
-         binja_dir="/tmp/binaryninja-api",
-         binja_index="/tmp/Community-Plugins/plugins.json",
-         hexneo_lib="/tmp/hexneo-lib") -> Dict[str, Format]:
+def corpus(env, default):
+    """Corpus location, overridable with an ``HFB_*`` environment variable."""
+    return os.environ.get(env, default)
+
+
+def scan(bt_dir=None, hexpat_dir=None, ksy_dir=None, ws_dir=None,
+         wiretap_dir=None, grammars_dir=None, hexfiend_dir=None, okteta_dir=None,
+         poke_dir=None, rehex_dir=None, binja_dir=None, binja_index=None,
+         hexneo_lib=None) -> Dict[str, Format]:
+    bt_dir = bt_dir or corpus("HFB_BT_DIR", "/tmp/bt010")
+    hexpat_dir = hexpat_dir or corpus("HFB_HEXPAT_DIR", "/tmp/ImHex-Patterns/patterns")
+    ksy_dir = ksy_dir or corpus("HFB_KSY_DIR", "/tmp/kaitai_struct_formats")
+    ws_dir = ws_dir or corpus("HFB_WIRESHARK_DIR", "/tmp/ws/epan/dissectors")
+    wiretap_dir = wiretap_dir or corpus("HFB_WIRETAP_DIR", "/tmp/ws/wiretap")
+    grammars_dir = grammars_dir or corpus("HFB_GRAMMARS_DIR", "/tmp/Grammars")
+    hexfiend_dir = hexfiend_dir or corpus("HFB_HEXFIEND_DIR", "/tmp/HexFiend/templates")
+    okteta_dir = okteta_dir or corpus("HFB_OKTETA_DIR", "/tmp/okteta")
+    poke_dir = poke_dir or corpus("HFB_POKE_DIR", "/tmp/poke/pickles")
+    rehex_dir = rehex_dir or corpus("HFB_REHEX_DIR", "/tmp/rehex/plugins")
+    binja_dir = binja_dir or corpus("HFB_BINJA_DIR", "/tmp/binaryninja-api")
+    binja_index = binja_index or corpus("HFB_BINJA_INDEX", "/tmp/Community-Plugins/plugins.json")
+    hexneo_lib = hexneo_lib or corpus("HFB_HEXNEO_DIR", "/tmp/hexneo-lib")
     fmts: Dict[str, Format] = {}
 
     def add(key, name, tool, src, ext=None, cat="file"):

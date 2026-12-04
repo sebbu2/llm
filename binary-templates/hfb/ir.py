@@ -126,6 +126,10 @@ class Schema:
     root: Optional[str] = None
     source_lang: str = ""
     warnings: List[str] = field(default_factory=list)
+    # 010 Editor function table: name -> {"params": [(type, name)],
+    # "body": source text}.  Calls are inlined at parse time, so functions
+    # that place fields are not lost; nothing here is emitted downstream.
+    funcs: Dict[str, Any] = field(default_factory=dict)
 
     def struct(self, name: str) -> Optional[Struct]:
         return self.types.get(name)
