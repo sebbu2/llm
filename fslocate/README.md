@@ -6,13 +6,20 @@ merged and atomically rewritten, so volumes that are offline keep their entries.
 
 | Filesystem | Method |
 |---|---|
-| NTFS | raw `$MFT` parse (data runs, fixups, `$FILE_NAME`, hard links) |
-| FAT12/16/32, exFAT | raw FAT + directory clusters (LFN supported) |
-| ext2/3/4 | raw superblock/inode table, extents + block maps, htree dirs (no meta_bg; inline_data partial) |
-| Btrfs | raw superblock/chunk tree/root tree, every subvolume (single device; SINGLE/DUP/RAID1 profiles; no RAID0/10/5/6) |
-| XFS v4/v5 | raw AG inodes; shortform, block, leaf/node and btree-mapped directories (log not replayed) |
-| HFS+ / HFSX / HFS | raw catalog B-tree (incl. HFS+ inside an HFS wrapper; MacRoman names for classic HFS); journal not replayed, names kept in on-disk NFD |
-| anything else (APFS, ext4, UFS, ZFS...) | `--auto` falls back to a plain `readdir` walk (POSIX only) |
+| NTFS | raw `$MFT` parse: data runs, fixups, `$FILE_NAME`, hard links, names kept in extension records (`$ATTRIBUTE_LIST`), fragmented `$MFT`, `$MFTMirr` fallback |
+| FAT12/16/32 | raw FAT + directory clusters, long names, CP437 short names |
+| exFAT | raw FAT / contiguous directories, entry-set checksums verified |
+| ext2/3/4 | superblock/inode table, extents + block maps, htree dirs, `meta_bg`; inline_data directories that spill into xattrs are not followed (warned) |
+| Btrfs | chunk tree/root tree, every subvolume (single device; SINGLE/DUP/RAID1 profiles; no RAID0/10/5/6) |
+| XFS v4/v5 | AG inodes; shortform, block, leaf/node, btree-mapped directories; `NREXT64`, `bigtime` |
+| HFS+ / HFSX / HFS | raw catalog B-tree, HFS+ in an HFS wrapper, MacRoman for classic HFS; HFS+ names normalized to NFC; journal not replayed |
+| APFS | container superblock (newest checkpoint), object maps, volume B-trees; one directory per volume if several; encrypted volumes are skipped; snapshots ignored |
+| anything else | `-a -t` falls back to a plain `readdir` walk on POSIX |
+
+Not supported: ZFS, ReFS and Storage Spaces (see below). WinFS never shipped as an on-disk format (it was a store layered over NTFS), so there is nothing to read.
+
+`-D DEV[:MNT]` scans a whole disk or disk image: MBR (with logical partitions), GPT (512/4096-byte sectors) and Apple Partition Map are
+read, and each partition with a supported filesystem is stored under `MNT/<partition name>` (nested tables one level deep).
 
 Locate database formats, **all readable and writable** (`-f` picks the output, the input is detected automatically):
 

@@ -145,14 +145,12 @@ static void cb_cat(void *c, const uint8_t *rec, unsigned len) {
     if (ct->classic) macroman_to_utf8(name, nl, u8);
     else {
         if (isdir && nl >= 4 && !h16(name) && !h16(name + 2)) { free(u8); return; }          /* "\0\0\0\0HFS+ Private Data" */
-        uint8_t *le = xmalloc((size_t)nl * 2);
-        for (unsigned i = 0; i < nl; i++) {
-            uint8_t hi = name[2 * i], lo = name[2 * i + 1];
-            if (!hi && lo == '/') lo = ':';
-            le[2 * i] = lo; le[2 * i + 1] = hi;
-        }
-        utf16le_to_utf8(le, nl, u8);
-        free(le);
+        uint16_t *u16 = xmalloc((size_t)nl * 2 + 2);
+        for (unsigned i = 0; i < nl; i++) u16[i] = h16(name + 2 * i);
+        free(u8);
+        u8 = xmalloc((size_t)nl * 4 + 1);
+        nfc_utf16_to_utf8(u16, nl, u8);                       /* HFS+ stores NFD; paths are searched as NFC */
+        free(u16);
         if (isdir && !strncmp(u8, ".HFS+ Private Directory Data", 28)) { free(u8); return; }
     }
     uint32_t id = scan_add(ct->s, u8, parent, N_USED | (isdir ? N_DIR : 0), isdir ? mt : 0);

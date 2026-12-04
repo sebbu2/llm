@@ -2,17 +2,25 @@
 #include <ctype.h>
 #include <errno.h>
 
-typedef struct { char *dev; char *mount; int walk_ok; } src_t;   /* walk_ok: eligible for -t fallback */
+typedef struct { char *dev; char *mount; int walk_ok; int disk; } src_t;   /* walk_ok: eligible for -t fallback; disk: whole disk with a partition table */
 static src_t *srcs;
 static size_t nsrc;
 static int g_fallback;
 
+static void add_src(const char *dev, const char *mount, int walk_ok);
+static void add_disk(const char *dev, const char *mount);
 static void add_src(const char *dev, const char *mount, int walk_ok) {
     srcs = xrealloc(srcs, (nsrc + 1) * sizeof *srcs);
     srcs[nsrc].dev = dev ? xstrdup(dev) : NULL;
     srcs[nsrc].mount = path_norm(mount);
     srcs[nsrc].walk_ok = walk_ok;
+    srcs[nsrc].disk = 0;
     nsrc++;
+}
+
+static void add_disk(const char *dev, const char *mount) {
+    add_src(dev, mount, 0);
+    srcs[nsrc - 1].disk = 1;
 }
 
 static void usage(FILE *o) {
@@ -28,6 +36,8 @@ static void usage(FILE *o) {
 "\n"
 "Sources (read-only; NTFS, FAT/exFAT, ext2/3/4, Btrfs, XFS, HFS/HFS+ are parsed directly):\n"
 "  -d, --device DEV[:MNT]  /dev/sdb1:/mnt/usb   disk.img:/img   C:   (MNT = path stored in the db)\n"
+"  -D, --disk DEV[:MNT]    a whole disk or disk image: every partition (MBR, GPT, Apple map) with a\n"
+"                          supported filesystem is scanned as MNT/<partition name> (MNT defaults to /)\n"
 "  -a, --auto              all mounted local volumes (raw parsing only)\n"
 "  -t, --walk-fallback     volumes of -a, and /dev nodes of -d, that have an unknown filesystem or\n"
 "                          cannot be opened (e.g. insufficient rights) fall back to a tree walk\n"
@@ -69,7 +79,62 @@ static void print_cb(const char *p, void *ud) {
 }
 
 /* ---- scanning ---- */
+static int (*const backends[])(blk_t *, scan_t *) = { ntfs_scan, fat_scan, ext_scan, btrfs_scan, xfs_scan, hfs_scan, apfs_scan };
+
+/* 0 = scanned, 1 = no known filesystem, -1 = error */
+static int try_backends(blk_t *b, scan_t *s) {
+    int rc = 1;
+    for (size_t k = 0; k < sizeof backends / sizeof *backends; k++) {
+        rc = backends[k](b, s);
+        if (rc != 1) break;
+        scan_clear(s);
+    }
+    return rc;
+}
+
+/* a whole disk: every partition with a recognizable filesystem becomes MOUNT/<name>;
+ * a partition holding another partition table (nested images) is searched one level deeper */
+static size_t scan_parts(blk_t *b, const char *dev, const char *mount, db_t *out, int depth) {
+    part_t *parts; size_t np;
+    if (parts_enum(b, &parts, &np)) return 0;
+    size_t found = 0;
+    for (size_t i = 0; i < np; i++) {
+        blk_t *sub = blk_sub(b, parts[i].start, parts[i].size);
+        scan_t s; memset(&s, 0, sizeof s);
+        char *mnt = path_join(mount, parts[i].name);
+        int r = try_backends(sub, &s);
+        VLOG("  [depth %d] partition %s start=%llu size=%llu -> %d\n", depth, mnt, (unsigned long long)parts[i].start, (unsigned long long)parts[i].size, r);
+        if (r == 0) {
+            VLOG("  partition %s at %llu: %zu records\n", mnt, (unsigned long long)parts[i].start, s.cnt);
+            scan_emit(&s, mnt, out);
+            db_add_mount(out, mnt);
+            found++;
+        } else if (r < 0) fsl_warn("%s partition %s: could not be read", dev, mnt);
+        else if (depth < 2) found += scan_parts(sub, dev, mnt, out, depth + 1);
+        free(mnt);
+        scan_clear(&s);
+        blk_close(sub);
+    }
+    free(parts);
+    return found;
+}
+
+static int scan_disk(const src_t *sr, db_t *out) {
+    blk_t *b = blk_open(sr->dev);
+    if (!b) { fsl_warn("cannot open %s (root/Administrator needed for raw devices)", sr->dev); return -1; }
+    part_t *parts; size_t np;
+    int rc = parts_enum(b, &parts, &np);
+    free(parts);
+    if (rc) { fsl_warn("%s: no partition table found (use -d for a single volume)", sr->dev); blk_close(b); return rc < 0 ? -1 : 1; }
+    size_t found = scan_parts(b, sr->dev, sr->mount, out, 0);
+    blk_close(b);
+    if (!found) { fsl_warn("%s: no partition with a supported filesystem", sr->dev); return 1; }
+    db_add_mount(out, sr->mount);
+    return 0;
+}
+
 static int scan_one(const src_t *sr, db_t *out) {
+    if (sr->disk) return scan_disk(sr, out);
     scan_t s;
     memset(&s, 0, sizeof s);
     int rc = 1;
@@ -81,12 +146,7 @@ static int scan_one(const src_t *sr, db_t *out) {
                      can_walk ? "" : sr->walk_ok ? "; use -t to fall back to a tree walk" : "");
             rc = -1;
         } else {
-            static int (*const backends[])(blk_t *, scan_t *) = { ntfs_scan, fat_scan, ext_scan, btrfs_scan, xfs_scan, hfs_scan };
-            for (size_t k = 0; k < sizeof backends / sizeof *backends; k++) {
-                rc = backends[k](b, &s);
-                if (rc != 1) break;
-                scan_clear(&s);
-            }
+            rc = try_backends(b, &s);
             blk_close(b);
         }
     }
@@ -107,7 +167,7 @@ static int scan_one(const src_t *sr, db_t *out) {
     return rc;
 }
 
-static void add_device_arg(const char *arg) {
+static void add_device_arg(const char *arg, int disk) {
     char *a = xstrdup(arg), *mnt = NULL;
     char *c = strrchr(a, ':');
     if (c && c - a > 1 && (c[1] == '/' || c[1] == '\\')) { *c = 0; mnt = c + 1; }
@@ -120,6 +180,7 @@ static void add_device_arg(const char *arg) {
     }
 #endif
     char *dev = raw_dev_path(a);
+    if (disk) { add_disk(dev, mnt ? mnt : "/"); free(dev); free(a); return; }
     if (!mnt) {
         vol_t *v; size_t n;
         vols_enum(&v, &n);
@@ -209,7 +270,8 @@ int main(int argc, char **argv) {
         else if (IS("-n", "--fresh")) fresh = 1;
         else if (IS("-a", "--auto")) autoscan = 1;
         else if (IS("-t", "--walk-fallback")) g_fallback = 1;
-        else if (IS("-d", "--device")) add_device_arg(ARG());
+        else if (IS("-d", "--device")) add_device_arg(ARG(), 0);
+        else if (IS("-D", "--disk")) add_device_arg(ARG(), 1);
         else if (IS("-w", "--walk")) { const char *d = ARG(); add_src(NULL, d, 1); }
         else if (IS("-x", "--exclude")) { excl = xrealloc(excl, (nexcl + 1) * sizeof *excl); excl[nexcl++] = path_norm(ARG()); }
         else if (!strcmp(a, "--visibility")) vis = 1;

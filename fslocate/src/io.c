@@ -20,6 +20,8 @@
 #endif
 
 struct blk {
+    struct blk *parent;             /* sub-view of a parent device (partition) */
+    uint64_t soff;
 #ifdef _WIN32
     HANDLE h;
 #else
@@ -71,6 +73,7 @@ blk_t *blk_open(const char *path) {
 }
 
 void blk_set_chunk(blk_t *b, size_t bytes) {
+    if (b->parent) { blk_set_chunk(b->parent, bytes); return; }
     if (bytes < 4096) bytes = 4096;
     free(b->cache); b->cache = NULL; b->valid = 0;
     b->chunk = bytes;
@@ -102,6 +105,10 @@ static int raw_read(blk_t *b, uint64_t off, uint8_t *dst, size_t n, size_t *got)
 }
 
 int blk_read(blk_t *b, uint64_t off, void *vdst, size_t n) {
+    if (b->parent) {
+        if (b->size && (off > b->size || n > b->size - off)) return -1;
+        return blk_read(b->parent, b->soff + off, vdst, n);
+    }
     uint8_t *dst = vdst;
     if (!b->cache) b->cache = xmalloc(b->chunk);
     while (n) {
@@ -122,8 +129,15 @@ int blk_read(blk_t *b, uint64_t off, void *vdst, size_t n) {
     return 0;
 }
 
+blk_t *blk_sub(blk_t *parent, uint64_t off, uint64_t size) {
+    blk_t *b = xcalloc(1, sizeof *b);
+    b->parent = parent; b->soff = off; b->size = size;
+    return b;
+}
+
 void blk_close(blk_t *b) {
     if (!b) return;
+    if (b->parent) { free(b); return; }
 #ifdef _WIN32
     CloseHandle(b->h);
 #else

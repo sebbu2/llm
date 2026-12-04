@@ -24,9 +24,9 @@ static int fixup(uint8_t *rec, size_t recsz) {
     return 0;
 }
 
-static int parse_runs(const uint8_t *p, const uint8_t *end, run_t **out, size_t *nr) {
-    uint64_t vcn = 0; int64_t lcn = 0;
-    size_t cap = 0, n = 0; run_t *r = NULL;
+static int parse_runs(const uint8_t *p, const uint8_t *end, uint64_t vcn0, run_t **out, size_t *nr) {
+    uint64_t vcn = vcn0; int64_t lcn = 0;
+    size_t cap = *nr, n = *nr; run_t *r = *out;       /* appends to an existing list */
     while (p < end && *p) {
         unsigned ls = *p & 15, os = *p >> 4;
         p++;
@@ -70,31 +70,56 @@ static int stream_read(blk_t *b, const run_t *r, size_t nr, uint64_t csz, uint64
 }
 
 typedef struct { char name[768]; uint32_t parent; uint8_t ns; int64_t mt; } fname_t;
+typedef struct { uint32_t base, ext; } extref_t;
 
-static void parse_record(scan_t *s, const uint8_t *rec, size_t recsz, uint32_t recno) {
-    uint16_t flags = le16(rec + 0x16);
-    if (!(flags & 1)) return;                         /* not in use */
-    if (le64(rec + 0x20) & 0xFFFFFFFFFFFFull) return; /* extension record */
-    if (recno < 16 && recno != 5) return;             /* NTFS metafiles ($MFT, $Bitmap ...) */
+typedef struct {
+    blk_t *b; uint64_t csz, recsz;
+    extref_t *ext; size_t next, cext;       /* names that live in extension records */
+} ntctx_t;
+
+/* Give record `recno` its name(s). The first non-DOS name becomes the node's own name when it
+ * has none yet; every other distinct non-DOS name is a hard link and gets an extra file node. */
+static void add_names(scan_t *s, uint32_t recno, uint32_t fl, int64_t mt, const fname_t *names, int nn) {
+    if (!nn || recno >= s->cnt) return;
+    int have = s->n[recno].name != NULL;
+    int prim = -1;
+    if (!have) {
+        for (int i = 0; i < nn; i++) if (names[i].ns != 2) { prim = i; break; }
+        if (prim < 0) prim = 0;                          /* DOS-only name: better than nothing */
+        node_t *nd = &s->n[recno];
+        nd->name = xstrdup(names[prim].name);
+        nd->parent = names[prim].parent;
+        nd->flags = fl;
+        if (!nd->mtime) nd->mtime = mt;
+    }
+    for (int i = 0; i < nn; i++) {
+        if (i == prim || names[i].ns == 2) continue;
+        const node_t *nd = &s->n[recno];
+        int dup = nd->name && nd->parent == names[i].parent && !strcmp(nd->name, names[i].name);
+        for (int j = 0; j < i && !dup; j++)
+            if (names[j].ns != 2) dup = names[j].parent == names[i].parent && !strcmp(names[j].name, names[i].name);
+        if (!dup) scan_add(s, names[i].name, names[i].parent, N_USED, mt);
+    }
+}
+
+/* Collect $FILE_NAME attributes of a (base or extension) record. */
+static int collect_names(const uint8_t *rec, size_t recsz, fname_t *names, int max, int64_t *si_mtime) {
     size_t used = le32(rec + 0x18);
     if (used > recsz) used = recsz;
     size_t off = le16(rec + 0x14);
-
-    fname_t names[8];
     int nn = 0;
-    int64_t si_mtime = -1;
     while (off + 24 <= used) {
         uint32_t type = le32(rec + off);
         if (type == 0xFFFFFFFFu) break;
         uint32_t len = le32(rec + off + 4);
         if (len < 24 || off + len > used) break;
-        if (!rec[off + 8]) {                          /* resident */
+        if (!rec[off + 8]) {                              /* resident */
             uint32_t vlen = le32(rec + off + 0x10);
             uint32_t voff = le16(rec + off + 0x14);
             if ((uint64_t)voff + vlen <= len) {
                 const uint8_t *v = rec + off + voff;
-                if (type == 0x10 && vlen >= 0x10) si_mtime = ft2unix(le64(v + 8));
-                else if (type == 0x30 && vlen >= 0x42 && nn < 8) {
+                if (type == 0x10 && vlen >= 0x10 && si_mtime) *si_mtime = ft2unix(le64(v + 8));
+                else if (type == 0x30 && vlen >= 0x42 && nn < max) {
                     unsigned nlen = v[0x40];
                     if (0x42 + nlen * 2 <= vlen && nlen > 0) {
                         fname_t *f = &names[nn++];
@@ -108,31 +133,102 @@ static void parse_record(scan_t *s, const uint8_t *rec, size_t recsz, uint32_t r
         }
         off += len;
     }
-    if (!nn) return;
+    return nn;
+}
 
-    int prim = -1;
-    for (int i = 0; i < nn; i++) if (names[i].ns != 2) { prim = i; break; }
-    if (prim < 0) prim = 0;                           /* DOS-only name: better than nothing */
+static void note_ext(ntctx_t *c, uint32_t base, uint32_t ext) {
+    if (c->next == c->cext) { c->cext = c->cext ? c->cext * 2 : 64; c->ext = xrealloc(c->ext, c->cext * sizeof *c->ext); }
+    c->ext[c->next++] = (extref_t){ base, ext };
+}
 
-    uint32_t fl = N_USED | ((flags & 2) ? N_DIR : 0);
-    if (recno >= s->cnt) return;
-    node_t *nd = &s->n[recno];
-    nd->name = xstrdup(names[prim].name);
-    nd->parent = names[prim].parent;
-    nd->flags = fl;
-    nd->mtime = si_mtime >= 0 ? si_mtime : names[prim].mt;
-    int64_t mt = nd->mtime;
-
-    /* hard links: further non-DOS names in another place become extra file nodes */
-    for (int i = 0; i < nn; i++) {
-        if (i == prim || names[i].ns == 2) continue;
-        int dup = 0;
-        for (int j = 0; j < i && !dup; j++)
-            if (j == prim || names[j].ns != 2)
-                dup = names[j].parent == names[i].parent && !strcmp(names[j].name, names[i].name);
-        if (dup || (names[i].parent == names[prim].parent && !strcmp(names[i].name, names[prim].name))) continue;
-        scan_add(s, names[i].name, names[i].parent, N_USED, mt);
+/* $ATTRIBUTE_LIST: remember which extension records hold more $FILE_NAME attributes. */
+static void scan_attr_list(ntctx_t *c, const uint8_t *rec, size_t recsz, uint32_t recno) {
+    size_t used = le32(rec + 0x18);
+    if (used > recsz) used = recsz;
+    size_t off = le16(rec + 0x14);
+    while (off + 24 <= used) {
+        uint32_t type = le32(rec + off), len = le32(rec + off + 4);
+        if (type == 0xFFFFFFFFu || len < 24 || off + len > used) break;
+        if (type == 0x20) {
+            uint8_t *list = NULL; size_t llen = 0;
+            if (!rec[off + 8]) {                          /* resident list */
+                uint32_t vlen = le32(rec + off + 0x10), voff = le16(rec + off + 0x14);
+                if ((uint64_t)voff + vlen <= len) { list = xmalloc(vlen ? vlen : 1); memcpy(list, rec + off + voff, vlen); llen = vlen; }
+            } else {                                      /* non-resident: read it through its own runs */
+                run_t *runs = NULL; size_t nr = 0;
+                uint64_t real = le64(rec + off + 0x30);
+                uint32_t ro = le16(rec + off + 0x20);
+                if (ro < len && real && real < (64u << 20) && parse_runs(rec + off + ro, rec + off + len, 0, &runs, &nr) == 0) {
+                    list = xmalloc((size_t)real);
+                    size_t hint = 0;
+                    if (stream_read(c->b, runs, nr, c->csz, 0, list, (size_t)real, &hint) == 0) llen = (size_t)real;
+                    else { free(list); list = NULL; }
+                }
+                free(runs);
+            }
+            for (size_t p = 0; list && p + 26 <= llen;) {
+                uint32_t etype = le32(list + p);
+                unsigned elen = le16(list + p + 4);
+                if (elen < 26) break;
+                uint32_t ref = (uint32_t)(le64(list + p + 16) & 0xFFFFFFFFFFFFull);
+                if (etype == 0x30 && ref != recno) note_ext(c, recno, ref);
+                p += elen;
+            }
+            free(list);
+        }
+        off += len;
     }
+}
+
+static void parse_record(ntctx_t *c, scan_t *s, const uint8_t *rec, size_t recsz, uint32_t recno) {
+    uint16_t flags = le16(rec + 0x16);
+    if (!(flags & 1)) return;                         /* not in use */
+    if (le64(rec + 0x20) & 0xFFFFFFFFFFFFull) return; /* extension record: handled through its base */
+    if (recno < 16 && recno != 5) return;             /* NTFS metafiles ($MFT, $Bitmap ...) */
+    if (recno >= s->cnt) return;
+
+    fname_t names[8];
+    int64_t si_mtime = -1;
+    int nn = collect_names(rec, recsz, names, 8, &si_mtime);
+    size_t before = c->next;
+    scan_attr_list(c, rec, recsz, recno);
+    uint32_t fl = N_USED | ((flags & 2) ? N_DIR : 0);
+    node_t *nd = &s->n[recno];
+    if (si_mtime >= 0) nd->mtime = si_mtime;
+    if (nn) {
+        if (!nd->mtime) nd->mtime = names[0].mt;
+        add_names(s, recno, fl, nd->mtime, names, nn);
+    } else if (c->next > before) {
+        nd->flags = fl;                               /* name arrives later from an extension record */
+        nd->parent = 0xFFFFFFFFu;
+    }
+}
+
+static int ext_cmp(const void *a, const void *b) {
+    const extref_t *x = a, *y = b;
+    if (x->ext != y->ext) return x->ext < y->ext ? -1 : 1;
+    return x->base < y->base ? -1 : x->base > y->base;
+}
+
+/* Second pass: names stored in extension records. */
+static void resolve_ext(ntctx_t *c, scan_t *s, const run_t *runs, size_t nruns) {
+    if (!c->next) return;
+    qsort(c->ext, c->next, sizeof *c->ext, ext_cmp);
+    uint8_t *rec = xmalloc(c->recsz);
+    size_t hint = 0;
+    for (size_t i = 0; i < c->next; i++) {
+        if (i && c->ext[i].ext == c->ext[i - 1].ext && c->ext[i].base == c->ext[i - 1].base) continue;
+        if (stream_read(c->b, runs, nruns, c->csz, (uint64_t)c->ext[i].ext * c->recsz, rec, (size_t)c->recsz, &hint)) continue;
+        if (fixup(rec, (size_t)c->recsz)) continue;
+        if (!(le16(rec + 0x16) & 1) || (uint32_t)(le64(rec + 0x20) & 0xFFFFFFFFFFFFull) != c->ext[i].base) continue;
+        fname_t names[16];
+        int nn = collect_names(rec, (size_t)c->recsz, names, 16, NULL);
+        uint32_t base = c->ext[i].base;
+        if (base >= s->cnt || !nn) continue;
+        uint32_t fl = s->n[base].flags ? s->n[base].flags : N_USED;
+        add_names(s, base, fl, s->n[base].mtime ? s->n[base].mtime : names[0].mt, names, nn);
+    }
+    free(rec);
 }
 
 int ntfs_scan(blk_t *b, scan_t *s) {
@@ -153,24 +249,64 @@ int ntfs_scan(blk_t *b, scan_t *s) {
     blk_set_chunk(b, 1u << 20);
     uint8_t *rec = xmalloc(recsz);
     if (blk_read(b, mft_off, rec, recsz) || fixup(rec, recsz)) {
-        fsl_warn("NTFS: cannot read $MFT record 0");
-        free(rec); return -1;
+        /* damaged first record: $MFTMirr holds a copy of it */
+        uint64_t mir = le64(bs + 0x38) * csz;
+        if (!mir || blk_read(b, mir, rec, recsz) || fixup(rec, recsz)) {
+            fsl_warn("NTFS: cannot read $MFT record 0 (nor $MFTMirr)");
+            free(rec); return -1;
+        }
+        fsl_warn("NTFS: $MFT record 0 is damaged, using $MFTMirr");
     }
 
-    /* find the unnamed non-resident $DATA of $MFT: where every record lives */
+    /* the unnamed non-resident $DATA of $MFT: where every record lives. A fragmented $MFT continues
+     * in extension records named by its $ATTRIBUTE_LIST. */
     run_t *runs = NULL; size_t nruns = 0; uint64_t dsize = 0;
     size_t off = le16(rec + 0x14), used = le32(rec + 0x18);
     if (used > recsz) used = recsz;
+    uint8_t *alist = NULL; size_t alen = 0;
     while (off + 24 <= used) {
         uint32_t type = le32(rec + off), len = le32(rec + off + 4);
         if (type == 0xFFFFFFFFu || len < 24 || off + len > used) break;
         if (type == 0x80 && rec[off + 8] && rec[off + 9] == 0) {
             uint32_t ro = le16(rec + off + 0x20);
-            dsize = le64(rec + off + 0x30);
-            if (ro < len && parse_runs(rec + off + ro, rec + off + len, &runs, &nruns) == 0) break;
+            if (!dsize) dsize = le64(rec + off + 0x30);
+            if (ro < len) parse_runs(rec + off + ro, rec + off + len, le64(rec + off + 0x10), &runs, &nruns);
+        } else if (type == 0x20 && !rec[off + 8]) {
+            uint32_t vlen = le32(rec + off + 0x10), voff = le16(rec + off + 0x14);
+            if ((uint64_t)voff + vlen <= len) { alist = xmalloc(vlen ? vlen : 1); memcpy(alist, rec + off + voff, vlen); alen = vlen; }
         }
         off += len;
     }
+    if (runs && alist) {
+        uint8_t *er = xmalloc(recsz);
+        size_t hint = 0;
+        uint32_t seen[64]; int nseen = 0;
+        for (size_t p = 0; p + 26 <= alen;) {
+            uint32_t etype = le32(alist + p); unsigned elen = le16(alist + p + 4);
+            if (elen < 26) break;
+            uint32_t ref = (uint32_t)(le64(alist + p + 16) & 0xFFFFFFFFFFFFull);
+            int dup = 0;
+            for (int i = 0; i < nseen; i++) dup |= seen[i] == ref;
+            if (etype == 0x80 && alist[p + 6] == 0 && ref != 0 && !dup && nseen < 64 &&
+                !stream_read(b, runs, nruns, csz, (uint64_t)ref * recsz, er, (size_t)recsz, &hint) && !fixup(er, (size_t)recsz)) {
+                seen[nseen++] = ref;
+                size_t o2 = le16(er + 0x14), u2 = le32(er + 0x18);
+                if (u2 > recsz) u2 = (size_t)recsz;
+                while (o2 + 24 <= u2) {
+                    uint32_t t2 = le32(er + o2), l2 = le32(er + o2 + 4);
+                    if (t2 == 0xFFFFFFFFu || l2 < 24 || o2 + l2 > u2) break;
+                    if (t2 == 0x80 && er[o2 + 8] && er[o2 + 9] == 0) {
+                        uint32_t ro = le16(er + o2 + 0x20);
+                        if (ro < l2) parse_runs(er + o2 + ro, er + o2 + l2, le64(er + o2 + 0x10), &runs, &nruns);
+                    }
+                    o2 += l2;
+                }
+            }
+            p += elen;
+        }
+        free(er);
+    }
+    free(alist);
     free(rec);
     if (!runs || !dsize) { fsl_warn("NTFS: $MFT data runs not found"); free(runs); return -1; }
 
@@ -180,6 +316,8 @@ int ntfs_scan(blk_t *b, scan_t *s) {
     scan_reserve(s, (size_t)nrec);
     s->root = 5;
 
+    ntctx_t ctx; memset(&ctx, 0, sizeof ctx);
+    ctx.b = b; ctx.csz = csz; ctx.recsz = recsz;
     const size_t BATCH = 4096;
     uint8_t *buf = xmalloc(BATCH * recsz);
     size_t hint = 0;
@@ -192,9 +330,11 @@ int ntfs_scan(blk_t *b, scan_t *s) {
         }
         for (size_t i = 0; i < cnt; i++) {
             uint8_t *p = buf + i * recsz;
-            if (fixup(p, recsz) == 0) parse_record(s, p, recsz, (uint32_t)(r + i));
+            if (fixup(p, recsz) == 0) parse_record(&ctx, s, p, recsz, (uint32_t)(r + i));
         }
     }
-    free(buf); free(runs);
+    free(buf);
+    resolve_ext(&ctx, s, runs, nruns);
+    free(ctx.ext); free(runs);
     return 0;
 }

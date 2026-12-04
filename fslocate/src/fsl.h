@@ -40,6 +40,7 @@ size_t  utf16le_to_utf8(const uint8_t *src, size_t nchars, char *dst);
 /* dst must hold 2*n+1 bytes. */
 size_t  latin1_to_utf8(const uint8_t *src, size_t n, char *dst);
 int64_t dos_to_unix(unsigned date, unsigned time);
+size_t  nfc_utf16_to_utf8(const uint16_t *in, size_t n, char *out);   /* nfc.c: NFC, '/' -> ':' */
 
 /* Paths are '/'-separated UTF-8 everywhere ("C:/dir", "/mnt/usb"). */
 char *path_norm(const char *in);                  /* malloc'd */
@@ -56,6 +57,11 @@ void     blk_set_chunk(blk_t *b, size_t bytes);   /* power of two >= 4096 */
 int      blk_read(blk_t *b, uint64_t off, void *dst, size_t n); /* 0 = ok */
 uint64_t blk_size(blk_t *b);                      /* 0 = unknown */
 void     blk_close(blk_t *b);
+blk_t   *blk_sub(blk_t *parent, uint64_t off, uint64_t size);   /* view of a byte range (partition); close it before the parent */
+
+/* parts.c: MBR (incl. logical), GPT and Apple partition maps */
+typedef struct { uint64_t start, size; char name[80]; } part_t;
+int parts_enum(blk_t *b, part_t **out, size_t *n);    /* 0 = a partition table was found */
 
 /* ------------------------------------------------------ scan.c: node tree */
 #define N_USED 1u
@@ -120,6 +126,7 @@ int ext_scan(blk_t *b, scan_t *s);                /* ext2/3/4 */
 int btrfs_scan(blk_t *b, scan_t *s);              /* Btrfs */
 int xfs_scan(blk_t *b, scan_t *s);                /* XFS v4/v5 */
 int hfs_scan(blk_t *b, scan_t *s);                /* HFS / HFS+ / HFSX */
+int apfs_scan(blk_t *b, scan_t *s);               /* APFS (unencrypted volumes) */
 int walk_scan(const char *mount, scan_t *s);      /* fallback: plain readdir (POSIX) */
 
 /* -------------------------------------------------------------------- re.c

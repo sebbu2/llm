@@ -131,7 +131,7 @@ int xfs_scan(blk_t *b, scan_t *s) {
     uint64_t rootino = x64(sb + 56);
     if ((ver != 4 && ver != 5) || x.bs < 512 || x.bs > 65536 || !x.agblocks || !x.agcount ||
         x.inodesize < 256 || x.inodesize > 2048 || x.agblklog > 32 || x.inopblog > 16) return -1;
-    if (x.v5 && (x32(sb + 216) & ~0x3Fu)) fsl_warn("xfs: unknown incompat features, result may be wrong");
+    if (x.v5 && (x32(sb + 216) & ~0x1FFu)) fsl_warn("xfs: unknown incompat features, result may be wrong");
     blk_set_chunk(b, 64 * 1024);
     VLOG("  xfs v%u: block %u B, %u AGs, inode %u B, dir block %u B%s\n", ver, x.bs, x.agcount, x.inodesize, x.dirbs,
          x.ftype ? ", ftype" : "");
@@ -178,8 +178,9 @@ int xfs_scan(blk_t *b, scan_t *s) {
         } else if (fmt == 2 || fmt == 3) {                   /* extents / btree */
             xexts_t l = {0};
             if (fmt == 2) {
-                uint32_t n = x32(ib + 76);
-                for (uint32_t i = 0; i < n && (size_t)(i + 1) * 16 <= fork; i++) ext_push(&l, fp + 16 * (size_t)i);
+                /* NREXT64 inodes keep a 64-bit extent count at offset 24 (di_flags2 bit 4) */
+                uint64_t n = (ver_i >= 3 && (x64(ib + 0x78) & 0x10)) ? x64(ib + 24) : x32(ib + 76);
+                for (uint64_t i = 0; i < n && (size_t)(i + 1) * 16 <= fork; i++) ext_push(&l, fp + 16 * (size_t)i);
             } else if (fork >= 4) {
                 unsigned nrecs = x16(fp + 2), maxr = (unsigned)((fork - 4) / 16);
                 for (unsigned i = 0; i < nrecs && i < maxr; i++) bmbt_walk(&x, x64(fp + 4 + (size_t)maxr * 8 + 8 * i), &l, 0);

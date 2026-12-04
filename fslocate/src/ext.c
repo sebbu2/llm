@@ -90,6 +90,14 @@ static int read_dir_data(ext_t *e, const uint8_t *ino, buf_t *out) {
     return 0;
 }
 
+/* does group g hold a superblock backup? (sparse_super: groups 0, 1 and powers of 3, 5, 7) */
+static int ext_has_super(uint32_t g, int sparse) {
+    if (g <= 1 || !sparse) return 1;
+    if (!(g & 1)) return 0;
+    for (uint32_t b = 3; b <= 7; b += 2) { uint64_t p = b; while (p < g) p *= b; if (p == g) return 1; }
+    return 0;
+}
+
 typedef struct { uint32_t node, ino; } est_t;
 
 int ext_scan(blk_t *b, scan_t *s) {
@@ -98,7 +106,7 @@ int ext_scan(blk_t *b, scan_t *s) {
     if (le16(sb + 0x38) != 0xEF53) return 1;
     uint32_t incompat = le32(sb + 0x60);
     if (incompat & INC_JOURNALDEV) return 1;
-    if (incompat & (INC_COMPRESSION | INC_META_BG)) { fsl_warn("ext: meta_bg/compression not supported"); return -1; }
+    if (incompat & INC_COMPRESSION) { fsl_warn("ext: compression is not supported"); return -1; }
 
     ext_t e; memset(&e, 0, sizeof e);
     e.b = b; e.incompat = incompat;
@@ -120,7 +128,18 @@ int ext_scan(blk_t *b, scan_t *s) {
 
     blk_set_chunk(b, 64 * 1024);
     uint8_t *gd = xmalloc((size_t)e.ngroups * gds);
-    if (blk_read(b, (uint64_t)(first + 1) * e.bs, gd, (size_t)e.ngroups * gds)) { free(gd); return -1; }
+    uint32_t first_meta_bg = le32(sb + 0x104), dpb = e.bs / gds;
+    int sparse = (le32(sb + 0x64) & 1) != 0;
+    int meta_bg = (incompat & INC_META_BG) != 0;
+    uint32_t plain = meta_bg ? (first_meta_bg < e.ngroups ? first_meta_bg : e.ngroups) : e.ngroups;
+    /* groups before first_meta_bg: descriptor table right after the superblock */
+    if (plain && blk_read(b, (uint64_t)(first + 1) * e.bs, gd, (size_t)plain * gds)) { free(gd); return -1; }
+    /* meta_bg: each run of dpb groups keeps its descriptors in its first group (after the superblock copy, if any) */
+    for (uint32_t g = plain; g < e.ngroups; g++) {
+        uint32_t bg = (g / dpb) * dpb;
+        uint64_t blkno = (uint64_t)first + (uint64_t)bg * bpg + (ext_has_super(bg, sparse) ? 1 : 0);
+        if (blk_read(b, blkno * e.bs + (uint64_t)(g % dpb) * gds, gd + (size_t)g * gds, gds)) { free(gd); return -1; }
+    }
     e.itab = xcalloc(e.ngroups, sizeof *e.itab);
     for (uint32_t g = 0; g < e.ngroups; g++) {
         const uint8_t *d = gd + (size_t)g * gds;
