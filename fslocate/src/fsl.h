@@ -127,6 +127,8 @@ int btrfs_scan(blk_t *b, scan_t *s);              /* Btrfs */
 int xfs_scan(blk_t *b, scan_t *s);                /* XFS v4/v5 */
 int hfs_scan(blk_t *b, scan_t *s);                /* HFS / HFS+ / HFSX */
 int apfs_scan(blk_t *b, scan_t *s);               /* APFS (unencrypted volumes) */
+int zfs_scan(blk_t *b, scan_t *s);                /* ZFS pool made of one device */
+int zfs_scan_devs(blk_t **devs, size_t n, scan_t *s);   /* ZFS pool made of several devices (mirror, raidz, stripes) */
 int walk_scan(const char *mount, scan_t *s);      /* fallback: plain readdir (POSIX) */
 
 /* -------------------------------------------------------------------- re.c

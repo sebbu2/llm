@@ -14,9 +14,10 @@ merged and atomically rewritten, so volumes that are offline keep their entries.
 | XFS v4/v5 | AG inodes; shortform, block, leaf/node, btree-mapped directories; `NREXT64`, `bigtime` |
 | HFS+ / HFSX / HFS | raw catalog B-tree, HFS+ in an HFS wrapper, MacRoman for classic HFS; HFS+ names normalized to NFC; journal not replayed |
 | APFS | container superblock (newest checkpoint), object maps, volume B-trees; one directory per volume if several; encrypted volumes are skipped; snapshots ignored |
+| ZFS | vdev labels, newest uberblock, MOS, dataset tree, ZPL directories (micro and fat ZAPs); single-disk, mirror and RAIDZ1-3 vdevs (all members must be given: `-d dev1,dev2,...:MNT`, any order); child datasets mount over their parent's directory; lz4/lzjb/zle/uncompressed metadata and embedded blocks; no big-endian pools, encryption, gang blocks, gzip/zstd metadata or snapshots |
 | anything else | `-a -t` falls back to a plain `readdir` walk on POSIX |
 
-Not supported: ZFS, ReFS and Storage Spaces (see below). WinFS never shipped as an on-disk format (it was a store layered over NTFS), so there is nothing to read.
+Not supported: ReFS and Storage Spaces (no test images available yet). WinFS never shipped as an on-disk format (it was a store layered over NTFS), so there is nothing to read.
 
 `-D DEV[:MNT]` scans a whole disk or disk image: MBR (with logical partitions), GPT (512/4096-byte sectors) and Apple Partition Map are
 read, and each partition with a supported filesystem is stored under `MNT/<partition name>` (nested tables one level deep).

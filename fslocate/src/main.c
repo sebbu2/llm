@@ -2,7 +2,7 @@
 #include <ctype.h>
 #include <errno.h>
 
-typedef struct { char *dev; char *mount; int walk_ok; int disk; } src_t;   /* walk_ok: eligible for -t fallback; disk: whole disk with a partition table */
+typedef struct { char *dev; char **devs; size_t ndevs; char *mount; int walk_ok; int disk; } src_t;   /* walk_ok: eligible for -t fallback; disk: whole disk with a partition table */
 static src_t *srcs;
 static size_t nsrc;
 static int g_fallback;
@@ -15,6 +15,7 @@ static void add_src(const char *dev, const char *mount, int walk_ok) {
     srcs[nsrc].mount = path_norm(mount);
     srcs[nsrc].walk_ok = walk_ok;
     srcs[nsrc].disk = 0;
+    srcs[nsrc].devs = NULL; srcs[nsrc].ndevs = 0;
     nsrc++;
 }
 
@@ -36,6 +37,7 @@ static void usage(FILE *o) {
 "\n"
 "Sources (read-only; NTFS, FAT/exFAT, ext2/3/4, Btrfs, XFS, HFS/HFS+ are parsed directly):\n"
 "  -d, --device DEV[:MNT]  /dev/sdb1:/mnt/usb   disk.img:/img   C:   (MNT = path stored in the db)\n"
+"                          Several devices of one pool (ZFS mirror/raidz): -d dev1,dev2,dev3:MNT\n"
 "  -D, --disk DEV[:MNT]    a whole disk or disk image: every partition (MBR, GPT, Apple map) with a\n"
 "                          supported filesystem is scanned as MNT/<partition name> (MNT defaults to /)\n"
 "  -a, --auto              all mounted local volumes (raw parsing only)\n"
@@ -79,7 +81,7 @@ static void print_cb(const char *p, void *ud) {
 }
 
 /* ---- scanning ---- */
-static int (*const backends[])(blk_t *, scan_t *) = { ntfs_scan, fat_scan, ext_scan, btrfs_scan, xfs_scan, hfs_scan, apfs_scan };
+static int (*const backends[])(blk_t *, scan_t *) = { ntfs_scan, fat_scan, ext_scan, btrfs_scan, xfs_scan, hfs_scan, apfs_scan, zfs_scan };
 
 /* 0 = scanned, 1 = no known filesystem, -1 = error */
 static int try_backends(blk_t *b, scan_t *s) {
@@ -133,7 +135,28 @@ static int scan_disk(const src_t *sr, db_t *out) {
     return 0;
 }
 
+/* a pool/volume spread over several devices: -d dev1,dev2,...:MOUNT */
+static int scan_multi(const src_t *sr, db_t *out) {
+    blk_t **b = xcalloc(sr->ndevs, sizeof *b);
+    int rc = 0;
+    for (size_t i = 0; i < sr->ndevs && !rc; i++) {
+        b[i] = blk_open(sr->devs[i]);
+        if (!b[i]) { fsl_warn("cannot open %s", sr->devs[i]); rc = -1; }
+    }
+    scan_t s; memset(&s, 0, sizeof s);
+    if (!rc) {
+        rc = zfs_scan_devs(b, sr->ndevs, &s);
+        if (rc == 1) fsl_warn("%s ...: not a multi-device pool this tool understands (ZFS only)", sr->devs[0]);
+    }
+    if (rc == 0) { scan_emit(&s, sr->mount, out); db_add_mount(out, sr->mount); }
+    scan_clear(&s);
+    for (size_t i = 0; i < sr->ndevs; i++) if (b[i]) blk_close(b[i]);
+    free(b);
+    return rc;
+}
+
 static int scan_one(const src_t *sr, db_t *out) {
+    if (sr->ndevs > 1) return scan_multi(sr, out);
     if (sr->disk) return scan_disk(sr, out);
     scan_t s;
     memset(&s, 0, sizeof s);
@@ -179,6 +202,17 @@ static void add_device_arg(const char *arg, int disk) {
         return;
     }
 #endif
+    if (!disk && strchr(a, ',')) {                      /* dev1,dev2,...: several devices of one pool */
+        if (!mnt) die("a device list needs an explicit mount point: DEV1,DEV2:MOUNTPOINT");
+        add_src(NULL, mnt, 0);
+        src_t *sr = &srcs[nsrc - 1];
+        for (char *tok = strtok(a, ","); tok; tok = strtok(NULL, ",")) {
+            sr->devs = xrealloc(sr->devs, (sr->ndevs + 1) * sizeof *sr->devs);
+            sr->devs[sr->ndevs++] = raw_dev_path(tok);
+        }
+        sr->dev = sr->devs[0];
+        return;
+    }
     char *dev = raw_dev_path(a);
     if (disk) { add_disk(dev, mnt ? mnt : "/"); free(dev); free(a); return; }
     if (!mnt) {
