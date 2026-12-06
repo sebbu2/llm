@@ -18,4 +18,5 @@ obj/
 __pycache__/
 list-*/*.csv
 list-*/*.json
+*.egg-info/
 
