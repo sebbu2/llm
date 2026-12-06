@@ -2,7 +2,7 @@
 from PyInstaller.utils.hooks import collect_all
 
 datas, binaries, hiddenimports = [], [], []
-for pkg in ("certifi", "cryptography", "msal", "gnupg", "keyring"):
+for pkg in ("certifi", "cryptography", "msal", "gnupg", "keyring", "prompt_toolkit", "imapclient", "jmap_engine", "pythonbird"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b

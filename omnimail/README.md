@@ -1,11 +1,9 @@
-# 1. Install package and PyInstaller
-pip install . pyinstaller
+# Interactive prompts during connection (uses external modules by default)
+omnimail.exe fetch
 
-# 2. Compile into dist/omnimail.exe
-pyinstaller omnimail.spec
+# Interactive REPL mode
+omnimail.exe repl
 
-# 3. Example invocations
-omnimail.exe fetch --protocol imap4 --host imap.gmail.com -u user@gmail.com --auth-method oauth2_browser --interactive browser
-omnimail.exe fetch --protocol imap4 --host outlook.office365.com -u user@corp.com --auth-method push_number --client-id <APP_ID>
-omnimail.exe tb-apply --host imap.example.com -u user@example.com --folder INBOX --recursive
-omnimail.exe sieve-server --mode background --backend-host imap.example.com --smtp-host smtp.example.com -u user@example.com
+# Force built-in implementations across CLI or REPL
+omnimail.exe --bundled-impl repl
+omnimail.exe --bundled-impl fetch --protocol imap4 --host imap.example.com -u user@example.com
