@@ -41,13 +41,24 @@ def common_connection_options(f):
     return f
 
 
-def build_runtime_context(protocol: str | None, host: str | None, port: int | None, bundled_impl: bool, kwargs: dict) -> RuntimeContext:
+def build_runtime_context(
+    protocol: str | None,
+    host: str | None,
+    port: int | None,
+    bundled_impl: bool,
+    kwargs: dict,
+    starttls: bool = False,
+) -> RuntimeContext:
+    security_mode = kwargs.get("security_mode")
+    if not security_mode and starttls:
+        security_mode = "starttls"
+
     ctx = RuntimeContext(
         bundled_impl=bundled_impl,
         protocol=protocol,
         host=host,
         port=port,
-        security_mode=kwargs.get("security_mode"),
+        security_mode=security_mode,
         username=kwargs.get("username"),
         auth_method=kwargs.get("auth_method"),
         interactive_mode=kwargs.get("interactive"),
@@ -95,7 +106,7 @@ def repl_cmd(ctx, protocol, host, port, **kwargs):
 @click.pass_context
 def fetch_cmd(ctx, protocol, host, port, starttls, folder, decrypt_gpg, gnupg_home, **kwargs):
     """Fetch messages and list server extensions."""
-    rt = build_runtime_context(protocol, host, port, ctx.obj["bundled_impl"], kwargs, starttls=starttls, use_ssl=not starttls)
+    rt = build_runtime_context(protocol, host, port, ctx.obj["bundled_impl"], kwargs, starttls=starttls)
     client = connect_backend(rt)
     crypto = CryptoEngine(gnupg_home=gnupg_home) if decrypt_gpg else None
     if crypto:
@@ -117,8 +128,8 @@ def fetch_cmd(ctx, protocol, host, port, starttls, folder, decrypt_gpg, gnupg_ho
             client.close()
         else:
             client.select_folder(folder)
-            uids = client.uid_search("ALL")[:10]
-            fetched = client.uid_fetch(uids, ["RFC822"])
+            uids = client.search("ALL")[:10]
+            fetched = client.fetch(uids, ["RFC822"]) if uids else {}
             for uid in uids:
                 raw = fetched[uid][b"RFC822"]
                 text = crypto.gpg_decrypt(raw.decode(errors="replace")) if crypto else raw[:200].decode(errors="replace")
@@ -232,8 +243,8 @@ def tb_apply_cmd(ctx, profile, rules_file, host, port, folder, recursive, **kwar
             folders_to_scan = [name for _, _, name in imap.list_folders() if name == folder or name.startswith(f"{folder}/")]
         for target_folder in folders_to_scan:
             imap.select_folder(target_folder)
-            uids = imap.uid_search("ALL")
-            fetched = imap.uid_fetch(uids, ["RFC822"]) if uids else {}
+            uids = imap.search("ALL")
+            fetched = imap.fetch(uids, ["RFC822"]) if uids else {}
             for uid in uids:
                 raw = fetched[uid][b"RFC822"]
                 for rule in rules:

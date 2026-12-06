@@ -259,8 +259,14 @@ class OmniMailREPL:
         if hasattr(c, "search_uids"):
             uids = c.search_uids(self.selected_folder, "ALL")[-limit:]
             click.echo(f"UIDs in {self.selected_folder}: {uids}")
+        # In _cmd_list:
         elif hasattr(c, "uid_search"):
+            c.select_folder(self.selected_folder)
             uids = c.uid_search("ALL")[-limit:]
+            click.echo(f"UIDs in {self.selected_folder}: {uids}")
+        elif hasattr(c, "search") and hasattr(c, "select_folder"):
+            c.select_folder(self.selected_folder)
+            uids = c.search("ALL")[-limit:]
             click.echo(f"UIDs in {self.selected_folder}: {uids}")
         elif hasattr(c, "list_messages"):
             click.echo(c.list_messages()[:limit])
@@ -277,6 +283,10 @@ class OmniMailREPL:
             raw = c.fetch_raw(self.selected_folder, msg_id)
         elif hasattr(c, "uid_fetch"):
             fetched = c.uid_fetch([int(msg_id)], ["RFC822"])
+            raw = fetched[int(msg_id)][b"RFC822"]
+        elif hasattr(c, "fetch") and hasattr(c, "select_folder"):
+            c.select_folder(self.selected_folder)
+            fetched = c.fetch([int(msg_id)], ["RFC822"])
             raw = fetched[int(msg_id)][b"RFC822"]
         elif hasattr(c, "fetch_message"):
             raw = c.fetch_message(int(msg_id))
