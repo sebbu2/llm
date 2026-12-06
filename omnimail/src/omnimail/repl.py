@@ -43,12 +43,23 @@ class OmniMailREPL:
                     if args and args[0] in ("bundled", "external"):
                         self.ctx.bundled_impl = args[0] == "bundled"
                     click.echo(f"Implementation mode: {'bundled (--bundled-impl)' if self.ctx.bundled_impl else 'external libraries (default)'}")
+                elif cmd == "security":
+                    if args and args[0].lower() in ("plaintext", "tls", "starttls"):
+                        self.ctx.security_mode = args[0].lower()
+                        self.ctx.port = None
+                        self.ctx.client = None
+                    click.echo(f"Security mode: {self.ctx.security_mode or 'unselected (tls default)'}")
                 elif cmd == "connect":
                     self.ctx.client = None
                     self.ctx.host = args[0] if len(args) > 0 else None
-                    self.ctx.port = int(args[1]) if len(args) > 1 else None
+                    self.ctx.port = int(args[1]) if len(args) > 1 and args[1].isdigit() else None
+                    if len(args) > 2 and args[2].lower() in ("plaintext", "tls", "starttls"):
+                        self.ctx.security_mode = args[2].lower()
+                    elif len(args) > 1 and not args[1].isdigit() and args[1].lower() in ("plaintext", "tls", "starttls"):
+                        self.ctx.security_mode = args[1].lower()
+                        self.ctx.port = None
                     connect_backend(self.ctx)
-                    click.echo(f"Connected to {self.ctx.host}:{self.ctx.port} as {self.ctx.username}")
+                    click.echo(f"Connected to {self.ctx.host}:{self.ctx.port} ({self.ctx.security_mode}) as {self.ctx.username}")
                 elif cmd == "folders":
                     self._cmd_folders()
                 elif cmd == "select" and args:

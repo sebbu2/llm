@@ -13,6 +13,14 @@ from .sieve_proxy import SieveTranslatorExecutor, VirtualManageSieveServer, spaw
 
 
 def common_connection_options(f):
+    f = click.option(
+        "--security",
+        "--tls-mode",
+        "security_mode",
+        type=click.Choice(["plaintext", "tls", "starttls"], case_sensitive=False),
+        default=None,
+        help="Transport security: plaintext, tls, or starttls (prompted if omitted)",
+    )(f)
     f = click.option("--username", "-u", default=None, help="Account username/email (prompted if omitted)")(f)
     f = click.option(
         "--auth-method",
@@ -33,12 +41,13 @@ def common_connection_options(f):
     return f
 
 
-def build_runtime_context(protocol: str | None, host: str | None, port: int | None, bundled_impl: bool, kwargs: dict, starttls: bool = False, use_ssl: bool = True) -> RuntimeContext:
-    return RuntimeContext(
+def build_runtime_context(protocol: str | None, host: str | None, port: int | None, bundled_impl: bool, kwargs: dict) -> RuntimeContext:
+    ctx = RuntimeContext(
         bundled_impl=bundled_impl,
         protocol=protocol,
         host=host,
         port=port,
+        security_mode=kwargs.get("security_mode"),
         username=kwargs.get("username"),
         auth_method=kwargs.get("auth_method"),
         interactive_mode=kwargs.get("interactive"),
@@ -47,9 +56,10 @@ def build_runtime_context(protocol: str | None, host: str | None, port: int | No
         tenant_id=kwargs.get("tenant_id", "common"),
         auth_url=kwargs.get("auth_url"),
         token_url=kwargs.get("token_url"),
-        starttls=starttls,
-        use_ssl=use_ssl,
     )
+    if ctx.security_mode:
+        apply_security_mode(ctx)
+    return ctx
 
 
 @click.group()
