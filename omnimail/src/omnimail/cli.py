@@ -3,11 +3,13 @@ from email.message import EmailMessage
 from pathlib import Path
 import sys
 import click
+from email import policy
+from email.parser import BytesParser
 
 from .auth import AuthConfig, AuthManager
 from .backends import RuntimeContext, connect_backend, load_thunderbird
 from .crypto import CryptoEngine
-from .protocols import IMAP4Client, JMAPClient, POP3Client, SMTPClient
+from .protocols import IMAP4Client, JMAPClient, POP3Client, SMTPClient, format_message_summary
 from .repl import OmniMailREPL
 from .sieve_proxy import SieveTranslatorExecutor, VirtualManageSieveServer, spawn_background_sieve_server
 from .backends import RuntimeContext, apply_security_mode, connect_backend, load_thunderbird
@@ -116,16 +118,16 @@ def fetch_cmd(ctx, protocol, host, port, starttls, folder, decrypt_gpg, gnupg_ho
     if rt.protocol == "pop3":
         for num, uidl in client.list_messages()[:10]:
             raw = client.fetch_message(num)
-            text = crypto.gpg_decrypt(raw.decode(errors="replace")) if crypto else raw[:200].decode(errors="replace")
-            click.echo(f"[{num} | {uidl}] {text}")
+            dec = crypto.gpg_decrypt(raw.decode(errors="replace")) if crypto else None
+            click.echo(format_message_summary(raw, f"#{num} | {uidl}", dec))
         client.close()
 
     elif rt.protocol == "imap4":
         if rt.bundled_impl:
             for uid in client.search_uids(folder)[:10]:
                 raw = client.fetch_raw(folder, uid)
-                text = crypto.gpg_decrypt(raw.decode(errors="replace")) if crypto else raw[:200].decode(errors="replace")
-                click.echo(f"[UID {uid}] {text}")
+                dec = crypto.gpg_decrypt(raw.decode(errors="replace")) if crypto else None
+                click.echo(format_message_summary(raw, f"UID {uid}", dec))
             client.close()
         else:
             client.select_folder(folder)
@@ -133,9 +135,24 @@ def fetch_cmd(ctx, protocol, host, port, starttls, folder, decrypt_gpg, gnupg_ho
             fetched = client.fetch(uids, ["RFC822"]) if uids else {}
             for uid in uids:
                 raw = fetched[uid][b"RFC822"]
-                text = crypto.gpg_decrypt(raw.decode(errors="replace")) if crypto else raw[:200].decode(errors="replace")
-                click.echo(f"[UID {uid}] {text}")
+                dec = crypto.gpg_decrypt(raw.decode(errors="replace")) if crypto else None
+                click.echo(format_message_summary(raw, f"UID {uid}", dec))
             client.logout()
+
+    elif rt.protocol == "jmap":
+        if rt.bundled_impl:
+            for mail in client.query_and_get_emails(limit=10):
+                frm = ", ".join(a.get("email", "") for a in (mail.get("from") or [])) or "<unknown>"
+                to = ", ".join(a.get("email", "") for a in (mail.get("to") or [])) or "<unknown>"
+                subj = mail.get("subject") or "<no subject>"
+                size = mail.get("size", "?")
+                click.echo(f"[{mail['id']}] Size: {size} B | From: {frm} | To: {to} | Subject: {subj}")
+        else:
+            mailboxes = client.get_mailboxes()
+            inbox = next((m for m in mailboxes if m.get("role") == "inbox"), mailboxes[0] if mailboxes else None)
+            if inbox:
+                for eid in client.query_emails(in_mailbox=inbox["id"], limit=10):
+                    click.echo(f"[{eid}]")
 
     elif rt.protocol == "jmap":
         if rt.bundled_impl:

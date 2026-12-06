@@ -132,7 +132,7 @@ class OmniMailREPL:
                     elif hasattr(self.ctx.client, "conn") and hasattr(self.ctx.client.conn, "select"):
                         self.ctx.client.conn.select(self.selected_folder)
                 elif cmd == "list":
-                    self._cmd_list(int(args[0]) if args else 10)
+                    self._cmd_list(args)
                 elif cmd == "read" and args:
                     self._cmd_read(args[0], decrypt_gpg="--gpg" in args)
                 elif cmd == "send":
@@ -318,17 +318,71 @@ class OmniMailREPL:
         elif hasattr(c, "get_mailboxes"):
             click.echo([m.get("name") for m in c.get_mailboxes()])
 
-    def _cmd_list(self, limit: int):
+    def _cmd_list(self, args: list[str]):
+        """Lists messages, or with --count returns count (optionally --per-folder)."""
         if not self.ctx.client:
             connect_backend(self.ctx)
+
+        count_only = False
+        per_folder = False
+        limit = 10
+
+        for tok in args:
+            low = tok.lower()
+            if low in ("--count", "-c"):
+                count_only = True
+            elif low in ("--per-folder", "-p", "--all-folders"):
+                per_folder = True
+                count_only = True
+            elif tok.isdigit():
+                limit = int(tok)
+
         c = self.ctx.client
+
+        if per_folder:
+            counts: dict[str, int] = {}
+            if hasattr(c, "folder_status") and hasattr(c, "list_folders") and not hasattr(c, "select_folder"):
+                for f in c.list_folders():
+                    st = c.folder_status(f, "(MESSAGES)")
+                    counts[f] = int(st.get("MESSAGES", 0))
+            elif hasattr(c, "folder_status") and hasattr(c, "list_folders") and hasattr(c, "select_folder"):
+                for _, _, f in c.list_folders():
+                    st = c.folder_status(f, ["MESSAGES"])
+                    counts[f] = int(st.get(b"MESSAGES", st.get("MESSAGES", 0)))
+            elif hasattr(c, "get_mailboxes"):
+                for m in c.get_mailboxes():
+                    counts[m.get("name", m.get("id", "unknown"))] = int(m.get("totalEmails", 0))
+            elif hasattr(c, "stat_count"):
+                cnt, _ = c.stat_count()
+                counts["INBOX"] = cnt
+
+            total = sum(counts.values())
+            for folder_name, cnt in counts.items():
+                click.echo(f"  {folder_name}: {cnt}")
+            click.echo(f"Total across {len(counts)} folder(s): {total}")
+            return
+
+        if count_only:
+            if hasattr(c, "folder_status") and not hasattr(c, "select_folder"):
+                st = c.folder_status(self.selected_folder, "(MESSAGES)")
+                click.echo(int(st.get("MESSAGES", 0)))
+            elif hasattr(c, "folder_status") and hasattr(c, "select_folder"):
+                st = c.folder_status(self.selected_folder, ["MESSAGES"])
+                click.echo(int(st.get(b"MESSAGES", st.get("MESSAGES", 0))))
+            elif hasattr(c, "search_uids"):
+                click.echo(len(c.search_uids(self.selected_folder, "ALL")))
+            elif hasattr(c, "search") and hasattr(c, "select_folder"):
+                c.select_folder(self.selected_folder)
+                click.echo(len(c.search("ALL")))
+            elif hasattr(c, "stat_count"):
+                cnt, _ = c.stat_count()
+                click.echo(cnt)
+            elif hasattr(c, "query_and_get_emails"):
+                click.echo(len(c.query_and_get_emails(limit=100000)))
+            return
+
         if hasattr(c, "search_uids"):
             uids = c.search_uids(self.selected_folder, "ALL")[-limit:]
-            click.echo(f"UIDs in {self.selected_folder}: {uids}")
-        # In _cmd_list:
-        elif hasattr(c, "uid_search"):
-            c.select_folder(self.selected_folder)
-            uids = c.uid_search("ALL")[-limit:]
             click.echo(f"UIDs in {self.selected_folder}: {uids}")
         elif hasattr(c, "search") and hasattr(c, "select_folder"):
             c.select_folder(self.selected_folder)

@@ -10,7 +10,27 @@ from email.message import EmailMessage
 from typing import Any, Optional
 import httpx
 from .auth import AuthManager
+from email import policy
+from email.parser import BytesParser
 
+
+def format_message_summary(raw: bytes, label: str, decrypted_text: str | None = None) -> str:
+    size_bytes = len(raw)
+    msg = BytesParser(policy=policy.default).parsebytes(raw)
+    sender = msg.get("From", "<unknown>")
+    recipient = msg.get("To", "<unknown>")
+    subject = msg.get("Subject", "<no subject>")
+    date = msg.get("Date", "")
+
+    line = (
+        f"[{label}] Size: {size_bytes} B | "
+        f"From: {sender} | To: {recipient} | Subject: {subject}"
+        + (f" | Date: {date}" if date else "")
+    )
+    if decrypted_text is not None:
+        preview = " ".join(decrypted_text.split())[:160]
+        line += f"\n    Body: {preview}"
+    return line
 
 def create_tls_context(verify: bool = True) -> ssl.SSLContext:
     ctx = ssl.create_default_context()
