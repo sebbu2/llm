@@ -10,6 +10,7 @@ from .crypto import CryptoEngine
 from .protocols import IMAP4Client, JMAPClient, POP3Client, SMTPClient
 from .repl import OmniMailREPL
 from .sieve_proxy import SieveTranslatorExecutor, VirtualManageSieveServer, spawn_background_sieve_server
+from .backends import RuntimeContext, apply_security_mode, connect_backend, load_thunderbird
 
 
 def common_connection_options(f):
