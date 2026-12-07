@@ -364,15 +364,22 @@ class OmniMailREPL:
 
         if count_only:
             if hasattr(c, "folder_status") and not hasattr(c, "select_folder"):
-                st = c.folder_status(self.selected_folder, "(MESSAGES)")
-                click.echo(int(st.get("MESSAGES", 0)))
+                st = c.folder_status(self.selected_folder, "(MESSAGES HIGHESTMODSEQ)")
+                cnt = int(st.get("MESSAGES", 0))
+                modseq = st.get("HIGHESTMODSEQ")
+                click.echo(f"{cnt}" + (f" (HIGHESTMODSEQ={modseq})" if modseq else ""))
             elif hasattr(c, "folder_status") and hasattr(c, "select_folder"):
-                st = c.folder_status(self.selected_folder, ["MESSAGES"])
-                click.echo(int(st.get(b"MESSAGES", st.get("MESSAGES", 0))))
+                info = c.select_folder(self.selected_folder, readonly=True)
+                exists = info.get(b"EXISTS")
+                if exists is not None:
+                    click.echo(int(exists))
+                else:
+                    st = c.folder_status(self.selected_folder, ["MESSAGES"])
+                    click.echo(int(st.get("MESSAGES", st.get(b"MESSAGES", 0))))
             elif hasattr(c, "search_uids"):
                 click.echo(len(c.search_uids(self.selected_folder, "ALL")))
             elif hasattr(c, "search") and hasattr(c, "select_folder"):
-                c.select_folder(self.selected_folder)
+                c.select_folder(self.selected_folder, readonly=True)
                 click.echo(len(c.search("ALL")))
             elif hasattr(c, "stat_count"):
                 cnt, _ = c.stat_count()
