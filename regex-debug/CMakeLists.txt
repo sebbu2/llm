@@ -38,6 +38,25 @@ add_executable(RegexCoachImGui
     ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer2.cpp
 )
 
+enable_testing()
+
+add_executable(RegexCoachTests
+    tests/test_regex_features.cpp
+    src/RegexEngineCatalog.hpp
+    src/RegexPolicyGuard.hpp
+    src/InstrumentedNfaTracer.hpp
+)
+
+target_include_directories(RegexCoachTests PRIVATE src)
+
+if(MSVC)
+    target_compile_options(RegexCoachTests PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(RegexCoachTests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_test(NAME RegexCoachFeatureSuite COMMAND RegexCoachTests)
+
 target_include_directories(RegexCoachImGui PRIVATE
     src
     ${imgui_SOURCE_DIR}
