@@ -17,26 +17,27 @@ enum class NfaOpKind {
     CharLiteral,
     AnyChar,
     CharClass,
-    AnchorStart,     // ^
-    AnchorEnd,       // $
-    AnchorSubjectStart,// \A
-    AnchorPrevMatch, // \G
-    ResetMatchStart, // \K
-    NewlineSeq,      // \R (any Unicode/CRLF/LF/CR newline sequence)
-    AnchorEndAbs,    // \z / \Z
-    WordBoundary,    // \b / \B
-    Backref,         // \1..\9 or \k<name>
-    SubroutineCall,  // (?R), (?0), (?1), (?&name)
-    AtomicEnter,     // (?>...) enter cut scope
-    AtomicExit,      // (?>...) commit scope (discards alternatives inside group)
-    VerbAction,      // (*PRUNE), (*SKIP), (*FAIL), (*COMMIT), (*ACCEPT)
-    Split,           // (targetA, targetB)
-    SaveStart,       // capture group start
-    SaveEnd,         // capture group end
-    LookaheadPos,    // (?=...)
-    LookaheadNeg,    // (?!...)
-    LookbehindPos,   // (?<=...)
-    LookbehindNeg,   // (?<!...)
+    AnchorStart,        // ^
+    AnchorEnd,          // $
+    AnchorSubjectStart, // \A
+    AnchorPrevMatch,    // \G
+    ResetMatchStart,    // \K
+    NewlineSeq,         // \R
+    AnchorEndAbs,       // \z / \Z
+    WordBoundary,       // \b / \B
+    Backref,            // \1..\9, \k<name>, (?P=name), \g{...}
+    SubroutineCall,     // (?R), (?0), (?1), (?&name), (?P>name)
+    ConditionalBranch,  // (?(cond)yes|no)
+    AtomicEnter,        // (?>...) or possessive quantifier enter
+    AtomicExit,         // (?>...) or possessive quantifier commit
+    VerbAction,         // (*PRUNE), (*SKIP), (*FAIL), (*F), (*THEN), (*COMMIT), (*ACCEPT), (*MARK:name)
+    Split,              // (targetA, targetB)
+    SaveStart,          // capture group start
+    SaveEnd,            // capture group end
+    LookaheadPos,       // (?=...)
+    LookaheadNeg,       // (?!...)
+    LookbehindPos,      // (?<=...)
+    LookbehindNeg,      // (?<!...)
     Match
 };
 
@@ -58,6 +59,8 @@ struct NfaInstr {
     bool shorthandDigit = false;
     bool shorthandWord = false;
     bool shorthandSpace = false;
+    std::vector<std::string> unicodeProps = {};
+    std::vector<std::string> negUnicodeProps = {};
     int targetA = -1;
     int targetB = -1;
     int groupIndex = 0;
@@ -66,6 +69,7 @@ struct NfaInstr {
     size_t patLength = 1;
     std::string subPattern = {};
     std::string verbName = {};
+    int condType = 0; // 1=groupNum, 2=groupName, 3=recursion, 4=lookaheadPos, 5=lookaheadNeg, 6=lookbehindPos, 7=lookbehindNeg
 };
 
 struct TraceFrame {
@@ -114,7 +118,8 @@ public:
         const std::string& rawSubject,
         const FlavorSpec& flavor,
         uint32_t modifiers,
-        uint32_t maxSteps)
+        uint32_t maxSteps,
+        bool traceAllAttempts = false)
     {
         TraceResult res;
         std::string subject = rawSubject;
@@ -125,10 +130,7 @@ public:
 
 #ifdef HAS_LIBPCRE2
         if (flavor.flavor == RegexFlavor::PCRE2) {
-            TraceResult nativeRes = runNativePcre2CalloutTrace(rawPattern, subject, modifiers, maxSteps);
-            if (nativeRes.ok) {
-                return nativeRes;
-            }
+            return runNativePcre2CalloutTrace(rawPattern, subject, modifiers, maxSteps, traceAllAttempts);
         }
 #endif
 
@@ -151,7 +153,6 @@ public:
             return res;
         }
 
-        // Resolve subroutine target PCs (group 0 = whole pattern entry)
         groupEntryPc[0] = entry;
         for (auto& ins : prog) {
             if (ins.kind == NfaOpKind::SubroutineCall) {
@@ -166,14 +167,28 @@ public:
                     return res;
                 }
                 ins.groupIndex = targetGrp;
-                ins.targetB = pcIt->second; // subroutine entry PC
+                ins.targetB = pcIt->second;
+            } else if (ins.kind == NfaOpKind::Backref && ins.groupIndex == 0 && !ins.subPattern.empty()) {
+                auto it = res.groupNames.find(ins.subPattern);
+                if (it == res.groupNames.end()) {
+                    res.error = "Unknown named backreference: " + ins.subPattern;
+                    return res;
+                }
+                ins.groupIndex = it->second;
+            } else if (ins.kind == NfaOpKind::ConditionalBranch && ins.condType == 2) {
+                auto it = res.groupNames.find(ins.subPattern);
+                if (it == res.groupNames.end()) {
+                    res.error = "Unknown conditional group name: " + ins.subPattern;
+                    return res;
+                }
+                ins.groupIndex = it->second;
             }
         }
 
         int matchPc = static_cast<int>(prog.size());
         prog.push_back(NfaInstr{
-            NfaOpKind::Match, '\0', false, "", false, false, false,
-            -1, -1, 0, effectiveMods, pattern.size(), 0, "", ""
+            NfaOpKind::Match, '\0', false, "", false, false, false, {}, {},
+            -1, -1, 0, effectiveMods, pattern.size(), 0, "", "", 0
         });
         patchEdges(prog, openEdges, matchPc);
 
@@ -209,12 +224,16 @@ public:
                 bestMatch.groups[0] = {bestMatch.start, bestMatch.end};
                 res.matches.push_back(bestMatch);
                 prevMatchEnd = bestMatch.end;
-                if (!global && !sticky) break;
-                searchStart = (bestMatch.end > searchStart) ? bestMatch.end : searchStart + 1;
-                if (sticky) break;
+                if (!traceAllAttempts && !global && !sticky) break;
+                if (traceAllAttempts) {
+                    ++searchStart;
+                } else {
+                    searchStart = (bestMatch.end > searchStart) ? bestMatch.end : searchStart + 1;
+                    if (sticky) break;
+                }
             } else {
-                if (commitTriggered || sticky || anchored) break;
-                if (skipToPos != std::string::npos && skipToPos > searchStart) {
+                if (!traceAllAttempts && (commitTriggered || sticky || anchored)) break;
+                if (!traceAllAttempts && skipToPos != std::string::npos && skipToPos > searchStart) {
                     searchStart = skipToPos;
                 } else {
                     ++searchStart;
@@ -231,10 +250,11 @@ private:
         const std::string& pattern,
         const std::string& subject,
         uint32_t modifiers,
-        uint32_t maxSteps)
+        uint32_t maxSteps,
+        bool traceAllAttempts)
     {
         TraceResult res;
-        uint32_t compileOpts = PCRE2_AUTO_CALLOUT;
+        uint32_t compileOpts = PCRE2_AUTO_CALLOUT | PCRE2_NO_START_OPTIMIZE;
         if (modifiers & MOD_CASELESS)   compileOpts |= PCRE2_CASELESS;
         if (modifiers & MOD_MULTILINE)  compileOpts |= PCRE2_MULTILINE;
         if (modifiers & MOD_DOTALL)     compileOpts |= PCRE2_DOTALL;
@@ -245,6 +265,11 @@ private:
         if (modifiers & MOD_ANCHORED)   compileOpts |= PCRE2_ANCHORED;
         if (modifiers & MOD_DOLLAR_END) compileOpts |= PCRE2_DOLLAR_ENDONLY;
 
+        pcre2_compile_context* cctx = pcre2_compile_context_create(nullptr);
+        pcre2_set_newline(cctx, PCRE2_NEWLINE_ANYCRLF);
+        pcre2_set_bsr(cctx, PCRE2_BSR_ANYCRLF);
+        pcre2_set_compile_extra_options(cctx, PCRE2_EXTRA_ALT_BSUX | PCRE2_EXTRA_ALLOW_SURROGATE_ESCAPES);
+
         int errCode = 0;
         PCRE2_SIZE errOffset = 0;
         pcre2_code* re = pcre2_compile(
@@ -253,13 +278,15 @@ private:
             compileOpts,
             &errCode,
             &errOffset,
-            nullptr
+            cctx
         );
+        pcre2_compile_context_free(cctx);
 
         if (!re) {
             PCRE2_UCHAR msgBuf[256];
             pcre2_get_error_message(errCode, msgBuf, sizeof(msgBuf));
-            res.error = reinterpret_cast<const char*>(msgBuf);
+            res.error = "PCRE2 compile error at offset " + std::to_string(errOffset) + ": " +
+                        reinterpret_cast<const char*>(msgBuf);
             return res;
         }
 
@@ -267,20 +294,47 @@ private:
         pcre2_pattern_info(re, PCRE2_INFO_CAPTURECOUNT, &capCount);
         int totalGroups = static_cast<int>(capCount) + 1;
 
+        uint32_t nameCount = 0;
+        uint32_t nameEntrySize = 0;
+        PCRE2_SPTR nameTable = nullptr;
+        pcre2_pattern_info(re, PCRE2_INFO_NAMECOUNT, &nameCount);
+        pcre2_pattern_info(re, PCRE2_INFO_NAMEENTRYSIZE, &nameEntrySize);
+        pcre2_pattern_info(re, PCRE2_INFO_NAMETABLE, &nameTable);
+        if (nameTable && nameCount > 0 && nameEntrySize > 2) {
+            for (uint32_t i = 0; i < nameCount; ++i) {
+                PCRE2_SPTR entry = nameTable + i * nameEntrySize;
+                int grpNum = (static_cast<int>(entry[0]) << 8) | static_cast<int>(entry[1]);
+                std::string gName(reinterpret_cast<const char*>(entry + 2));
+                res.groupNames[gName] = grpNum;
+                res.allGroupNames[gName].push_back(grpNum);
+            }
+        }
+
         struct CalloutCtx {
             TraceResult* out;
             uint32_t limit;
             int groups;
             size_t lastPos = 0;
-        } ctx{&res, maxSteps, totalGroups, 0};
+            size_t lastPatPos = 0;
+        } ctx{&res, maxSteps, totalGroups, 0, 0};
 
         pcre2_match_context* mctx = pcre2_match_context_create(nullptr);
+        pcre2_set_match_limit(mctx, std::max<uint32_t>(100000u, maxSteps * 16u));
+        pcre2_set_depth_limit(mctx, 10000u);
+        pcre2_set_heap_limit(mctx, 65536u);
+
         pcre2_set_callout(mctx, [](pcre2_callout_block* cb, void* uptr) -> int {
             auto* c = static_cast<CalloutCtx*>(uptr);
             if (c->out->frames.size() >= c->limit) {
                 c->out->truncated = true;
                 return PCRE2_ERROR_CALLOUT;
             }
+
+            bool flagBacktrack = (cb->callout_flags & PCRE2_CALLOUT_BACKTRACK) != 0;
+            bool flagStart = (cb->callout_flags & PCRE2_CALLOUT_STARTMATCH) != 0;
+            bool posBacktrack = (cb->current_position < c->lastPos) ||
+                                (cb->current_position == c->lastPos &&
+                                 cb->pattern_position < c->lastPatPos && !flagStart);
 
             TraceFrame tf;
             tf.step = static_cast<uint32_t>(c->out->frames.size());
@@ -289,13 +343,25 @@ private:
             tf.patLength = cb->next_item_length;
             tf.subjStart = cb->start_match;
             tf.subjPos = cb->current_position;
-            tf.isBacktrack = (cb->current_position < c->lastPos);
+            tf.isBacktrack = flagBacktrack || posBacktrack;
+            tf.consumedChar = (cb->current_position > c->lastPos);
             c->lastPos = cb->current_position;
+            c->lastPatPos = cb->pattern_position;
 
             if (cb->mark) {
                 tf.markName = reinterpret_cast<const char*>(cb->mark);
             }
-            tf.actionDesc = tf.isBacktrack ? "PCRE2 callout (backtrack)" : "PCRE2 callout (step)";
+
+            if (cb->callout_string && cb->callout_string_length > 0) {
+                std::string cstr(reinterpret_cast<const char*>(cb->callout_string), cb->callout_string_length);
+                tf.actionDesc = "PCRE2 callout (?C\"" + cstr + "\")";
+            } else if (flagStart) {
+                tf.actionDesc = "PCRE2 start attempt at offset " + std::to_string(cb->start_match);
+            } else if (tf.isBacktrack) {
+                tf.actionDesc = "PCRE2 backtrack to offset " + std::to_string(cb->current_position);
+            } else {
+                tf.actionDesc = "PCRE2 step (callout #" + std::to_string(cb->callout_number) + ")";
+            }
 
             tf.captures.assign(c->groups, {std::string::npos, std::string::npos});
             for (int g = 0; g < c->groups; ++g) {
@@ -314,34 +380,56 @@ private:
         size_t offset = 0;
 
         while (offset <= subject.size() && !res.truncated) {
+            uint32_t matchOpts = PCRE2_NO_START_OPTIMIZE;
+            if (traceAllAttempts) {
+                matchOpts |= PCRE2_ANCHORED;
+            }
+
             int rc = pcre2_match(
                 re,
                 reinterpret_cast<PCRE2_SPTR>(subject.c_str()),
                 subject.size(),
                 offset,
-                0,
+                matchOpts,
                 mdata,
                 mctx
             );
-            if (rc < 0) break;
 
-            PCRE2_SIZE* ov = pcre2_get_ovector_pointer(mdata);
-            MatchSpan span;
-            span.start = ov[0];
-            span.end = ov[1];
-            PCRE2_SPTR mptr = pcre2_get_mark(mdata);
-            if (mptr) span.mark = reinterpret_cast<const char*>(mptr);
+            if (rc >= 0) {
+                PCRE2_SIZE* ov = pcre2_get_ovector_pointer(mdata);
+                MatchSpan span;
+                span.start = ov[0];
+                span.end = ov[1];
+                PCRE2_SPTR mptr = pcre2_get_mark(mdata);
+                if (mptr) span.mark = reinterpret_cast<const char*>(mptr);
 
-            span.groups.assign(totalGroups, {std::string::npos, std::string::npos});
-            for (int g = 0; g < totalGroups; ++g) {
-                if (ov[2 * g] != PCRE2_UNSET && ov[2 * g + 1] != PCRE2_UNSET) {
-                    span.groups[g] = {ov[2 * g], ov[2 * g + 1]};
+                span.groups.assign(totalGroups, {std::string::npos, std::string::npos});
+                for (int g = 0; g < totalGroups; ++g) {
+                    if (ov[2 * g] != PCRE2_UNSET && ov[2 * g + 1] != PCRE2_UNSET) {
+                        span.groups[g] = {ov[2 * g], ov[2 * g + 1]};
+                    }
+                }
+                res.matches.push_back(std::move(span));
+
+                if (traceAllAttempts) {
+                    ++offset;
+                } else {
+                    if (!global) break;
+                    offset = (ov[1] > offset) ? ov[1] : offset + 1;
+                }
+            } else {
+                if (rc != PCRE2_ERROR_NOMATCH && rc != PCRE2_ERROR_CALLOUT && rc != PCRE2_ERROR_PARTIAL) {
+                    PCRE2_UCHAR msgBuf[256];
+                    pcre2_get_error_message(rc, msgBuf, sizeof(msgBuf));
+                    res.error = "PCRE2 match error: " + std::string(reinterpret_cast<const char*>(msgBuf));
+                    break;
+                }
+                if (traceAllAttempts) {
+                    ++offset;
+                } else {
+                    break;
                 }
             }
-            res.matches.push_back(std::move(span));
-
-            if (!global) break;
-            offset = (ov[1] > offset) ? ov[1] : offset + 1;
         }
 
         pcre2_match_data_free(mdata);
@@ -349,7 +437,7 @@ private:
         pcre2_code_free(re);
 
         res.usedNativePcre2 = true;
-        res.ok = true;
+        res.ok = res.error.empty();
         return res;
     }
 #endif
@@ -370,17 +458,18 @@ private:
         size_t effStart = 0;
         bool isBacktrack = false;
         int scopeTag = 0;
+        int verbScopeTag = 0;
         std::string mark = {};
         std::vector<CallFrame> callStack = {};
         std::vector<std::pair<size_t, size_t>> caps = {};
         uint32_t frameMods = 0;
 
-        State(int p, size_t sPos, size_t eStart, bool bt, int sTag,
+        State(int p, size_t sPos, size_t eStart, bool bt, int sTag, int vTag,
               std::string m, std::vector<CallFrame> cs,
               std::vector<std::pair<size_t, size_t>> c, uint32_t fMods = 0)
             : pc(p), pos(sPos), effStart(eStart), isBacktrack(bt),
-              scopeTag(sTag), mark(std::move(m)), callStack(std::move(cs)),
-              caps(std::move(c)), frameMods(fMods) {}
+              scopeTag(sTag), verbScopeTag(vTag), mark(std::move(m)),
+              callStack(std::move(cs)), caps(std::move(c)), frameMods(fMods) {}
     };
 
     static void patchEdges(std::vector<NfaInstr>& prog, const std::vector<DanglingEdge>& edges, int targetPc) {
@@ -393,14 +482,88 @@ private:
 
     static bool isWordChar(char ch, uint32_t mods) {
         unsigned char uc = static_cast<unsigned char>(ch);
-        if (mods & MOD_ASCII_ONLY) {
-            return std::isalnum(uc) || ch == '_';
-        }
+        (void)mods;
         return std::isalnum(uc) || ch == '_';
     }
 
+    static bool matchUnicodeProp(const std::string& prop, char ch) {
+        unsigned char uc = static_cast<unsigned char>(ch);
+        if (prop == "L" || prop == "Letter") return std::isalpha(uc) != 0;
+        if (prop == "Lu" || prop == "Uppercase_Letter") return std::isupper(uc) != 0;
+        if (prop == "Ll" || prop == "Lowercase_Letter") return std::islower(uc) != 0;
+        if (prop == "N" || prop == "Nd" || prop == "Number" || prop == "Decimal_Number") return std::isdigit(uc) != 0;
+        if (prop == "Z" || prop == "Zs" || prop == "Separator" || prop == "Space_Separator") return std::isspace(uc) != 0;
+        if (prop == "P" || prop == "Punctuation") return std::ispunct(uc) != 0;
+        if (prop == "C" || prop == "Cc" || prop == "Control") return std::iscntrl(uc) != 0;
+        if (prop == "S" || prop == "Symbol") return (ch == '$' || ch == '+' || ch == '<' || ch == '=' || ch == '>' || ch == '^' || ch == '`' || ch == '|' || ch == '~');
+        if (prop == "ASCII") return uc <= 0x7F;
+        if (prop == "Xan") return std::isalnum(uc) != 0;
+        if (prop == "Xwd") return std::isalnum(uc) != 0 || ch == '_';
+        if (prop == "Xsp") return std::isspace(uc) != 0;
+        return false;
+    }
+
+    static void applyPosixClass(const std::string& name, NfaInstr& cls) {
+        if (name == "digit") cls.shorthandDigit = true;
+        else if (name == "space") cls.shorthandSpace = true;
+        else if (name == "word") cls.shorthandWord = true;
+        else if (name == "alpha") cls.classChars += "A-Za-z";
+        else if (name == "alnum") cls.classChars += "0-9A-Za-z";
+        else if (name == "upper") cls.classChars += "A-Z";
+        else if (name == "lower") cls.classChars += "a-z";
+        else if (name == "xdigit") cls.classChars += "0-9A-Fa-f";
+        else if (name == "blank") cls.classChars += " \t";
+        else if (name == "punct") cls.classChars += "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+        else if (name == "graph") cls.classChars += "!-~";
+        else if (name == "print") cls.classChars += " -~";
+        else if (name == "cntrl") {
+            for (int c = 0; c <= 31; ++c) cls.classChars.push_back(static_cast<char>(c));
+            cls.classChars.push_back(static_cast<char>(127));
+        }
+    }
+
+    static uint32_t parseHexCodepoint(const std::string& p, size_t& pos) {
+        uint32_t val = 0;
+        if (pos < p.size() && p[pos] == '{') {
+            ++pos;
+            while (pos < p.size() && p[pos] != '}') {
+                char c = p[pos++];
+                if (std::isdigit(static_cast<unsigned char>(c))) val = (val << 4) | (c - '0');
+                else if (c >= 'a' && c <= 'f') val = (val << 4) | (c - 'a' + 10);
+                else if (c >= 'A' && c <= 'F') val = (val << 4) | (c - 'A' + 10);
+            }
+            if (pos < p.size() && p[pos] == '}') ++pos;
+        } else {
+            for (int k = 0; k < 2 && pos < p.size(); ++k) {
+                char c = p[pos];
+                if (std::isdigit(static_cast<unsigned char>(c))) { val = (val << 4) | (c - '0'); ++pos; }
+                else if (c >= 'a' && c <= 'f') { val = (val << 4) | (c - 'a' + 10); ++pos; }
+                else if (c >= 'A' && c <= 'F') { val = (val << 4) | (c - 'A' + 10); ++pos; }
+                else break;
+            }
+        }
+        return val;
+    }
+
+    static void appendUtf8(std::string& dst, uint32_t cp) {
+        if (cp <= 0x7F) {
+            dst.push_back(static_cast<char>(cp));
+        } else if (cp <= 0x7FF) {
+            dst.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            dst.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp <= 0xFFFF) {
+            dst.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            dst.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            dst.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else {
+            dst.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            dst.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+            dst.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            dst.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+    }
+
     static std::string expandQuoteBlocks(const std::string& pat) {
-        // Expand \Q...\E literal quote blocks into escaped characters
         std::string out;
         out.reserve(pat.size());
         for (size_t i = 0; i < pat.size(); ++i) {
@@ -408,7 +571,7 @@ private:
                 i += 2;
                 while (i < pat.size()) {
                     if (pat[i] == '\\' && i + 1 < pat.size() && pat[i + 1] == 'E') {
-                        ++i; // consume 'E'
+                        ++i;
                         break;
                     }
                     out.push_back('\\');
@@ -430,7 +593,6 @@ private:
     {
         std::string out = expandQuoteBlocks(pat);
 
-        // Strip leading inline flags like (?ims) or (*UTF)(*UCP)
         while (out.size() >= 3 && out[0] == '(' && out[1] == '?') {
             size_t close = out.find(')');
             if (close != std::string::npos && close > 2) {
@@ -500,6 +662,12 @@ private:
             if (ins.shorthandDigit && std::isdigit(uc)) hit = true;
             if (ins.shorthandWord && isWordChar(ch, effMods)) hit = true;
             if (ins.shorthandSpace && std::isspace(uc)) hit = true;
+            for (const auto& up : ins.unicodeProps) {
+                if (matchUnicodeProp(up, ch)) hit = true;
+            }
+            for (const auto& nup : ins.negUnicodeProps) {
+                if (!matchUnicodeProp(nup, ch)) hit = true;
+            }
 
             for (size_t i = 0; i < ins.classChars.size(); ++i) {
                 if (i + 2 < ins.classChars.size() && ins.classChars[i + 1] == '-') {
@@ -524,7 +692,7 @@ private:
             consumed = (pos + 1 < subj.size() && subj[pos + 1] == '\n') ? 2 : 1;
             return true;
         }
-        if (subj[pos] == '\n') {
+        if (subj[pos] == '\n' || subj[pos] == '\v' || subj[pos] == '\f') {
             consumed = 1;
             return true;
         }
@@ -572,23 +740,32 @@ private:
         std::unordered_map<std::string, int>& groupNames,
         std::unordered_map<std::string, std::vector<int>>& allGroupNames,
         std::unordered_map<int, int>& groupEntryPc,
-        std::vector<DanglingEdge>& outExits, std::string& err)
+        std::vector<DanglingEdge>& outExits, std::string& err,
+        bool branchReset = false)
     {
+        int baseGroup = nextGroup;
+        int maxGroupSeen = nextGroup;
+
         std::vector<CompiledFragment> branches;
         std::vector<DanglingEdge> bExits;
         int firstEntry = compileConcat(p, pos, flavor, mods, prog, nextGroup,
                                        groupNames, allGroupNames, groupEntryPc, bExits, err);
         if (!err.empty() || firstEntry < 0) return -1;
+        maxGroupSeen = std::max(maxGroupSeen, nextGroup);
         branches.push_back({firstEntry, std::move(bExits)});
 
         while (pos < p.size() && p[pos] == '|') {
             ++pos;
+            if (branchReset) nextGroup = baseGroup;
             std::vector<DanglingEdge> rExits;
             int rhsEntry = compileConcat(p, pos, flavor, mods, prog, nextGroup,
                                          groupNames, allGroupNames, groupEntryPc, rExits, err);
             if (!err.empty() || rhsEntry < 0) return -1;
+            maxGroupSeen = std::max(maxGroupSeen, nextGroup);
             branches.push_back({rhsEntry, std::move(rExits)});
         }
+
+        if (branchReset) nextGroup = maxGroupSeen;
 
         outExits.clear();
         for (auto& br : branches) {
@@ -730,7 +907,7 @@ private:
                 dst[newPc].targetA = pcMap[orig.targetA];
             }
 
-            if (orig.kind == NfaOpKind::Split) {
+            if (orig.kind == NfaOpKind::Split || orig.kind == NfaOpKind::ConditionalBranch) {
                 if (orig.targetB < 0) {
                     outExits.push_back({newPc, EdgeSlot::TargetB});
                 } else if (pcMap.count(orig.targetB)) {
@@ -757,13 +934,14 @@ private:
             ++pos;
             bool capturing = true;
             bool atomic = false;
+            bool branchReset = false;
             std::string grpName;
             NfaOpKind lookKind = NfaOpKind::CharLiteral;
             bool isLookaround = false;
             std::string lookSub;
             uint32_t scopedMods = mods;
 
-            // Backtracking control verbs: (*PRUNE), (*SKIP), (*FAIL), (*COMMIT), (*ACCEPT), (*MARK:name)
+            // Backtracking control verbs: (*PRUNE), (*SKIP), (*FAIL), (*F), (*THEN), (*COMMIT), (*ACCEPT), (*MARK:name)
             if (pos < p.size() && p[pos] == '*') {
                 size_t close = p.find(')', pos);
                 if (close != std::string::npos) {
@@ -779,7 +957,7 @@ private:
                         vb.verbName = verbFull.substr(0, colon);
                         vb.subPattern = verbFull.substr(colon + 1);
                     } else {
-                        vb.verbName = verbFull;
+                        vb.verbName = (verbFull == "F") ? "FAIL" : verbFull;
                     }
                     int idx = static_cast<int>(prog.size());
                     prog.push_back(vb);
@@ -788,7 +966,92 @@ private:
                 }
             }
 
-            // Recursion / subroutine calls: (?R), (?0), (?1), (?&name), (?P>name)
+            // Conditional groups: (?(cond)yes|no)
+            if (pos + 1 < p.size() && p[pos] == '?' && p[pos + 1] == '(') {
+                pos += 2; // skip "?("
+                NfaInstr condIns;
+                condIns.kind = NfaOpKind::ConditionalBranch;
+                condIns.localMods = scopedMods;
+                condIns.patOffset = startOff;
+
+                if (pos < p.size() && p[pos] == '<' && pos + 1 < p.size() &&
+                    p[pos + 1] != '=' && p[pos + 1] != '!') {
+                    size_t gt = p.find('>', pos + 1);
+                    condIns.condType = 2;
+                    condIns.subPattern = p.substr(pos + 1, gt - (pos + 1));
+                    pos = gt + 2; // skip ">)"
+                } else if (pos < p.size() && p[pos] == '\'') {
+                    size_t sq = p.find('\'', pos + 1);
+                    condIns.condType = 2;
+                    condIns.subPattern = p.substr(pos + 1, sq - (pos + 1));
+                    pos = sq + 2; // skip "')"
+                } else if (pos < p.size() && p[pos] == 'R') {
+                    ++pos;
+                    condIns.condType = 3;
+                    int rNum = 0;
+                    while (pos < p.size() && std::isdigit(static_cast<unsigned char>(p[pos]))) {
+                        rNum = rNum * 10 + (p[pos++] - '0');
+                    }
+                    condIns.groupIndex = rNum;
+                    if (pos < p.size() && p[pos] == ')') ++pos;
+                } else if (pos < p.size() && p[pos] == '?') {
+                    ++pos;
+                    if (pos < p.size() && p[pos] == '=') { condIns.condType = 4; ++pos; }
+                    else if (pos < p.size() && p[pos] == '!') { condIns.condType = 5; ++pos; }
+                    else if (pos + 1 < p.size() && p[pos] == '<' && p[pos + 1] == '=') { condIns.condType = 6; pos += 2; }
+                    else if (pos + 1 < p.size() && p[pos] == '<' && p[pos + 1] == '!') { condIns.condType = 7; pos += 2; }
+                    int d = 1;
+                    size_t cStart = pos;
+                    while (pos < p.size() && d > 0) {
+                        if (p[pos] == '\\') { pos += 2; continue; }
+                        if (p[pos] == '(') ++d;
+                        else if (p[pos] == ')') { --d; if (d == 0) break; }
+                        ++pos;
+                    }
+                    condIns.subPattern = p.substr(cStart, pos - cStart);
+                    if (pos < p.size() && p[pos] == ')') ++pos;
+                } else {
+                    condIns.condType = 1;
+                    int gNum = 0;
+                    while (pos < p.size() && std::isdigit(static_cast<unsigned char>(p[pos]))) {
+                        gNum = gNum * 10 + (p[pos++] - '0');
+                    }
+                    condIns.groupIndex = gNum;
+                    if (pos < p.size() && p[pos] == ')') ++pos;
+                }
+
+                std::vector<DanglingEdge> yesExits;
+                int yesEntry = compileConcat(p, pos, flavor, scopedMods, prog, nextGroup,
+                                             groupNames, allGroupNames, groupEntryPc, yesExits, err);
+                if (!err.empty() || yesEntry < 0) return -1;
+
+                std::vector<DanglingEdge> noExits;
+                int noEntry = -1;
+                if (pos < p.size() && p[pos] == '|') {
+                    ++pos;
+                    noEntry = compileConcat(p, pos, flavor, scopedMods, prog, nextGroup,
+                                            groupNames, allGroupNames, groupEntryPc, noExits, err);
+                    if (!err.empty() || noEntry < 0) return -1;
+                }
+                if (pos < p.size() && p[pos] == ')') ++pos;
+
+                condIns.targetA = yesEntry;
+                condIns.targetB = noEntry;
+                condIns.patLength = pos - startOff;
+                int cPc = static_cast<int>(prog.size());
+                prog.push_back(condIns);
+
+                atomPc = cPc;
+                atomExits.insert(atomExits.end(), yesExits.begin(), yesExits.end());
+                if (noEntry >= 0) {
+                    atomExits.insert(atomExits.end(), noExits.begin(), noExits.end());
+                } else {
+                    atomExits.push_back({cPc, EdgeSlot::TargetB});
+                }
+                goto parse_quantifier;
+            }
+
+            // Recursion / subroutine / named backref calls: (?R), (?0), (?1), (?&name), (?P>name), (?P=name)
             if (pos + 1 < p.size() && p[pos] == '?') {
                 if (p[pos + 1] == 'R' || p[pos + 1] == '0') {
                     size_t close = p.find(')', pos + 2);
@@ -826,18 +1089,34 @@ private:
                         outExits.push_back({idx, EdgeSlot::TargetA});
                         return idx;
                     }
-                } else if (p[pos + 1] == '&') {
-                    size_t close = p.find(')', pos + 2);
+                } else if (p[pos + 1] == '&' || (p[pos + 1] == 'P' && pos + 2 < p.size() && p[pos + 2] == '>')) {
+                    size_t nameStart = (p[pos + 1] == '&') ? (pos + 2) : (pos + 3);
+                    size_t close = p.find(')', nameStart);
                     if (close != std::string::npos) {
                         NfaInstr sub;
                         sub.kind = NfaOpKind::SubroutineCall;
-                        sub.subPattern = p.substr(pos + 2, close - (pos + 2));
+                        sub.subPattern = p.substr(nameStart, close - nameStart);
                         sub.localMods = scopedMods;
                         sub.patOffset = startOff;
                         sub.patLength = (close + 1) - startOff;
                         pos = close + 1;
                         int idx = static_cast<int>(prog.size());
                         prog.push_back(sub);
+                        outExits.push_back({idx, EdgeSlot::TargetA});
+                        return idx;
+                    }
+                } else if (p[pos + 1] == 'P' && pos + 2 < p.size() && p[pos + 2] == '=') {
+                    size_t close = p.find(')', pos + 3);
+                    if (close != std::string::npos) {
+                        NfaInstr br;
+                        br.kind = NfaOpKind::Backref;
+                        br.subPattern = p.substr(pos + 3, close - (pos + 3));
+                        br.localMods = scopedMods;
+                        br.patOffset = startOff;
+                        br.patLength = (close + 1) - startOff;
+                        pos = close + 1;
+                        int idx = static_cast<int>(prog.size());
+                        prog.push_back(br);
                         outExits.push_back({idx, EdgeSlot::TargetA});
                         return idx;
                     }
@@ -848,6 +1127,10 @@ private:
                 if (p[pos + 1] == '>') {
                     capturing = false;
                     atomic = true;
+                    pos += 2;
+                } else if (p[pos + 1] == '|') {
+                    capturing = false;
+                    branchReset = true;
                     pos += 2;
                 } else if (p[pos + 1] == ':') {
                     capturing = false;
@@ -866,6 +1149,12 @@ private:
                         grpName = p.substr(pos + 2, gt - (pos + 2));
                         pos = gt + 1;
                     }
+                } else if (p[pos + 1] == '\'') {
+                    size_t sq = p.find('\'', pos + 2);
+                    if (sq != std::string::npos) {
+                        grpName = p.substr(pos + 2, sq - (pos + 2));
+                        pos = sq + 1;
+                    }
                 } else if (p[pos + 1] == 'P' && pos + 2 < p.size() && p[pos + 2] == '<') {
                     size_t gt = p.find('>', pos + 3);
                     if (gt != std::string::npos) {
@@ -873,7 +1162,6 @@ private:
                         pos = gt + 1;
                     }
                 } else {
-                    // Inline modifier group like (?i:...) or (?i-s:...)
                     size_t i = pos + 1;
                     bool negate = false;
                     while (i < p.size() && p[i] != ':' && p[i] != ')') {
@@ -929,7 +1217,7 @@ private:
 
                 std::vector<DanglingEdge> innerExits;
                 int inner = compileAlternation(p, pos, flavor, scopedMods, prog, nextGroup,
-                                               groupNames, allGroupNames, groupEntryPc, innerExits, err);
+                                               groupNames, allGroupNames, groupEntryPc, innerExits, err, branchReset);
                 if (!err.empty() || inner < 0) return -1;
 
                 if (capturing) {
@@ -1000,11 +1288,47 @@ private:
             bool first = true;
             while (pos < p.size() && !(p[pos] == ']' && !first)) {
                 first = false;
+                if (p[pos] == '[' && pos + 1 < p.size() && p[pos + 1] == ':') {
+                    size_t endPosix = p.find(":]", pos + 2);
+                    if (endPosix != std::string::npos) {
+                        std::string pName = p.substr(pos + 2, endPosix - (pos + 2));
+                        if (!pName.empty() && pName[0] == '^') {
+                            applyPosixClass(pName.substr(1), cls);
+                        } else {
+                            applyPosixClass(pName, cls);
+                        }
+                        pos = endPosix + 2;
+                        continue;
+                    }
+                }
                 if (p[pos] == '\\' && pos + 1 < p.size()) {
                     char n = p[pos + 1];
                     if (n == 'd') cls.shorthandDigit = true;
                     else if (n == 'w') cls.shorthandWord = true;
                     else if (n == 's') cls.shorthandSpace = true;
+                    else if (n == 'p' || n == 'P') {
+                        pos += 2;
+                        std::string propName;
+                        if (pos < p.size() && p[pos] == '{') {
+                            size_t cb = p.find('}', pos + 1);
+                            if (cb != std::string::npos) {
+                                propName = p.substr(pos + 1, cb - (pos + 1));
+                                pos = cb + 1;
+                            }
+                        } else if (pos < p.size()) {
+                            propName.push_back(p[pos++]);
+                        }
+                        if (n == 'p') cls.unicodeProps.push_back(propName);
+                        else cls.negUnicodeProps.push_back(propName);
+                        continue;
+                    } else if (n == 'x' || n == 'u') {
+                        pos += 2;
+                        uint32_t cp = parseHexCodepoint(p, pos);
+                        appendUtf8(cls.classChars, cp);
+                        continue;
+                    } else if (n == 'n') { cls.classChars.push_back('\n'); pos += 2; continue; }
+                    else if (n == 'r') { cls.classChars.push_back('\r'); pos += 2; continue; }
+                    else if (n == 't') { cls.classChars.push_back('\t'); pos += 2; continue; }
                     else cls.classChars.push_back(n);
                     pos += 2;
                 } else {
@@ -1054,39 +1378,126 @@ private:
             if (!flavor.posixBreSyntax && (n >= '1' && n <= '9')) {
                 ins.kind = NfaOpKind::Backref;
                 ins.groupIndex = n - '0';
+                pos += 2;
+            } else if (n == 'k' && pos + 2 < p.size() && (p[pos + 2] == '<' || p[pos + 2] == '\'')) {
+                char delim = (p[pos + 2] == '<') ? '>' : '\'';
+                size_t endDelim = p.find(delim, pos + 3);
+                if (endDelim != std::string::npos) {
+                    ins.kind = NfaOpKind::Backref;
+                    ins.subPattern = p.substr(pos + 3, endDelim - (pos + 3));
+                    pos = endDelim + 1;
+                } else {
+                    ins.kind = NfaOpKind::CharLiteral;
+                    ins.ch = 'k';
+                    pos += 2;
+                }
+            } else if (n == 'g' && pos + 2 < p.size() && p[pos + 2] == '{') {
+                size_t cb = p.find('}', pos + 3);
+                if (cb != std::string::npos) {
+                    std::string ref = p.substr(pos + 3, cb - (pos + 3));
+                    ins.kind = NfaOpKind::Backref;
+                    if (!ref.empty() && (std::isdigit(static_cast<unsigned char>(ref[0])) || ref[0] == '-')) {
+                        int val = std::stoi(ref);
+                        ins.groupIndex = (val < 0) ? (nextGroup + val) : val;
+                    } else {
+                        ins.subPattern = ref;
+                    }
+                    pos = cb + 1;
+                } else {
+                    ins.kind = NfaOpKind::CharLiteral;
+                    ins.ch = 'g';
+                    pos += 2;
+                }
+            } else if (n == 'p' || n == 'P') {
+                pos += 2;
+                std::string propName;
+                if (pos < p.size() && p[pos] == '{') {
+                    size_t cb = p.find('}', pos + 1);
+                    if (cb != std::string::npos) {
+                        propName = p.substr(pos + 1, cb - (pos + 1));
+                        pos = cb + 1;
+                    }
+                } else if (pos < p.size()) {
+                    propName.push_back(p[pos++]);
+                }
+                ins.kind = NfaOpKind::CharClass;
+                if (n == 'p') ins.unicodeProps.push_back(propName);
+                else ins.negUnicodeProps.push_back(propName);
+            } else if (n == 'x' || n == 'u') {
+                pos += 2;
+                uint32_t cp = parseHexCodepoint(p, pos);
+                ins.kind = NfaOpKind::CharLiteral;
+                ins.ch = static_cast<char>(cp & 0xFF);
+            } else if (n == 'N' && pos + 2 < p.size() && p[pos + 2] == '{') {
+                size_t cb = p.find('}', pos + 3);
+                if (cb != std::string::npos) {
+                    std::string desc = p.substr(pos + 3, cb - (pos + 3));
+                    uint32_t cp = 0;
+                    if (desc.rfind("U+", 0) == 0 || desc.rfind("u+", 0) == 0) {
+                        cp = static_cast<uint32_t>(std::stoul(desc.substr(2), nullptr, 16));
+                    }
+                    ins.kind = NfaOpKind::CharLiteral;
+                    ins.ch = static_cast<char>(cp & 0xFF);
+                    pos = cb + 1;
+                } else {
+                    ins.kind = NfaOpKind::CharLiteral;
+                    ins.ch = 'N';
+                    pos += 2;
+                }
             } else if (n == 'A') {
                 ins.kind = NfaOpKind::AnchorSubjectStart;
+                pos += 2;
             } else if (n == 'G') {
                 ins.kind = NfaOpKind::AnchorPrevMatch;
+                pos += 2;
             } else if (n == 'K') {
                 ins.kind = NfaOpKind::ResetMatchStart;
+                pos += 2;
             } else if (n == 'R') {
                 ins.kind = NfaOpKind::NewlineSeq;
+                pos += 2;
             } else if (n == 'b' || n == 'B') {
                 ins.kind = NfaOpKind::WordBoundary;
                 ins.negated = (n == 'B');
+                pos += 2;
             } else if (n == 'z' || n == 'Z') {
                 ins.kind = NfaOpKind::AnchorEndAbs;
                 ins.ch = n;
+                pos += 2;
             } else if (n == 'd' || n == 'D') {
                 ins.kind = NfaOpKind::CharClass;
                 ins.shorthandDigit = true;
                 ins.negated = (n == 'D');
+                pos += 2;
             } else if (n == 'w' || n == 'W') {
                 ins.kind = NfaOpKind::CharClass;
                 ins.shorthandWord = true;
                 ins.negated = (n == 'W');
+                pos += 2;
             } else if (n == 's' || n == 'S') {
                 ins.kind = NfaOpKind::CharClass;
                 ins.shorthandSpace = true;
                 ins.negated = (n == 'S');
+                pos += 2;
+            } else if (n == 'n') {
+                ins.kind = NfaOpKind::CharLiteral;
+                ins.ch = '\n';
+                pos += 2;
+            } else if (n == 'r') {
+                ins.kind = NfaOpKind::CharLiteral;
+                ins.ch = '\r';
+                pos += 2;
+            } else if (n == 't') {
+                ins.kind = NfaOpKind::CharLiteral;
+                ins.ch = '\t';
+                pos += 2;
             } else {
                 ins.kind = NfaOpKind::CharLiteral;
                 ins.ch = n;
+                pos += 2;
             }
             ins.patOffset = startOff;
-            ins.patLength = 2;
-            pos += 2;
+            ins.patLength = pos - startOff;
             atomPc = static_cast<int>(prog.size());
             prog.push_back(ins);
             atomExits.push_back({atomPc, EdgeSlot::TargetA});
@@ -1103,7 +1514,7 @@ private:
             atomExits.push_back({atomPc, EdgeSlot::TargetA});
         }
 
-        // Quantifiers: *, +, ?, and {m[,n]}
+    parse_quantifier:
         int minC = 0, maxC = 0;
         bool hasMax = false;
         char qKind = '\0';
@@ -1121,11 +1532,15 @@ private:
 
         if (hasQuant) {
             bool lazy = false;
+            bool possessive = false;
             if (pos < p.size() && p[pos] == '?') {
                 lazy = true;
                 ++pos;
+            } else if (pos < p.size() && p[pos] == '+') {
+                possessive = true;
+                ++pos;
             }
-            if (mods & MOD_UNGREEDY) lazy = !lazy;
+            if (!possessive && (mods & MOD_UNGREEDY)) lazy = !lazy;
 
             size_t totalLen = pos - startOff;
             outExits.clear();
@@ -1136,7 +1551,7 @@ private:
                 sp.localMods = mods;
                 sp.patOffset = qOff;
                 sp.patLength = totalLen;
-                sp.subPattern = "*";
+                sp.subPattern = possessive ? "*+" : "*";
                 int spPc = static_cast<int>(prog.size());
                 prog.push_back(sp);
 
@@ -1155,7 +1570,7 @@ private:
                 sp.localMods = mods;
                 sp.patOffset = qOff;
                 sp.patLength = totalLen;
-                sp.subPattern = "+";
+                sp.subPattern = possessive ? "++" : "+";
                 int spPc = static_cast<int>(prog.size());
                 prog.push_back(sp);
 
@@ -1173,7 +1588,7 @@ private:
                 sp.localMods = mods;
                 sp.patOffset = qOff;
                 sp.patLength = totalLen;
-                sp.subPattern = "?";
+                sp.subPattern = possessive ? "?+" : "?";
                 int spPc = static_cast<int>(prog.size());
                 prog.push_back(sp);
 
@@ -1209,7 +1624,7 @@ private:
                     sp.localMods = mods;
                     sp.patOffset = qOff;
                     sp.patLength = totalLen;
-                    sp.subPattern = "{m,}";
+                    sp.subPattern = possessive ? "{m,}+" : "{m,}";
                     int spPc = static_cast<int>(prog.size());
                     prog.push_back(sp);
 
@@ -1244,7 +1659,7 @@ private:
                         sp.localMods = mods;
                         sp.patOffset = qOff;
                         sp.patLength = totalLen;
-                        sp.subPattern = "{m,n}";
+                        sp.subPattern = possessive ? "{m,n}+" : "{m,n}";
                         int spPc = static_cast<int>(prog.size());
                         prog.push_back(sp);
 
@@ -1277,6 +1692,30 @@ private:
                 }
                 atomPc = copyEntries.front();
             }
+
+            if (possessive) {
+                NfaInstr exitIns;
+                exitIns.kind = NfaOpKind::AtomicExit;
+                exitIns.localMods = mods;
+                exitIns.patOffset = pos;
+                exitIns.patLength = 0;
+                int exitPc = static_cast<int>(prog.size());
+                prog.push_back(exitIns);
+                patchEdges(prog, outExits, exitPc);
+
+                NfaInstr enterIns;
+                enterIns.kind = NfaOpKind::AtomicEnter;
+                enterIns.targetA = atomPc;
+                enterIns.localMods = mods;
+                enterIns.patOffset = startOff;
+                enterIns.patLength = totalLen;
+                int enterPc = static_cast<int>(prog.size());
+                prog.push_back(enterIns);
+
+                atomPc = enterPc;
+                outExits.clear();
+                outExits.push_back({exitPc, EdgeSlot::TargetA});
+            }
         } else {
             outExits = std::move(atomExits);
         }
@@ -1291,17 +1730,13 @@ private:
         TraceResult& res, MatchSpan& outBest, bool& outCommit, size_t& outSkipTo)
     {
         (void)flavor;
-        const int defaultReturnPc = matchPc;
-
         std::vector<std::pair<size_t, size_t>> initCaps(totalGroups, {std::string::npos, std::string::npos});
         initCaps[0] = {startPos, startPos};
 
         int nextScope = 1;
         std::vector<State> stack;
-        stack.emplace_back(entryPc, startPos, startPos, false, 0, std::string{},
-                           std::vector<CallFrame>{CallFrame{defaultReturnPc, 0}},
-                           std::move(initCaps), mods);
-        stack.back().callStack.clear();
+        stack.emplace_back(entryPc, startPos, startPos, false, 0, 0, std::string{},
+                           std::vector<CallFrame>{}, std::move(initCaps), mods);
         size_t maxReachedPos = startPos;
 
         while (!stack.empty()) {
@@ -1345,7 +1780,7 @@ private:
                     tf.actionDesc = "Subroutine return";
                     res.frames.push_back(std::move(tf));
                     stack.emplace_back(ret.returnPc, st.pos, st.effStart, false,
-                                       st.scopeTag, st.mark, std::move(retStack), st.caps, effMods);
+                                       st.scopeTag, st.verbScopeTag, st.mark, std::move(retStack), st.caps, effMods);
                     continue;
                 }
 
@@ -1364,25 +1799,52 @@ private:
                 res.frames.push_back(std::move(tf));
                 int b = (ins.targetB >= 0) ? ins.targetB : matchPc;
                 int a = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                stack.emplace_back(b, st.pos, st.effStart, true, st.scopeTag, st.mark, st.callStack, st.caps, effMods);
-                stack.emplace_back(a, st.pos, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps, effMods);
+                int vTag = (ins.subPattern == "|") ? nextScope++ : st.verbScopeTag;
+                stack.emplace_back(b, st.pos, st.effStart, true, st.scopeTag, vTag, st.mark, st.callStack, st.caps, effMods);
+                stack.emplace_back(a, st.pos, st.effStart, false, st.scopeTag, vTag, st.mark, st.callStack, st.caps, effMods);
             } else if (ins.kind == NfaOpKind::AtomicEnter) {
                 int cutTag = nextScope++;
-                tf.actionDesc = "Enter atomic group";
+                tf.actionDesc = "Enter atomic / possessive scope";
                 res.frames.push_back(std::move(tf));
                 int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                stack.emplace_back(nxt, st.pos, st.effStart, false, cutTag, st.mark, st.callStack, st.caps, effMods);
+                stack.emplace_back(nxt, st.pos, st.effStart, false, cutTag, st.verbScopeTag, st.mark, st.callStack, st.caps, effMods);
             } else if (ins.kind == NfaOpKind::AtomicExit) {
-                // Discard any pending backtrack states created inside this atomic scope
                 int cutTag = st.scopeTag;
                 stack.erase(
                     std::remove_if(stack.begin(), stack.end(),
                                    [cutTag](const State& s) { return s.scopeTag == cutTag; }),
                     stack.end());
-                tf.actionDesc = "Commit atomic group (pruned inner backtracks)";
+                tf.actionDesc = "Commit atomic / possessive scope";
                 res.frames.push_back(std::move(tf));
                 int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                stack.emplace_back(nxt, st.pos, st.effStart, false, 0, st.mark, st.callStack, st.caps, effMods);
+                stack.emplace_back(nxt, st.pos, st.effStart, false, 0, st.verbScopeTag, st.mark, st.callStack, st.caps, effMods);
+            } else if (ins.kind == NfaOpKind::ConditionalBranch) {
+                bool condMet = false;
+                if (ins.condType == 1 || ins.condType == 2) {
+                    int gIdx = ins.groupIndex;
+                    if (gIdx > 0 && gIdx < static_cast<int>(st.caps.size())) {
+                        condMet = (st.caps[gIdx].first != std::string::npos &&
+                                   st.caps[gIdx].second != std::string::npos);
+                    }
+                } else if (ins.condType == 3) {
+                    condMet = !st.callStack.empty();
+                } else if (ins.condType >= 4 && ins.condType <= 7) {
+                    NfaInstr subLk;
+                    subLk.subPattern = ins.subPattern;
+                    subLk.localMods = effMods;
+                    if (ins.condType == 4 || ins.condType == 5) {
+                        bool subHit = evalLookahead(ins.subPattern, subj, st.pos, prevMatchEnd, flavor, effMods, maxSteps);
+                        condMet = (ins.condType == 4) ? subHit : !subHit;
+                    } else {
+                        bool subHit = evalLookbehind(ins.subPattern, subj, st.pos, prevMatchEnd, flavor, effMods, maxSteps);
+                        condMet = (ins.condType == 6) ? subHit : !subHit;
+                    }
+                }
+                tf.actionDesc = condMet ? "Conditional true branch" : "Conditional false branch";
+                res.frames.push_back(std::move(tf));
+                int chosen = condMet ? ins.targetA : ins.targetB;
+                int nxt = (chosen >= 0) ? chosen : matchPc;
+                stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.verbScopeTag, st.mark, st.callStack, st.caps, effMods);
             } else if (ins.kind == NfaOpKind::SubroutineCall) {
                 if (st.callStack.size() >= 64) {
                     res.error = "Recursion call stack limit exceeded";
@@ -1396,7 +1858,7 @@ private:
 
                 auto nextCalls = st.callStack;
                 nextCalls.push_back(CallFrame{retPc, static_cast<int>(nextCalls.size()) + 1});
-                stack.emplace_back(subEntry, st.pos, st.effStart, false, st.scopeTag,
+                stack.emplace_back(subEntry, st.pos, st.effStart, false, st.scopeTag, st.verbScopeTag,
                                    st.mark, std::move(nextCalls), st.caps, effMods);
             } else if (ins.kind == NfaOpKind::VerbAction) {
                 std::string nextMark = ins.subPattern.empty() ? st.mark : ins.subPattern;
@@ -1404,10 +1866,20 @@ private:
                     tf.actionDesc = "Set (*MARK)";
                     res.frames.push_back(std::move(tf));
                     int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, nextMark, st.callStack, st.caps, effMods);
+                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.verbScopeTag, nextMark, st.callStack, st.caps, effMods);
                 } else if (ins.verbName == "FAIL") {
                     tf.actionDesc = "(*FAIL) forced backtrack";
                     res.frames.push_back(std::move(tf));
+                } else if (ins.verbName == "THEN") {
+                    int vTag = st.verbScopeTag;
+                    stack.erase(
+                        std::remove_if(stack.begin(), stack.end(),
+                                       [vTag](const State& s) { return s.verbScopeTag == vTag && s.isBacktrack; }),
+                        stack.end());
+                    tf.actionDesc = "(*THEN) advance to next alternation";
+                    res.frames.push_back(std::move(tf));
+                    int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
+                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.verbScopeTag, nextMark, st.callStack, st.caps, effMods);
                 } else if (ins.verbName == "ACCEPT") {
                     tf.actionDesc = "(*ACCEPT) immediate match";
                     res.frames.push_back(std::move(tf));
@@ -1424,7 +1896,7 @@ private:
                     tf.actionDesc = "(*PRUNE) backtrack control";
                     res.frames.push_back(std::move(tf));
                     int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, nextMark, st.callStack, st.caps, effMods);
+                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.verbScopeTag, nextMark, st.callStack, st.caps, effMods);
                 } else if (ins.verbName == "SKIP") {
                     outSkipTo = st.pos;
                     stack.clear();
@@ -1441,13 +1913,13 @@ private:
                     tf.actionDesc = "Control verb (*" + ins.verbName + ")";
                     res.frames.push_back(std::move(tf));
                     int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, nextMark, st.callStack, st.caps, effMods);
+                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.verbScopeTag, nextMark, st.callStack, st.caps, effMods);
                 }
             } else if (ins.kind == NfaOpKind::ResetMatchStart) {
                 tf.actionDesc = "(\\K) reset match start";
                 res.frames.push_back(std::move(tf));
                 int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                stack.emplace_back(nxt, st.pos, st.pos, false, st.scopeTag, st.mark, st.callStack, st.caps, effMods);
+                stack.emplace_back(nxt, st.pos, st.pos, false, st.scopeTag, st.verbScopeTag, st.mark, st.callStack, st.caps, effMods);
             } else if (ins.kind == NfaOpKind::NewlineSeq) {
                 size_t nlLen = 0;
                 bool hit = matchNewlineSeq(subj, st.pos, nlLen);
@@ -1456,7 +1928,7 @@ private:
                 res.frames.push_back(std::move(tf));
                 if (hit) {
                     int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                    stack.emplace_back(nxt, st.pos + nlLen, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps, effMods);
+                    stack.emplace_back(nxt, st.pos + nlLen, st.effStart, false, st.scopeTag, st.verbScopeTag, st.mark, st.callStack, st.caps, effMods);
                 }
             } else if (ins.kind == NfaOpKind::SaveStart) {
                 tf.actionDesc = "Capture group start";
@@ -1466,7 +1938,7 @@ private:
                     nextCaps[ins.groupIndex].first = st.pos;
                 }
                 int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.mark, st.callStack, std::move(nextCaps), effMods);
+                stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.verbScopeTag, st.mark, st.callStack, std::move(nextCaps), effMods);
             } else if (ins.kind == NfaOpKind::SaveEnd) {
                 tf.actionDesc = "Capture group end";
                 res.frames.push_back(std::move(tf));
@@ -1475,7 +1947,7 @@ private:
                     nextCaps[ins.groupIndex].second = st.pos;
                 }
                 int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.mark, st.callStack, std::move(nextCaps), effMods);
+                stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.verbScopeTag, st.mark, st.callStack, std::move(nextCaps), effMods);
             } else if (ins.kind == NfaOpKind::AnchorStart ||
                        ins.kind == NfaOpKind::AnchorEnd ||
                        ins.kind == NfaOpKind::AnchorSubjectStart ||
@@ -1487,7 +1959,7 @@ private:
                 res.frames.push_back(std::move(tf));
                 if (ok) {
                     int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps, effMods);
+                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.verbScopeTag, st.mark, st.callStack, st.caps, effMods);
                 }
             } else if (ins.kind == NfaOpKind::Backref) {
                 bool ok = false;
@@ -1516,72 +1988,25 @@ private:
                 res.frames.push_back(std::move(tf));
                 if (ok) {
                     int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                    stack.emplace_back(nxt, st.pos + advance, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps, effMods);
+                    stack.emplace_back(nxt, st.pos + advance, st.effStart, false, st.scopeTag, st.verbScopeTag, st.mark, st.callStack, st.caps, effMods);
                 }
             } else if (ins.kind == NfaOpKind::LookaheadPos || ins.kind == NfaOpKind::LookaheadNeg) {
-                uint32_t subMods = effMods;
-                std::vector<DanglingEdge> subEx;
-                size_t p = 0; int g = 1; std::string e;
-                std::unordered_map<std::string, int> subNames;
-                std::unordered_map<std::string, std::vector<int>> subAllNames;
-                std::unordered_map<int, int> subEntries;
-                std::vector<NfaInstr> subProg;
-                int subEntry = compileAlternation(ins.subPattern, p, flavor, subMods, subProg, g,
-                                                  subNames, subAllNames, subEntries, subEx, e);
-                int subMatch = static_cast<int>(subProg.size());
-                subProg.push_back(NfaInstr{NfaOpKind::Match});
-                patchEdges(subProg, subEx, subMatch);
-
-                MatchSpan dummy;
-                TraceResult subRes;
-                bool subCommit = false;
-                size_t subSkip = std::string::npos;
-                bool subHit = (e.empty() && subEntry >= 0) &&
-                    runBacktracking(subProg, subEntry, subMatch, subj.substr(st.pos), 0, prevMatchEnd,
-                                    flavor, subMods, std::max(1, g), maxSteps, subRes, dummy,
-                                    subCommit, subSkip);
+                bool subHit = evalLookahead(ins.subPattern, subj, st.pos, prevMatchEnd, flavor, effMods, maxSteps);
                 bool pass = (ins.kind == NfaOpKind::LookaheadPos) ? subHit : !subHit;
                 tf.actionDesc = pass ? "Lookahead passed" : "Lookahead failed";
                 res.frames.push_back(std::move(tf));
                 if (pass) {
                     int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps, effMods);
+                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.verbScopeTag, st.mark, st.callStack, st.caps, effMods);
                 }
             } else if (ins.kind == NfaOpKind::LookbehindPos || ins.kind == NfaOpKind::LookbehindNeg) {
-                uint32_t subMods = effMods;
-                bool hit = false;
-                for (size_t backStart = 0; backStart <= st.pos; ++backStart) {
-                    std::vector<DanglingEdge> subEx;
-                    size_t p = 0; int g = 1; std::string e;
-                    std::unordered_map<std::string, int> subNames;
-                    std::unordered_map<std::string, std::vector<int>> subAllNames;
-                    std::unordered_map<int, int> subEntries;
-                    std::vector<NfaInstr> subProg;
-                    int subEntry = compileAlternation(ins.subPattern, p, flavor, subMods, subProg, g,
-                                                      subNames, subAllNames, subEntries, subEx, e);
-                    int subMatch = static_cast<int>(subProg.size());
-                    subProg.push_back(NfaInstr{NfaOpKind::Match});
-                    patchEdges(subProg, subEx, subMatch);
-
-                    MatchSpan dummy;
-                    TraceResult subRes;
-                    bool subCommit = false;
-                    size_t subSkip = std::string::npos;
-                    if (e.empty() && subEntry >= 0 &&
-                        runBacktracking(subProg, subEntry, subMatch, subj.substr(backStart, st.pos - backStart),
-                                        0, prevMatchEnd, flavor, subMods, std::max(1, g), maxSteps,
-                                        subRes, dummy, subCommit, subSkip) &&
-                        dummy.end == st.pos - backStart) {
-                        hit = true;
-                        break;
-                    }
-                }
+                bool hit = evalLookbehind(ins.subPattern, subj, st.pos, prevMatchEnd, flavor, effMods, maxSteps);
                 bool pass = (ins.kind == NfaOpKind::LookbehindPos) ? hit : !hit;
                 tf.actionDesc = pass ? "Lookbehind passed" : "Lookbehind failed";
                 res.frames.push_back(std::move(tf));
                 if (pass) {
                     int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps, effMods);
+                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.verbScopeTag, st.mark, st.callStack, st.caps, effMods);
                 }
             } else {
                 bool hit = (st.pos < subj.size()) && charMatches(ins, subj[st.pos], effMods);
@@ -1590,8 +2015,66 @@ private:
                 res.frames.push_back(std::move(tf));
                 if (hit) {
                     int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                    stack.emplace_back(nxt, st.pos + 1, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps, effMods);
+                    stack.emplace_back(nxt, st.pos + 1, st.effStart, false, st.scopeTag, st.verbScopeTag, st.mark, st.callStack, st.caps, effMods);
                 }
+            }
+        }
+        return false;
+    }
+
+    static bool evalLookahead(
+        const std::string& subPat, const std::string& subj, size_t pos, size_t prevMatchEnd,
+        const FlavorSpec& flavor, uint32_t mods, uint32_t maxSteps)
+    {
+        std::vector<DanglingEdge> subEx;
+        size_t p = 0; int g = 1; std::string e;
+        std::unordered_map<std::string, int> subNames;
+        std::unordered_map<std::string, std::vector<int>> subAllNames;
+        std::unordered_map<int, int> subEntries;
+        std::vector<NfaInstr> subProg;
+        int subEntry = compileAlternation(subPat, p, flavor, mods, subProg, g,
+                                          subNames, subAllNames, subEntries, subEx, e);
+        int subMatch = static_cast<int>(subProg.size());
+        subProg.push_back(NfaInstr{NfaOpKind::Match});
+        patchEdges(subProg, subEx, subMatch);
+
+        MatchSpan dummy;
+        TraceResult subRes;
+        bool subCommit = false;
+        size_t subSkip = std::string::npos;
+        return (e.empty() && subEntry >= 0) &&
+            runBacktracking(subProg, subEntry, subMatch, subj.substr(pos), 0, prevMatchEnd,
+                            flavor, mods, std::max(1, g), maxSteps, subRes, dummy,
+                            subCommit, subSkip);
+    }
+
+    static bool evalLookbehind(
+        const std::string& subPat, const std::string& subj, size_t pos, size_t prevMatchEnd,
+        const FlavorSpec& flavor, uint32_t mods, uint32_t maxSteps)
+    {
+        for (size_t backStart = 0; backStart <= pos; ++backStart) {
+            std::vector<DanglingEdge> subEx;
+            size_t p = 0; int g = 1; std::string e;
+            std::unordered_map<std::string, int> subNames;
+            std::unordered_map<std::string, std::vector<int>> subAllNames;
+            std::unordered_map<int, int> subEntries;
+            std::vector<NfaInstr> subProg;
+            int subEntry = compileAlternation(subPat, p, flavor, mods, subProg, g,
+                                              subNames, subAllNames, subEntries, subEx, e);
+            int subMatch = static_cast<int>(subProg.size());
+            subProg.push_back(NfaInstr{NfaOpKind::Match});
+            patchEdges(subProg, subEx, subMatch);
+
+            MatchSpan dummy;
+            TraceResult subRes;
+            bool subCommit = false;
+            size_t subSkip = std::string::npos;
+            if (e.empty() && subEntry >= 0 &&
+                runBacktracking(subProg, subEntry, subMatch, subj.substr(backStart, pos - backStart),
+                                0, prevMatchEnd, flavor, mods, std::max(1, g), maxSteps,
+                                subRes, dummy, subCommit, subSkip) &&
+                dummy.end == pos - backStart) {
+                return true;
             }
         }
         return false;
