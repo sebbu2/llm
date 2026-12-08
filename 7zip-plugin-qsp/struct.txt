@@ -1,8 +1,0 @@
-7z-qsp-plugin/
-├── CMakeLists.txt
-├── include/
-│   └── 7z_interfaces.h    # Définitions COM autonomes compatibles 7-Zip SDK
-└── src/
-    ├── QspParser.hpp      # Décodage (+5), parseur .qsp/.gam/.qsps/.sav, générateur .qsps/.txt
-    ├── QspHandler.cpp     # Implémentation COM IInArchive + ICryptoGetTextPassword
-    └── DllExports.cpp     # Exports requis par 7-Zip/Formats/

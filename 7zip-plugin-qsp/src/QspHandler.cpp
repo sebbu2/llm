@@ -142,7 +142,7 @@ public:
         uint32_t count = allFilesMode ? static_cast<uint32_t>(_items.size()) : numItems;
 
         // Vérification du mot de passe si le fichier .qsp en exige un
-        if (_parser.isEncrypted) {
+        if (false && _parser.isEncrypted) {
             ICryptoGetTextPassword* getTextPassword = nullptr;
             if (extractCallback->QueryInterface(IID_ICryptoGetTextPassword, reinterpret_cast<void**>(&getTextPassword)) == S_OK && getTextPassword) {
                 BSTR userPassBstr = nullptr;
