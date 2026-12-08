@@ -26,6 +26,15 @@ private:
 #endif
     }
 
+	static void SetPropU64(PROPVARIANT* prop, uint64_t v) {
+        prop->vt = VT_UI8;
+#ifdef _WIN32
+        prop->uhVal.QuadPart = v;
+#else
+        prop->uhVal = v;
+#endif
+    }
+
     static bool IsGuidEqual(REFIID a, REFIID b) {
         return std::memcmp(&a, &b, sizeof(GUID)) == 0;
     }
@@ -113,12 +122,10 @@ public:
                 value->boolVal = VARIANT_FALSE;
                 break;
             case kpidSize:
-                value->vt = VT_UI8;
-                value->uhVal = item.content.size();
+                SetPropU64(value, item.content.size());
                 break;
             case kpidPackSize:
-                value->vt = VT_UI8;
-                value->uhVal = _rawSize / (_items.empty() ? 1 : _items.size());
+                SetPropU64(value, _rawSize / (_items.empty() ? 1 : _items.size()));
                 break;
             case kpidEncrypted:
                 value->vt = VT_BOOL;

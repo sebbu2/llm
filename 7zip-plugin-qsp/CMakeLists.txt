@@ -9,21 +9,30 @@ add_library(QspFormat SHARED
     src/DllExports.cpp
 )
 
-target_include_directories(QspFormat PRIVATE include src)
+target_include_directories(QspFormat PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+set_target_properties(QspFormat PROPERTIES
+    OUTPUT_NAME "Qsp"
+    PREFIX ""
+)
 
 if(WIN32)
-    # 7-Zip attend une DLL sans préfixe "lib" dans le dossier Formats/
-    set_target_properties(QspFormat PROPERTIES
-        PREFIX ""
-        OUTPUT_NAME "Qsp"
-        SUFFIX ".dll"
-    )
-    target_compile_definitions(QspFormat PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN)
+    target_compile_definitions(QspFormat PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0601)
+    set_target_properties(QspFormat PROPERTIES SUFFIX ".dll")
     target_link_libraries(QspFormat PRIVATE oleaut32 uuid)
-else()
-    # Pour 7zz sous Linux / macOS
-    set_target_properties(QspFormat PROPERTIES
-        PREFIX ""
-        OUTPUT_NAME "Qsp"
+endif()
+
+if(MINGW)
+    list(REMOVE_ITEM CMAKE_CXX_IMPLICIT_LINK_LIBRARIES "winpthread")
+    list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES "winpthread")
+
+    set(CMAKE_SHARED_LINKER_FLAGS
+        "${CMAKE_SHARED_LINKER_FLAGS} -static -static-libgcc -static-libstdc++ -Wl,-Bstatic -l:libwinpthread.a"
+    )
+    set(CMAKE_EXE_LINKER_FLAGS
+        "${CMAKE_EXE_LINKER_FLAGS} -static -static-libgcc -static-libstdc++ -Wl,-Bstatic -l:libwinpthread.a"
     )
 endif()
