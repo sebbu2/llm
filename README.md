@@ -5,9 +5,10 @@ Contains all my llm-generated projects
 | --- | --- | --- |
 | 2d-character-animation-converters | python | convert between the different alternatives libs for Live2D and Spine2D |
 | [binary-templates](binary-templates/) | python | converter between binary templates/scripts for 010editor, binary ninja, gnu poke, hex editor neo, imhex, kaitaistruct, rehex, ultraedit, wireshark, etc... also include tests |
-| [7zip-plugin-godot](7zip-plugin-godot/) | c++ |allow 7zip to open godot's .pck files |
-| [7zip-plugin-htmlsaves](7zip-plugin-htmlsaves/) | c++ |allow 7zip to open html (twinery, sugarcube, harlowe) .save files |
-| [7zip-plugin-rpgmaker](7zip-plugin-rpgmaker/) | c++ | allow 7zip to open rpg maker files (rgssad, rgss2a, rgss3a, rxdata, rvdata, rvdata2, rpgsave, rmmzsave)|
+| [7zip-plugin-godot](7zip-plugin-godot/) | c++ | allow 7zip to open godot's .pck files |
+| [7zip-plugin-htmlsaves](7zip-plugin-htmlsaves/) | c++ | allow 7zip to open html (twinery, sugarcube, harlowe) .save files |
+| [7zip-plugin-qsp](7zip-plugin-qsp/) | c++ | allow 7zip to open qsp files (qsp, qsps) and its associated sav |
+| [7zip-plugin-rpgmaker](7zip-plugin-rpgmaker/) | c++ | allow 7zip to open rpg maker files (rgssad, rgss2a, rgss3a, rxdata, rvdata, rvdata2, rpgsave, rmmzsave) |
 | [curl-archives](curl-archives/) | c++ | list remote archives (zip, etc...) and download just a single file from it |
 | [detect-game-engine](detect-game-engine/) | powershell | script that detect the game engine of a given game in a path |
 | [fltk-sfml](fltk-sfml/) | c++ | small project that uses fltk to make a window and sfml for graphisms |
@@ -17,6 +18,7 @@ Contains all my llm-generated projects
 | [list-mobile-backups](list-mobile-backups/) | python | list mobile backups (android adb, apple icloud, apple itunes, google one, helium backup) |
 | [omnimail](omnimail) | python | cli mail (pop3/imap4/smtp/jmap) client that can act as a fake sieve server, or apply thunderbird filters. include a repl. |
 | [php-infos](php-infos/) | php | php script that lists extensions and their metadata, dependencies, version, constant, ini entries, classes and functions. Uses reflection for it. can also compare it to the official documentation |
+| [regex-debug](regex-debug/) | c++ | allow to debug regex step-by-step with a GUI. support several engines |
 | [rpgmaker_tracker](rpgmaker_tracker/) | python | read a rpg maker game's data and save, detects quests and tells where/how to continue them. doesn't modify anything |
 | [rpg-maker-bridge](rpg-maker-bridge/) | c# | hooks into rpg maker with a dll. has a gui took to interact with it, for example heal HP/MP or change party gold amount |
 | [sfml-live2d](sfml-live2d/) | c++ | small project that uses smfl for graphisms and show a live2d animated avatar |

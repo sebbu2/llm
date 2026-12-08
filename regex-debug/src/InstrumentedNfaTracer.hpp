@@ -54,7 +54,7 @@ struct NfaInstr {
     NfaOpKind kind = NfaOpKind::CharLiteral;
     char ch = '\0';
     bool negated = false;
-    std::string classChars;
+    std::string classChars = {};
     bool shorthandDigit = false;
     bool shorthandWord = false;
     bool shorthandSpace = false;
@@ -64,8 +64,8 @@ struct NfaInstr {
     uint32_t localMods = 0;
     size_t patOffset = 0;
     size_t patLength = 1;
-    std::string subPattern;
-    std::string verbName;
+    std::string subPattern = {};
+    std::string verbName = {};
 };
 
 struct TraceFrame {
@@ -100,7 +100,12 @@ struct TraceResult {
     std::vector<TraceFrame> frames;
     std::vector<MatchSpan> matches;
     std::unordered_map<std::string, int> groupNames;
+    std::unordered_map<std::string, std::vector<int>> allGroupNames;
 };
+
+[[maybe_unused]] static uint32_t applyInlineFlagDiff(uint32_t baseMods, uint32_t setMask, uint32_t clearMask) {
+    return (baseMods | setMask) & ~clearMask;
+}
 
 class InstrumentedNfaTracer {
 public:
@@ -138,7 +143,7 @@ public:
         std::unordered_map<int, int> groupEntryPc;
 
         int entry = compileAlternation(pattern, pos, flavor, effectiveMods, prog, nextGroup,
-                                       res.groupNames, groupEntryPc, openEdges, res.error);
+                                       res.groupNames, res.allGroupNames, groupEntryPc, openEdges, res.error);
         if (!res.error.empty() || entry < 0) return res;
 
         if (pos < pattern.size()) {
@@ -354,6 +359,30 @@ private:
         std::vector<DanglingEdge> exits;
     };
 
+    struct CallFrame {
+        int returnPc = 0;
+        int depth = 0;
+    };
+
+    struct State {
+        int pc = 0;
+        size_t pos = 0;
+        size_t effStart = 0;
+        bool isBacktrack = false;
+        int scopeTag = 0;
+        std::string mark = {};
+        std::vector<CallFrame> callStack = {};
+        std::vector<std::pair<size_t, size_t>> caps = {};
+        uint32_t frameMods = 0;
+
+        State(int p, size_t sPos, size_t eStart, bool bt, int sTag,
+              std::string m, std::vector<CallFrame> cs,
+              std::vector<std::pair<size_t, size_t>> c, uint32_t fMods = 0)
+            : pc(p), pos(sPos), effStart(eStart), isBacktrack(bt),
+              scopeTag(sTag), mark(std::move(m)), callStack(std::move(cs)),
+              caps(std::move(c)), frameMods(fMods) {}
+    };
+
     static void patchEdges(std::vector<NfaInstr>& prog, const std::vector<DanglingEdge>& edges, int targetPc) {
         for (const auto& e : edges) {
             if (e.instrPc < 0 || e.instrPc >= static_cast<int>(prog.size())) continue;
@@ -541,13 +570,14 @@ private:
         const std::string& p, size_t& pos, const FlavorSpec& flavor, uint32_t mods,
         std::vector<NfaInstr>& prog, int& nextGroup,
         std::unordered_map<std::string, int>& groupNames,
+        std::unordered_map<std::string, std::vector<int>>& allGroupNames,
         std::unordered_map<int, int>& groupEntryPc,
         std::vector<DanglingEdge>& outExits, std::string& err)
     {
         std::vector<CompiledFragment> branches;
         std::vector<DanglingEdge> bExits;
         int firstEntry = compileConcat(p, pos, flavor, mods, prog, nextGroup,
-                                       groupNames, groupEntryPc, bExits, err);
+                                       groupNames, allGroupNames, groupEntryPc, bExits, err);
         if (!err.empty() || firstEntry < 0) return -1;
         branches.push_back({firstEntry, std::move(bExits)});
 
@@ -555,7 +585,7 @@ private:
             ++pos;
             std::vector<DanglingEdge> rExits;
             int rhsEntry = compileConcat(p, pos, flavor, mods, prog, nextGroup,
-                                         groupNames, groupEntryPc, rExits, err);
+                                         groupNames, allGroupNames, groupEntryPc, rExits, err);
             if (!err.empty() || rhsEntry < 0) return -1;
             branches.push_back({rhsEntry, std::move(rExits)});
         }
@@ -588,6 +618,7 @@ private:
         const std::string& p, size_t& pos, const FlavorSpec& flavor, uint32_t mods,
         std::vector<NfaInstr>& prog, int& nextGroup,
         std::unordered_map<std::string, int>& groupNames,
+        std::unordered_map<std::string, std::vector<int>>& allGroupNames,
         std::unordered_map<int, int>& groupEntryPc,
         std::vector<DanglingEdge>& outExits, std::string& err)
     {
@@ -603,7 +634,7 @@ private:
             }
             std::vector<DanglingEdge> itemExits;
             int atomPc = compileQuantifiedAtom(p, pos, flavor, mods, prog, nextGroup,
-                                               groupNames, groupEntryPc, itemExits, err);
+                                               groupNames, allGroupNames, groupEntryPc, itemExits, err);
             if (!err.empty() || atomPc < 0) return -1;
             items.push_back({atomPc, std::move(itemExits)});
         }
@@ -714,6 +745,7 @@ private:
         const std::string& p, size_t& pos, const FlavorSpec& flavor, uint32_t mods,
         std::vector<NfaInstr>& prog, int& nextGroup,
         std::unordered_map<std::string, int>& groupNames,
+        std::unordered_map<std::string, std::vector<int>>& allGroupNames,
         std::unordered_map<int, int>& groupEntryPc,
         std::vector<DanglingEdge>& outExits, std::string& err)
     {
@@ -892,11 +924,12 @@ private:
                 int grp = capturing ? nextGroup++ : 0;
                 if (capturing && !grpName.empty()) {
                     groupNames[grpName] = grp;
+                    allGroupNames[grpName].push_back(grp);
                 }
 
                 std::vector<DanglingEdge> innerExits;
                 int inner = compileAlternation(p, pos, flavor, scopedMods, prog, nextGroup,
-                                               groupNames, groupEntryPc, innerExits, err);
+                                               groupNames, allGroupNames, groupEntryPc, innerExits, err);
                 if (!err.empty() || inner < 0) return -1;
 
                 if (capturing) {
@@ -1257,28 +1290,18 @@ private:
         const FlavorSpec& flavor, uint32_t mods, int totalGroups, uint32_t maxSteps,
         TraceResult& res, MatchSpan& outBest, bool& outCommit, size_t& outSkipTo)
     {
-        struct CallFrame {
-            int returnPc = matchPc;
-            int depth = 0;
-        };
-
-        struct State {
-            int pc;
-            size_t pos;
-            size_t effStart;
-            bool isBacktrack;
-            int scopeTag = 0;
-            std::string mark;
-            std::vector<CallFrame> callStack;
-            std::vector<std::pair<size_t, size_t>> caps;
-        };
+        (void)flavor;
+        const int defaultReturnPc = matchPc;
 
         std::vector<std::pair<size_t, size_t>> initCaps(totalGroups, {std::string::npos, std::string::npos});
         initCaps[0] = {startPos, startPos};
 
         int nextScope = 1;
         std::vector<State> stack;
-        stack.push_back({entryPc, startPos, startPos, false, 0, "", {}, std::move(initCaps)});
+        stack.emplace_back(entryPc, startPos, startPos, false, 0, std::string{},
+                           std::vector<CallFrame>{CallFrame{defaultReturnPc, 0}},
+                           std::move(initCaps), mods);
+        stack.back().callStack.clear();
         size_t maxReachedPos = startPos;
 
         while (!stack.empty()) {
@@ -1312,6 +1335,8 @@ private:
             tf.captures = capsWith0;
             tf.activePcs.push_back(st.pc);
 
+            uint32_t effMods = st.frameMods | ins.localMods;
+
             if (st.pc == matchPc) {
                 if (!st.callStack.empty()) {
                     CallFrame ret = st.callStack.back();
@@ -1319,8 +1344,8 @@ private:
                     retStack.pop_back();
                     tf.actionDesc = "Subroutine return";
                     res.frames.push_back(std::move(tf));
-                    stack.push_back({ret.returnPc, st.pos, st.effStart, false,
-                                     st.scopeTag, st.mark, std::move(retStack), st.caps});
+                    stack.emplace_back(ret.returnPc, st.pos, st.effStart, false,
+                                       st.scopeTag, st.mark, std::move(retStack), st.caps, effMods);
                     continue;
                 }
 
@@ -1339,14 +1364,14 @@ private:
                 res.frames.push_back(std::move(tf));
                 int b = (ins.targetB >= 0) ? ins.targetB : matchPc;
                 int a = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                stack.push_back({b, st.pos, st.effStart, true, st.scopeTag, st.mark, st.callStack, st.caps});
-                stack.push_back({a, st.pos, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps});
+                stack.emplace_back(b, st.pos, st.effStart, true, st.scopeTag, st.mark, st.callStack, st.caps, effMods);
+                stack.emplace_back(a, st.pos, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps, effMods);
             } else if (ins.kind == NfaOpKind::AtomicEnter) {
                 int cutTag = nextScope++;
                 tf.actionDesc = "Enter atomic group";
                 res.frames.push_back(std::move(tf));
                 int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                stack.push_back({nxt, st.pos, st.effStart, false, cutTag, st.mark, st.callStack, st.caps});
+                stack.emplace_back(nxt, st.pos, st.effStart, false, cutTag, st.mark, st.callStack, st.caps, effMods);
             } else if (ins.kind == NfaOpKind::AtomicExit) {
                 // Discard any pending backtrack states created inside this atomic scope
                 int cutTag = st.scopeTag;
@@ -1357,7 +1382,7 @@ private:
                 tf.actionDesc = "Commit atomic group (pruned inner backtracks)";
                 res.frames.push_back(std::move(tf));
                 int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                stack.push_back({nxt, st.pos, st.effStart, false, 0, st.mark, st.callStack, st.caps});
+                stack.emplace_back(nxt, st.pos, st.effStart, false, 0, st.mark, st.callStack, st.caps, effMods);
             } else if (ins.kind == NfaOpKind::SubroutineCall) {
                 if (st.callStack.size() >= 64) {
                     res.error = "Recursion call stack limit exceeded";
@@ -1370,16 +1395,16 @@ private:
                 res.frames.push_back(std::move(tf));
 
                 auto nextCalls = st.callStack;
-                nextCalls.push_back({retPc, static_cast<int>(nextCalls.size()) + 1});
-                stack.push_back({subEntry, st.pos, st.effStart, false, st.scopeTag,
-                                 st.mark, std::move(nextCalls), st.caps});
+                nextCalls.push_back(CallFrame{retPc, static_cast<int>(nextCalls.size()) + 1});
+                stack.emplace_back(subEntry, st.pos, st.effStart, false, st.scopeTag,
+                                   st.mark, std::move(nextCalls), st.caps, effMods);
             } else if (ins.kind == NfaOpKind::VerbAction) {
                 std::string nextMark = ins.subPattern.empty() ? st.mark : ins.subPattern;
                 if (ins.verbName == "MARK") {
                     tf.actionDesc = "Set (*MARK)";
                     res.frames.push_back(std::move(tf));
                     int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                    stack.push_back({nxt, st.pos, st.effStart, false, st.scopeTag, nextMark, st.callStack, st.caps});
+                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, nextMark, st.callStack, st.caps, effMods);
                 } else if (ins.verbName == "FAIL") {
                     tf.actionDesc = "(*FAIL) forced backtrack";
                     res.frames.push_back(std::move(tf));
@@ -1399,7 +1424,7 @@ private:
                     tf.actionDesc = "(*PRUNE) backtrack control";
                     res.frames.push_back(std::move(tf));
                     int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                    stack.push_back({nxt, st.pos, st.effStart, false, st.scopeTag, nextMark, st.callStack, st.caps});
+                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, nextMark, st.callStack, st.caps, effMods);
                 } else if (ins.verbName == "SKIP") {
                     outSkipTo = st.pos;
                     stack.clear();
@@ -1416,13 +1441,13 @@ private:
                     tf.actionDesc = "Control verb (*" + ins.verbName + ")";
                     res.frames.push_back(std::move(tf));
                     int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                    stack.push_back({nxt, st.pos, st.effStart, false, st.scopeTag, nextMark, st.callStack, st.caps});
+                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, nextMark, st.callStack, st.caps, effMods);
                 }
             } else if (ins.kind == NfaOpKind::ResetMatchStart) {
                 tf.actionDesc = "(\\K) reset match start";
                 res.frames.push_back(std::move(tf));
                 int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                stack.push_back({nxt, st.pos, st.pos, false, st.scopeTag, st.mark, st.callStack, st.caps});
+                stack.emplace_back(nxt, st.pos, st.pos, false, st.scopeTag, st.mark, st.callStack, st.caps, effMods);
             } else if (ins.kind == NfaOpKind::NewlineSeq) {
                 size_t nlLen = 0;
                 bool hit = matchNewlineSeq(subj, st.pos, nlLen);
@@ -1431,7 +1456,7 @@ private:
                 res.frames.push_back(std::move(tf));
                 if (hit) {
                     int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                    stack.push_back({nxt, st.pos + nlLen, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps});
+                    stack.emplace_back(nxt, st.pos + nlLen, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps, effMods);
                 }
             } else if (ins.kind == NfaOpKind::SaveStart) {
                 tf.actionDesc = "Capture group start";
@@ -1441,7 +1466,7 @@ private:
                     nextCaps[ins.groupIndex].first = st.pos;
                 }
                 int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                stack.push_back({nxt, st.pos, st.effStart, false, st.scopeTag, st.mark, st.callStack, std::move(nextCaps)});
+                stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.mark, st.callStack, std::move(nextCaps), effMods);
             } else if (ins.kind == NfaOpKind::SaveEnd) {
                 tf.actionDesc = "Capture group end";
                 res.frames.push_back(std::move(tf));
@@ -1450,24 +1475,23 @@ private:
                     nextCaps[ins.groupIndex].second = st.pos;
                 }
                 int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                stack.push_back({nxt, st.pos, st.effStart, false, st.scopeTag, st.mark, st.callStack, std::move(nextCaps)});
+                stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.mark, st.callStack, std::move(nextCaps), effMods);
             } else if (ins.kind == NfaOpKind::AnchorStart ||
                        ins.kind == NfaOpKind::AnchorEnd ||
                        ins.kind == NfaOpKind::AnchorSubjectStart ||
                        ins.kind == NfaOpKind::AnchorPrevMatch ||
                        ins.kind == NfaOpKind::AnchorEndAbs ||
                        ins.kind == NfaOpKind::WordBoundary) {
-                bool ok = anchorMatches(ins, subj, st.pos, startPos, prevMatchEnd, mods);
+                bool ok = anchorMatches(ins, subj, st.pos, startPos, prevMatchEnd, effMods);
                 tf.actionDesc = ok ? "Assertion matched" : "Assertion failed";
                 res.frames.push_back(std::move(tf));
                 if (ok) {
                     int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                    stack.push_back({nxt, st.pos, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps});
+                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps, effMods);
                 }
             } else if (ins.kind == NfaOpKind::Backref) {
                 bool ok = false;
                 size_t advance = 0;
-                uint32_t effMods = mods | ins.localMods;
                 if (ins.groupIndex > 0 && ins.groupIndex < static_cast<int>(st.caps.size())) {
                     auto [gs, ge] = st.caps[ins.groupIndex];
                     if (gs != std::string::npos && ge != std::string::npos && ge >= gs) {
@@ -1492,17 +1516,18 @@ private:
                 res.frames.push_back(std::move(tf));
                 if (ok) {
                     int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                    stack.push_back({nxt, st.pos + advance, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps});
+                    stack.emplace_back(nxt, st.pos + advance, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps, effMods);
                 }
             } else if (ins.kind == NfaOpKind::LookaheadPos || ins.kind == NfaOpKind::LookaheadNeg) {
-                uint32_t subMods = mods | ins.localMods;
+                uint32_t subMods = effMods;
                 std::vector<DanglingEdge> subEx;
                 size_t p = 0; int g = 1; std::string e;
                 std::unordered_map<std::string, int> subNames;
+                std::unordered_map<std::string, std::vector<int>> subAllNames;
                 std::unordered_map<int, int> subEntries;
                 std::vector<NfaInstr> subProg;
                 int subEntry = compileAlternation(ins.subPattern, p, flavor, subMods, subProg, g,
-                                                  subNames, subEntries, subEx, e);
+                                                  subNames, subAllNames, subEntries, subEx, e);
                 int subMatch = static_cast<int>(subProg.size());
                 subProg.push_back(NfaInstr{NfaOpKind::Match});
                 patchEdges(subProg, subEx, subMatch);
@@ -1520,19 +1545,20 @@ private:
                 res.frames.push_back(std::move(tf));
                 if (pass) {
                     int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                    stack.push_back({nxt, st.pos, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps});
+                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps, effMods);
                 }
             } else if (ins.kind == NfaOpKind::LookbehindPos || ins.kind == NfaOpKind::LookbehindNeg) {
-                uint32_t subMods = mods | ins.localMods;
+                uint32_t subMods = effMods;
                 bool hit = false;
                 for (size_t backStart = 0; backStart <= st.pos; ++backStart) {
                     std::vector<DanglingEdge> subEx;
                     size_t p = 0; int g = 1; std::string e;
                     std::unordered_map<std::string, int> subNames;
+                    std::unordered_map<std::string, std::vector<int>> subAllNames;
                     std::unordered_map<int, int> subEntries;
                     std::vector<NfaInstr> subProg;
                     int subEntry = compileAlternation(ins.subPattern, p, flavor, subMods, subProg, g,
-                                                      subNames, subEntries, subEx, e);
+                                                      subNames, subAllNames, subEntries, subEx, e);
                     int subMatch = static_cast<int>(subProg.size());
                     subProg.push_back(NfaInstr{NfaOpKind::Match});
                     patchEdges(subProg, subEx, subMatch);
@@ -1555,16 +1581,16 @@ private:
                 res.frames.push_back(std::move(tf));
                 if (pass) {
                     int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                    stack.push_back({nxt, st.pos, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps});
+                    stack.emplace_back(nxt, st.pos, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps, effMods);
                 }
             } else {
-                bool hit = (st.pos < subj.size()) && charMatches(ins, subj[st.pos], mods);
+                bool hit = (st.pos < subj.size()) && charMatches(ins, subj[st.pos], effMods);
                 tf.consumedChar = hit;
                 tf.actionDesc = hit ? "Consumed char" : "Char mismatch";
                 res.frames.push_back(std::move(tf));
                 if (hit) {
                     int nxt = (ins.targetA >= 0) ? ins.targetA : matchPc;
-                    stack.push_back({nxt, st.pos + 1, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps});
+                    stack.emplace_back(nxt, st.pos + 1, st.effStart, false, st.scopeTag, st.mark, st.callStack, st.caps, effMods);
                 }
             }
         }

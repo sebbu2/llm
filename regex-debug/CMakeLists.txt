@@ -38,25 +38,6 @@ add_executable(RegexCoachImGui
     ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer2.cpp
 )
 
-enable_testing()
-
-add_executable(RegexCoachTests
-    tests/test_regex_features.cpp
-    src/RegexEngineCatalog.hpp
-    src/RegexPolicyGuard.hpp
-    src/InstrumentedNfaTracer.hpp
-)
-
-target_include_directories(RegexCoachTests PRIVATE src)
-
-if(MSVC)
-    target_compile_options(RegexCoachTests PRIVATE /W4 /permissive-)
-else()
-    target_compile_options(RegexCoachTests PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-add_test(NAME RegexCoachFeatureSuite COMMAND RegexCoachTests)
-
 target_include_directories(RegexCoachImGui PRIVATE
     src
     ${imgui_SOURCE_DIR}
@@ -64,6 +45,7 @@ target_include_directories(RegexCoachImGui PRIVATE
 )
 
 target_link_libraries(RegexCoachImGui PRIVATE
+		SDL2::SDL2main
     SDL2::SDL2
 )
 
@@ -77,3 +59,48 @@ if(MSVC)
 else()
     target_compile_options(RegexCoachImGui PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+
+option(ENABLE_NATIVE_PCRE2 "Link native libpcre2-8 for PCRE2 callout tracing and tests" ON)
+
+set(PCRE2_LINK_TARGET "")
+if(ENABLE_NATIVE_PCRE2)
+    find_package(PCRE2 CONFIG QUIET)
+    if(PCRE2_FOUND AND TARGET PCRE2::8BIT)
+        set(PCRE2_LINK_TARGET PCRE2::8BIT)
+    elseif(PkgConfig_FOUND)
+        pkg_check_modules(PCRE2 QUIET IMPORTED_TARGET libpcre2-8)
+        if(PCRE2_FOUND)
+            set(PCRE2_LINK_TARGET PkgConfig::PCRE2)
+        endif()
+    endif()
+endif()
+
+if(PCRE2_LINK_TARGET)
+    target_compile_definitions(RegexCoachImGui PRIVATE HAS_LIBPCRE2=1)
+    target_link_libraries(RegexCoachImGui PRIVATE ${PCRE2_LINK_TARGET})
+endif()
+
+enable_testing()
+
+add_executable(RegexCoachTests
+    tests/test_regex_features.cpp
+    src/RegexEngineCatalog.hpp
+    src/RegexPolicyGuard.hpp
+    src/InstrumentedNfaTracer.hpp
+)
+
+target_include_directories(RegexCoachTests PRIVATE src)
+
+if(PCRE2_LINK_TARGET)
+    target_compile_definitions(RegexCoachTests PRIVATE HAS_LIBPCRE2=1)
+    target_link_libraries(RegexCoachTests PRIVATE ${PCRE2_LINK_TARGET})
+endif()
+
+if(MSVC)
+    target_compile_options(RegexCoachTests PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(RegexCoachTests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_test(NAME RegexCoachFeatureSuite COMMAND RegexCoachTests)
+
