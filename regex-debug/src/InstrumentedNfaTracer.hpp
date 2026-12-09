@@ -380,7 +380,7 @@ private:
         size_t offset = 0;
 
         while (offset <= subject.size() && !res.truncated) {
-            uint32_t matchOpts = PCRE2_NO_START_OPTIMIZE;
+            uint32_t matchOpts = 0;
             if (traceAllAttempts) {
                 matchOpts |= PCRE2_ANCHORED;
             }
