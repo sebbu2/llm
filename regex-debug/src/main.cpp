@@ -57,51 +57,45 @@ static void renderSpanOverlay(
     }
 }
 
-// Places the next widget inline if it fits within maxLineWidth, or wraps to a new line first.
-static void placeInlineOrWrap(float neededWidth, float maxLineWidth, bool& atLineStart) {
-    const ImGuiStyle& style = ImGui::GetStyle();
-    float nextX = atLineStart
-        ? style.WindowPadding.x
-        : (ImGui::GetCursorPosX() + style.ItemSpacing.x);
+// Tracks true horizontal cursor position against the visible content right edge so items wrap reliably.
+struct WrapRow {
+    float startX = 0.0f;
+    float maxRightX = 0.0f;
+    float curX = 0.0f;
+    bool firstOnLine = true;
 
-    if (!atLineStart && (nextX + neededWidth + 4.0f) > maxLineWidth) {
-        ImGui::NewLine();
-        atLineStart = true;
-        return;
+    explicit WrapRow(float visibleWidth) {
+        const ImGuiStyle& style = ImGui::GetStyle();
+        startX = ImGui::GetCursorPosX();
+        maxRightX = startX + std::max(120.0f, visibleWidth - style.ScrollbarSize);
+        curX = startX;
+        firstOnLine = true;
     }
 
-    if (!atLineStart) {
-        ImGui::SameLine(0.0f, style.ItemSpacing.x);
+    void place(float itemWidth) {
+        const ImGuiStyle& style = ImGui::GetStyle();
+        if (!firstOnLine) {
+            float nextX = curX + style.ItemSpacing.x;
+            if (nextX + itemWidth > maxRightX) {
+                ImGui::NewLine();
+                curX = startX;
+                firstOnLine = true;
+            } else {
+                ImGui::SameLine(0.0f, style.ItemSpacing.x);
+                curX = nextX;
+            }
+        }
+        curX += itemWidth;
+        firstOnLine = false;
     }
-    atLineStart = false;
-}
 
-// Wraps long text/labels to fit within the available viewport width
-static void wrappedText(const char* fmt, ...) {
-    char buf[2048];
-    va_list args;
-    va_start(args, fmt);
-    std::vsnprintf(buf, sizeof(buf), fmt, args);
-    va_end(args);
-
-    float wrapX = ImGui::GetCursorPosX() + std::max(120.0f, ImGui::GetContentRegionAvail().x);
-    ImGui::PushTextWrapPos(wrapX);
-    ImGui::TextUnformatted(buf);
-    ImGui::PopTextWrapPos();
-}
-
-static void wrappedTextColored(const ImVec4& col, const char* fmt, ...) {
-    char buf[2048];
-    va_list args;
-    va_start(args, fmt);
-    std::vsnprintf(buf, sizeof(buf), fmt, args);
-    va_end(args);
-
-    float wrapX = ImGui::GetCursorPosX() + std::max(120.0f, ImGui::GetContentRegionAvail().x);
-    ImGui::PushTextWrapPos(wrapX);
-    ImGui::TextColored(col, "%s", buf);
-    ImGui::PopTextWrapPos();
-}
+    void finish() {
+        if (!firstOnLine) {
+            ImGui::NewLine();
+            firstOnLine = true;
+        }
+    }
+};
 
 int main(int argc, char* argv[]) {
     (void)argc; (void)argv;
@@ -205,73 +199,83 @@ int main(int argc, char* argv[]) {
         ImGui::Begin("RegexCoachMain", nullptr, mainFlags);
 
         const ImGuiStyle& style = ImGui::GetStyle();
-        const float rowMaxWidth = std::max(180.0f, vp->WorkSize.x - style.WindowPadding.x * 2.0f);
-        const float minFieldWidth = std::min(rowMaxWidth, 240.0f);
-        const float lineHeightWithPad = ImGui::GetTextLineHeight() + style.FramePadding.y * 2.0f + style.ItemSpacing.y;
-        const float minTwoLineHeight = lineHeightWithPad * 2.0f + style.FramePadding.y * 2.0f;
+        const float lineH = ImGui::GetTextLineHeightWithSpacing();
+        const float visibleWidth = std::max(160.0f, vp->WorkSize.x - style.WindowPadding.x * 2.0f);
 
-        // Top bar: Engine selector, color toggle, step-all-data toggle, and wrapping modifiers
+        // Minimum 2 lines of text + vertical padding + horizontal scrollbar room
+        const float minTwoLineBoxH = lineH * 2.0f + style.FramePadding.y * 2.0f + style.ScrollbarSize + 4.0f;
+        const float minTwoLineTableH = ImGui::GetFrameHeightWithSpacing() + lineH * 2.0f + style.ScrollbarSize + 6.0f;
+
+        // 1. Regex options row (Engine, Colorize, Step through all data) — wraps cleanly
         const FlavorSpec& curFlavor = flavors[flavorIdx];
-        bool atLineStart = true;
+        {
+            WrapRow row(visibleWidth);
 
-        float comboWidgetW = std::min(240.0f, std::max(140.0f, rowMaxWidth - ImGui::CalcTextSize("Engine").x - style.ItemInnerSpacing.x));
-        float comboTotalW = comboWidgetW + ImGui::CalcTextSize("Engine").x + style.ItemInnerSpacing.x;
-        placeInlineOrWrap(comboTotalW, rowMaxWidth, atLineStart);
-        ImGui::SetNextItemWidth(comboWidgetW);
-        if (ImGui::BeginCombo("Engine", curFlavor.displayName)) {
-            for (int i = 0; i < static_cast<int>(flavors.size()); ++i) {
-                bool selected = (i == flavorIdx);
-                if (ImGui::Selectable(flavors[i].displayName, selected)) {
-                    flavorIdx = i;
-                    dirty = true;
+            float comboBoxW = std::min(230.0f, std::max(120.0f, visibleWidth - 70.0f));
+            float comboTotalW = comboBoxW + ImGui::CalcTextSize("Engine").x + style.ItemInnerSpacing.x + 4.0f;
+            row.place(comboTotalW);
+            ImGui::SetNextItemWidth(comboBoxW);
+            if (ImGui::BeginCombo("Engine", curFlavor.displayName)) {
+                for (int i = 0; i < static_cast<int>(flavors.size()); ++i) {
+                    bool selected = (i == flavorIdx);
+                    if (ImGui::Selectable(flavors[i].displayName, selected)) {
+                        flavorIdx = i;
+                        dirty = true;
+                    }
+                    if (selected) ImGui::SetItemDefaultFocus();
                 }
-                if (selected) ImGui::SetItemDefaultFocus();
+                ImGui::EndCombo();
             }
-            ImGui::EndCombo();
-        }
 
-        const char* colorLabel = "Colorize Regex & Output";
-        float colorW = ImGui::CalcTextSize(colorLabel).x + ImGui::GetFrameHeight() + style.ItemInnerSpacing.x;
-        placeInlineOrWrap(colorW, rowMaxWidth, atLineStart);
-        ImGui::Checkbox(colorLabel, &palette.colorizeEnabled);
+            const char* colorLabel = "Colorize Regex & Output";
+            float colorW = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(colorLabel).x + 6.0f;
+            row.place(colorW);
+            ImGui::Checkbox(colorLabel, &palette.colorizeEnabled);
 
-        const char* allDataLabel = "Step through all data";
-        float allDataW = ImGui::CalcTextSize(allDataLabel).x + ImGui::GetFrameHeight() + style.ItemInnerSpacing.x;
-        placeInlineOrWrap(allDataW, rowMaxWidth, atLineStart);
-        if (ImGui::Checkbox(allDataLabel, &stepThroughAllData)) {
-            dirty = true;
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Trace across all subject offsets and attempts rather than stopping/skipping to matches");
-        }
-
-        for (const auto& m : curFlavor.modifiers) {
-            char label[96];
-            std::snprintf(label, sizeof(label), "%c (%s)", m.flag, m.name);
-            float modW = ImGui::CalcTextSize(label).x + ImGui::GetFrameHeight() + style.ItemInnerSpacing.x;
-            placeInlineOrWrap(modW, rowMaxWidth, atLineStart);
-
-            bool enabled = (activeModifiers & m.bit) != 0;
-            if (ImGui::Checkbox(label, &enabled)) {
-                if (enabled) activeModifiers |= m.bit;
-                else activeModifiers &= ~m.bit;
+            const char* allDataLabel = "Step through all data";
+            float allDataW = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(allDataLabel).x + 6.0f;
+            row.place(allDataW);
+            if (ImGui::Checkbox(allDataLabel, &stepThroughAllData)) {
                 dirty = true;
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", m.description);
-        }
-        if (!atLineStart) ImGui::NewLine();
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Trace across all subject offsets and attempts rather than stopping/skipping to matches");
+            }
 
-        // Policy Guard controls (wrapping combos & selectables)
+            row.finish();
+        }
+
+        // 2. Engine Modifiers (wrapped across as many lines as needed)
+        if (!curFlavor.modifiers.empty()) {
+            WrapRow modRow(visibleWidth);
+            for (const auto& m : curFlavor.modifiers) {
+                char label[96];
+                std::snprintf(label, sizeof(label), "%c (%s)", m.flag, m.name);
+                float modW = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label).x + 8.0f;
+                modRow.place(modW);
+
+                bool enabled = (activeModifiers & m.bit) != 0;
+                if (ImGui::Checkbox(label, &enabled)) {
+                    if (enabled) activeModifiers |= m.bit;
+                    else activeModifiers &= ~m.bit;
+                    dirty = true;
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", m.description);
+            }
+            modRow.finish();
+        }
+
+        // 3. Policy Guard controls (wrapped selectables/combos + Max Steps)
         if (ImGui::CollapsingHeader("Feature Policy Guard (Lookaround, Recursion, Backrefs, Nested Quantifiers)")) {
             const char* actions[] = {"Allow", "Warn", "Disable"};
-            bool polLineStart = true;
+            WrapRow polRow(visibleWidth);
 
             auto policyCombo = [&](const char* id, PolicyAction& val) {
-                float comboW = std::min(110.0f, std::max(80.0f, rowMaxWidth * 0.25f));
-                float w = comboW + ImGui::CalcTextSize(id).x + style.ItemInnerSpacing.x;
-                placeInlineOrWrap(w, rowMaxWidth, polLineStart);
+                float boxW = 105.0f;
+                float totalW = boxW + style.ItemInnerSpacing.x + ImGui::CalcTextSize(id).x + 8.0f;
+                polRow.place(totalW);
                 int v = static_cast<int>(val);
-                ImGui::SetNextItemWidth(comboW);
+                ImGui::SetNextItemWidth(boxW);
                 if (ImGui::Combo(id, &v, actions, IM_ARRAYSIZE(actions))) {
                     val = static_cast<PolicyAction>(v);
                     dirty = true;
@@ -284,31 +288,14 @@ int main(int argc, char* argv[]) {
             policyCombo("Backrefs", policy.backreference);
             policyCombo("Nested Quant.", policy.nestedQuantifier);
 
-            float maxStepsW = 120.0f + ImGui::CalcTextSize("Max Steps").x + style.ItemInnerSpacing.x;
-            placeInlineOrWrap(maxStepsW, rowMaxWidth, polLineStart);
-            ImGui::SetNextItemWidth(120.0f);
+            float maxStepsBoxW = 115.0f;
+            float maxStepsTotalW = maxStepsBoxW + style.ItemInnerSpacing.x + ImGui::CalcTextSize("Max Steps").x + 8.0f;
+            polRow.place(maxStepsTotalW);
+            ImGui::SetNextItemWidth(maxStepsBoxW);
             if (ImGui::InputScalar("Max Steps", ImGuiDataType_U32, &policy.maxTraceSteps)) {
                 dirty = true;
             }
-
-            // Quick-select policy presets via wrapping Selectables
-            const char* presetLabels[] = {"Preset: Permissive", "Preset: Strict Warn", "Preset: Safe Disable"};
-            for (int p = 0; p < 3; ++p) {
-                float selW = ImGui::CalcTextSize(presetLabels[p]).x + style.FramePadding.x * 2.0f + 12.0f;
-                placeInlineOrWrap(selW, rowMaxWidth, polLineStart);
-                if (ImGui::Selectable(presetLabels[p], false, 0, ImVec2(selW, 0.0f))) {
-                    PolicyAction act = (p == 0) ? PolicyAction::Allow
-                                     : (p == 1) ? PolicyAction::Warn
-                                                : PolicyAction::Disable;
-                    policy.lookahead = act;
-                    policy.lookbehind = act;
-                    policy.recursion = act;
-                    policy.backreference = act;
-                    policy.nestedQuantifier = act;
-                    dirty = true;
-                }
-            }
-            if (!polLineStart) ImGui::NewLine();
+            polRow.finish();
         }
 
         const TraceFrame* curFrame = nullptr;
@@ -317,16 +304,19 @@ int main(int argc, char* argv[]) {
             curFrame = &traceRes.frames[stepCursor];
         }
 
-        float inputWidth = std::max(minFieldWidth, ImGui::GetContentRegionAvail().x);
-        float availH = std::max(minTwoLineHeight * 2.0f, ImGui::GetContentRegionAvail().y);
-        float patternHeight = std::max(minTwoLineHeight, availH * 0.14f);
-        float subjectHeight = std::max(minTwoLineHeight, availH * 0.24f);
+        float fieldWidth = std::max(180.0f, visibleWidth);
+        float availH = ImGui::GetContentRegionAvail().y;
+        float patternHeight = std::max(minTwoLineBoxH, availH * 0.14f);
+        float subjectHeight = std::max(minTwoLineBoxH, availH * 0.24f);
 
-        // Regular expression editor (minimum 2 lines + scrollbars)
-        wrappedText("Regular Expression Pattern:");
+        // 4. Pattern editor (minimum 2 lines, built-in scrollbars when text is long)
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + fieldWidth);
+        ImGui::TextWrapped("Regular Expression Pattern:");
+        ImGui::PopTextWrapPos();
+
         ImVec2 patPos = ImGui::GetCursorScreenPos();
         if (ImGui::InputTextMultiline("##Pattern", patternBuf, sizeof(patternBuf),
-                                      ImVec2(inputWidth, patternHeight),
+                                      ImVec2(fieldWidth, patternHeight),
                                       ImGuiInputTextFlags_AllowTabInput)) {
             dirty = true;
         }
@@ -338,11 +328,14 @@ int main(int argc, char* argv[]) {
                               palette.activeStepTokenBg);
         }
 
-        // Target text editor (minimum 2 lines + scrollbars)
-        wrappedText("Target Text & Output Matches:");
+        // 5. Subject / Target text editor (minimum 2 lines, built-in scrollbars when text is long)
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + fieldWidth);
+        ImGui::TextWrapped("Target Text & Output Matches:");
+        ImGui::PopTextWrapPos();
+
         ImVec2 subPos = ImGui::GetCursorScreenPos();
         if (ImGui::InputTextMultiline("##Subject", subjectBuf, sizeof(subjectBuf),
-                                      ImVec2(inputWidth, subjectHeight),
+                                      ImVec2(fieldWidth, subjectHeight),
                                       ImGuiInputTextFlags_AllowTabInput)) {
             dirty = true;
         }
@@ -367,121 +360,141 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // Step transport controls (wrapping buttons, slider, and wrapped status text)
+        // 6. Step transport controls (wrapped buttons + slider + wrapped status text)
         ImGui::Separator();
-        bool stepLineStart = true;
-        auto addStepBtn = [&](const char* label, auto&& onClick) {
-            float btnW = ImGui::CalcTextSize(label).x + style.FramePadding.x * 2.0f;
-            placeInlineOrWrap(btnW, rowMaxWidth, stepLineStart);
-            if (ImGui::Button(label)) {
-                onClick();
-            }
-        };
+        {
+            WrapRow stepRow(visibleWidth);
+            auto addStepBtn = [&](const char* label, auto&& onClick) {
+                float btnW = ImGui::CalcTextSize(label).x + style.FramePadding.x * 2.0f + 4.0f;
+                stepRow.place(btnW);
+                if (ImGui::Button(label)) {
+                    onClick();
+                }
+            };
 
-        addStepBtn("|< Reset", [&]() { stepCursor = 0; });
-        addStepBtn("< Step Back", [&]() { stepCursor = std::max(0, stepCursor - 1); });
-        addStepBtn("Step Forward >", [&]() {
-            stepCursor = std::min(std::max(0, static_cast<int>(traceRes.frames.size()) - 1), stepCursor + 1);
-        });
-        addStepBtn("Next Backtrack >>", [&]() {
-            for (int i = stepCursor + 1; i < static_cast<int>(traceRes.frames.size()); ++i) {
-                if (traceRes.frames[i].isBacktrack) { stepCursor = i; break; }
-            }
-        });
-        addStepBtn(">| End", [&]() {
-            stepCursor = std::max(0, static_cast<int>(traceRes.frames.size()) - 1);
-        });
+            addStepBtn("|< Reset", [&]() { stepCursor = 0; });
+            addStepBtn("< Step Back", [&]() { stepCursor = std::max(0, stepCursor - 1); });
+            addStepBtn("Step Forward >", [&]() {
+                stepCursor = std::min(std::max(0, static_cast<int>(traceRes.frames.size()) - 1), stepCursor + 1);
+            });
+            addStepBtn("Next Backtrack >>", [&]() {
+                for (int i = stepCursor + 1; i < static_cast<int>(traceRes.frames.size()); ++i) {
+                    if (traceRes.frames[i].isBacktrack) { stepCursor = i; break; }
+                }
+            });
+            addStepBtn(">| End", [&]() {
+                stepCursor = std::max(0, static_cast<int>(traceRes.frames.size()) - 1);
+            });
 
-        int maxIdx = std::max(0, static_cast<int>(traceRes.frames.size()) - 1);
-        float sliderW = std::clamp(rowMaxWidth * 0.22f, 140.0f, 320.0f);
-        float sliderTotalW = sliderW + ImGui::CalcTextSize("Step").x + style.ItemInnerSpacing.x;
-        placeInlineOrWrap(sliderTotalW, rowMaxWidth, stepLineStart);
-        ImGui::SetNextItemWidth(sliderW);
-        ImGui::SliderInt("Step", &stepCursor, 0, maxIdx);
-
-        placeInlineOrWrap(180.0f, rowMaxWidth, stepLineStart);
-        if (!traceRes.error.empty()) {
-            wrappedTextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "Error: %s", traceRes.error.c_str());
-        } else if (curFrame) {
-            wrappedText("Step %u/%zu | Pos %zu | %s%s%s",
-                        curFrame->step + 1, traceRes.frames.size(), curFrame->subjPos,
-                        curFrame->actionDesc.c_str(),
-                        curFrame->isBacktrack ? " [BACKTRACK]" : "",
-                        traceRes.truncated ? " [TRUNCATED]" : "");
-        } else if (policyBlocked) {
-            wrappedTextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "BLOCKED by Policy Guard");
-        } else {
-            wrappedText("0 steps");
+            int maxIdx = std::max(0, static_cast<int>(traceRes.frames.size()) - 1);
+            float sliderBoxW = std::clamp(visibleWidth * 0.25f, 140.0f, 300.0f);
+            float sliderTotalW = sliderBoxW + style.ItemInnerSpacing.x + ImGui::CalcTextSize("Step").x + 6.0f;
+            stepRow.place(sliderTotalW);
+            ImGui::SetNextItemWidth(sliderBoxW);
+            ImGui::SliderInt("Step", &stepCursor, 0, maxIdx);
+            stepRow.finish();
         }
-        if (!stepLineStart) ImGui::NewLine();
 
-        // Bottom scrollable area: Matches & Policy Guard Findings (each at least 2 lines high with scrollbars)
-        float bottomH = std::max(minTwoLineHeight * 2.0f + 32.0f, ImGui::GetContentRegionAvail().y);
-        if (ImGui::BeginChild("BottomScrollArea", ImVec2(0.0f, bottomH), false,
-                              ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_AlwaysVerticalScrollbar)) {
-            float colMinW = 340.0f;
-            float totalAvailW = std::max(colMinW * 2.0f, ImGui::GetContentRegionAvail().x);
-            int numCols = (totalAvailW >= colMinW * 2.0f) ? 2 : 1;
-            float paneH = std::max(minTwoLineHeight, (ImGui::GetContentRegionAvail().y - (numCols == 1 ? 24.0f : 0.0f)) /
-                                                        (numCols == 1 ? 2.0f : 1.0f));
+        // Wrapped status / error line so long messages never clip off-screen
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + fieldWidth);
+        if (!traceRes.error.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.35f, 0.35f, 1.0f));
+            ImGui::TextWrapped("Error: %s", traceRes.error.c_str());
+            ImGui::PopStyleColor();
+        } else if (curFrame) {
+            ImGui::TextWrapped("Step %u/%zu | Pos %zu | %s%s%s",
+                               curFrame->step + 1, traceRes.frames.size(), curFrame->subjPos,
+                               curFrame->actionDesc.c_str(),
+                               curFrame->isBacktrack ? " [BACKTRACK]" : "",
+                               traceRes.truncated ? " [TRUNCATED]" : "");
+        } else if (policyBlocked) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.35f, 0.35f, 1.0f));
+            ImGui::TextWrapped("BLOCKED by Policy Guard");
+            ImGui::PopStyleColor();
+        } else {
+            ImGui::TextWrapped("0 steps");
+        }
+        ImGui::PopTextWrapPos();
 
-            ImGui::Columns(numCols, "BottomSplit", true);
+        // 7. Bottom split: Matches & Policy Guard Findings (minimum 2 data rows + scrollbars)
+        float remainingH = ImGui::GetContentRegionAvail().y;
+        bool sideBySide = (visibleWidth >= 720.0f);
+        float panelW = sideBySide
+            ? std::max(240.0f, (visibleWidth - style.ItemSpacing.x) * 0.5f)
+            : fieldWidth;
+        float panelH = sideBySide
+            ? std::max(minTwoLineTableH + lineH * 1.5f, remainingH)
+            : std::max(minTwoLineTableH + lineH * 1.5f, (remainingH - style.ItemSpacing.y) * 0.5f);
 
-            wrappedText("Matches (%zu):", traceRes.matches.size());
-            if (ImGui::BeginChild("MatchesPane", ImVec2(0.0f, paneH), true,
-                                  ImGuiWindowFlags_HorizontalScrollbar)) {
-                if (ImGui::BeginTable("MatchesTbl", 3,
-                                    ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollX)) {
-                    ImGui::TableSetupColumn("#");
-                    ImGui::TableSetupColumn("Span");
-                    ImGui::TableSetupColumn("Matched Text");
-                    ImGui::TableHeadersRow();
-                    std::string subjStr(subjectBuf);
-                    for (size_t i = 0; i < traceRes.matches.size(); ++i) {
-                        const auto& m = traceRes.matches[i];
-                        ImGui::TableNextRow();
-                        ImGui::TableSetColumnIndex(0); ImGui::Text("%zu", i + 1);
-                        ImGui::TableSetColumnIndex(1); ImGui::Text("[%zu..%zu)", m.start, m.end);
-                        ImGui::TableSetColumnIndex(2);
-                        if (m.end <= subjStr.size() && m.end >= m.start) {
-                            ImGui::TextUnformatted(subjStr.substr(m.start, m.end - m.start).c_str());
-                        }
+        // Matches panel
+        if (ImGui::BeginChild("MatchesPanel", ImVec2(panelW, panelH), true, ImGuiWindowFlags_HorizontalScrollbar)) {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(120.0f, panelW - style.WindowPadding.x * 2.0f));
+            ImGui::TextWrapped("Matches (%zu):", traceRes.matches.size());
+            ImGui::PopTextWrapPos();
+
+            float tblH = std::max(minTwoLineTableH, ImGui::GetContentRegionAvail().y);
+            if (ImGui::BeginTable("MatchesTbl", 3,
+                                  ImGuiTableFlags_Borders |
+                                  ImGuiTableFlags_RowBg |
+                                  ImGuiTableFlags_Resizable |
+                                  ImGuiTableFlags_ScrollX |
+                                  ImGuiTableFlags_ScrollY,
+                                  ImVec2(0.0f, tblH))) {
+                ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 36.0f);
+                ImGui::TableSetupColumn("Span", ImGuiTableColumnFlags_WidthFixed, 95.0f);
+                ImGui::TableSetupColumn("Matched Text", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableHeadersRow();
+
+                std::string subjStr(subjectBuf);
+                for (size_t i = 0; i < traceRes.matches.size(); ++i) {
+                    const auto& m = traceRes.matches[i];
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0); ImGui::Text("%zu", i + 1);
+                    ImGui::TableSetColumnIndex(1); ImGui::Text("[%zu..%zu)", m.start, m.end);
+                    ImGui::TableSetColumnIndex(2);
+                    if (m.end <= subjStr.size() && m.end >= m.start) {
+                        ImGui::TextUnformatted(subjStr.substr(m.start, m.end - m.start).c_str());
                     }
-                    ImGui::EndTable();
                 }
+                ImGui::EndTable();
             }
-            ImGui::EndChild();
+        }
+        ImGui::EndChild();
 
-            if (numCols == 2) {
-                ImGui::NextColumn();
-            } else {
-                ImGui::Spacing();
-            }
+        if (sideBySide) {
+            ImGui::SameLine();
+        }
 
-            wrappedText("Policy Guard Findings (%zu):", policyFindings.size());
-            if (ImGui::BeginChild("PolicyPane", ImVec2(0.0f, paneH), true,
-                                  ImGuiWindowFlags_HorizontalScrollbar)) {
-                if (ImGui::BeginTable("PolicyTbl", 3,
-                                    ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollX)) {
-                    ImGui::TableSetupColumn("Action");
-                    ImGui::TableSetupColumn("Feature");
-                    ImGui::TableSetupColumn("Details");
-                    ImGui::TableHeadersRow();
-                    for (const auto& f : policyFindings) {
-                        ImGui::TableNextRow();
-                        ImGui::TableSetColumnIndex(0);
-                        ImGui::TextUnformatted(f.action == PolicyAction::Disable ? "DISABLED" : "WARN");
-                        ImGui::TableSetColumnIndex(1);
-                        ImGui::TextUnformatted(f.category.c_str());
-                        ImGui::TableSetColumnIndex(2);
-                        ImGui::TextUnformatted(f.detail.c_str());
-                    }
-                    ImGui::EndTable();
+        // Policy Guard Findings panel
+        if (ImGui::BeginChild("PolicyPanel", ImVec2(panelW, panelH), true, ImGuiWindowFlags_HorizontalScrollbar)) {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(120.0f, panelW - style.WindowPadding.x * 2.0f));
+            ImGui::TextWrapped("Policy Guard Findings (%zu):", policyFindings.size());
+            ImGui::PopTextWrapPos();
+
+            float tblH = std::max(minTwoLineTableH, ImGui::GetContentRegionAvail().y);
+            if (ImGui::BeginTable("PolicyTbl", 3,
+                                  ImGuiTableFlags_Borders |
+                                  ImGuiTableFlags_RowBg |
+                                  ImGuiTableFlags_Resizable |
+                                  ImGuiTableFlags_ScrollX |
+                                  ImGuiTableFlags_ScrollY,
+                                  ImVec2(0.0f, tblH))) {
+                ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 76.0f);
+                ImGui::TableSetupColumn("Feature", ImGuiTableColumnFlags_WidthFixed, 120.0f);
+                ImGui::TableSetupColumn("Details", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableHeadersRow();
+
+                for (const auto& f : policyFindings) {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::TextUnformatted(f.action == PolicyAction::Disable ? "DISABLED" : "WARN");
+                    ImGui::TableSetColumnIndex(1);
+                    ImGui::TextUnformatted(f.category.c_str());
+                    ImGui::TableSetColumnIndex(2);
+                    ImGui::TextUnformatted(f.detail.c_str());
                 }
+                ImGui::EndTable();
             }
-            ImGui::EndChild();
-
-            ImGui::Columns(1);
         }
         ImGui::EndChild();
 
