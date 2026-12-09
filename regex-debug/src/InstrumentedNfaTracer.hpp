@@ -128,13 +128,20 @@ public:
             if (nul != std::string::npos) subject.erase(nul);
         }
 
+        // Mask modifiers against those supported by this flavor (plus universal engine execution flags)
+        uint32_t supportedMask = MOD_GLOBAL | MOD_STICKY | MOD_ANCHORED;
+        for (const auto& m : flavor.modifiers) {
+            supportedMask |= m.bit;
+        }
+        uint32_t filteredMods = modifiers & supportedMask;
+
 #ifdef HAS_LIBPCRE2
         if (flavor.flavor == RegexFlavor::PCRE2) {
-            return runNativePcre2CalloutTrace(rawPattern, subject, modifiers, maxSteps, traceAllAttempts);
+            return runNativePcre2CalloutTrace(rawPattern, subject, filteredMods, maxSteps, traceAllAttempts);
         }
 #endif
 
-        uint32_t effectiveMods = modifiers;
+        uint32_t effectiveMods = filteredMods;
         std::string pattern = normalizeModifiersAndSyntax(rawPattern, flavor, effectiveMods, res.error);
         if (!res.error.empty()) return res;
 

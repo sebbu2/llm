@@ -112,12 +112,13 @@ int main() {
         },
 
         // 3. Go (RE2) & Rust: standard quantifiers and counted {m,n}
+        // "a aa aaa aaaa aaaaa" has 4 runs of 2..4 'a's: "aa", "aaa", "aaaa", and first 4 of "aaaaa"
         {
             "Go RE2 counted quantifier {2,4}",
             RegexFlavor::Go_RE2, MOD_GLOBAL,
             R"(a{2,4})",
             "a aa aaa aaaa aaaaa",
-            true, 3, false
+            true, 4, false
         },
         {
             "Rust word boundary and extended whitespace",
