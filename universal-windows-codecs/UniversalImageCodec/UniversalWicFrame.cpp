@@ -1,6 +1,5 @@
 #include "UniversalWicFrame.hpp"
 #include <cstring>
-#include <algorithm>
 
 UniversalWicFrame::UniversalWicFrame(UINT width, UINT height, std::vector<uint8_t>&& bgraPixels, double dpiX, double dpiY, UINT delayMs)
     : m_width(width), m_height(height), m_bgraPixels(std::move(bgraPixels)), m_dpiX(dpiX), m_dpiY(dpiY), m_delayMs(delayMs) {}
@@ -16,15 +15,10 @@ IFACEMETHODIMP UniversalWicFrame::QueryInterface(REFIID riid, void** ppvObject) 
     return E_NOINTERFACE;
 }
 
-IFACEMETHODIMP_(ULONG) UniversalWicFrame::AddRef() {
-    return ++m_refCount;
-}
-
+IFACEMETHODIMP_(ULONG) UniversalWicFrame::AddRef() { return ++m_refCount; }
 IFACEMETHODIMP_(ULONG) UniversalWicFrame::Release() {
     ULONG count = --m_refCount;
-    if (count == 0) {
-        delete this;
-    }
+    if (count == 0) delete this;
     return count;
 }
 
@@ -48,9 +42,7 @@ IFACEMETHODIMP UniversalWicFrame::GetResolution(double* pDpiX, double* pDpiY) {
     return S_OK;
 }
 
-IFACEMETHODIMP UniversalWicFrame::CopyPalette(IWICPalette* pIPalette) {
-    return WINCODEC_ERR_PALETTEUNAVAILABLE;
-}
+IFACEMETHODIMP UniversalWicFrame::CopyPalette(IWICPalette*) { return WINCODEC_ERR_PALETTEUNAVAILABLE; }
 
 IFACEMETHODIMP UniversalWicFrame::CopyPixels(const WICRect* prc, UINT cbStride, UINT cbBufferSize, BYTE* pbBuffer) {
     if (!pbBuffer) return E_INVALIDARG;
@@ -75,24 +67,23 @@ IFACEMETHODIMP UniversalWicFrame::CopyPixels(const WICRect* prc, UINT cbStride, 
         uint8_t* dstRow = pbBuffer + (static_cast<size_t>(y) * cbStride);
         std::memcpy(dstRow, srcRow, rowBytes);
     }
-
     return S_OK;
 }
 
-IFACEMETHODIMP UniversalWicFrame::GetMetadataQueryReader(IWICMetadataQueryReader** ppIMetadataQueryReader) {
-    if (!ppIMetadataQueryReader) return E_INVALIDARG;
-    *ppIMetadataQueryReader = nullptr;
+IFACEMETHODIMP UniversalWicFrame::GetMetadataQueryReader(IWICMetadataQueryReader** pp) {
+    if (!pp) return E_INVALIDARG;
+    *pp = nullptr;
     return WINCODEC_ERR_UNSUPPORTEDOPERATION;
 }
 
-IFACEMETHODIMP UniversalWicFrame::GetColorContexts(UINT cCount, IWICColorContext** ppIColorContexts, UINT* pcActualCount) {
+IFACEMETHODIMP UniversalWicFrame::GetColorContexts(UINT, IWICColorContext**, UINT* pcActualCount) {
     if (!pcActualCount) return E_INVALIDARG;
     *pcActualCount = 0;
     return S_OK;
 }
 
-IFACEMETHODIMP UniversalWicFrame::GetThumbnail(IWICBitmapSource** ppIThumbnail) {
-    if (!ppIThumbnail) return E_INVALIDARG;
-    *ppIThumbnail = nullptr;
+IFACEMETHODIMP UniversalWicFrame::GetThumbnail(IWICBitmapSource** pp) {
+    if (!pp) return E_INVALIDARG;
+    *pp = nullptr;
     return WINCODEC_ERR_CODECNOTHUMBNAIL;
 }

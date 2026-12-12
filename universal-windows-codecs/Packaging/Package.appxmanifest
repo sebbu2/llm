@@ -11,7 +11,7 @@
             ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>Universal Media &amp; Image Extensions (libvips / ImageMagick / FFmpeg)</DisplayName>
+    <DisplayName>Universal Media &amp; Image Extensions (libvips / Magick / FFmpeg)</DisplayName>
     <PublisherDisplayName>Open Codec Project</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
@@ -27,13 +27,12 @@
   <Applications>
     <Application Id="FormatInfoApp" Executable="FormatInfoApp.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="Codec Format Inspector"
-                          Description="Inspects WIC and Media Foundation codec support"
+                          Description="Inspects WIC and Media Foundation codec support across all image, video, and audio formats"
                           BackgroundColor="transparent"
                           Square150x150Logo="Assets\Square150x150Logo.png"
                           Square44x44Logo="Assets\Square44x44Logo.png" />
 
       <Extensions>
-        <!-- Register COM In-Process Servers for WIC, MFT, and Thumbnail Handler -->
         <com:Extension Category="windows.comServer">
           <com:ComServer>
             <com:SurrogateServer DisplayName="Universal WIC Image Decoder">
@@ -51,32 +50,258 @@
           </com:ComServer>
         </com:Extension>
 
-        <!-- Associate File Types with Windows Photos & Media Player -->
         <desktop:Extension Category="windows.fileTypeAssociation">
           <desktop:FileTypeAssociation Name="universalmedia">
             <desktop:SupportedFileTypes>
-              <desktop:FileType>.jxl</desktop:FileType>
+              <desktop:FileType>.264</desktop:FileType>
+              <desktop:FileType>.265</desktop:FileType>
+              <desktop:FileType>.3fr</desktop:FileType>
+              <desktop:FileType>.3g2</desktop:FileType>
+              <desktop:FileType>.3gp</desktop:FileType>
+              <desktop:FileType>.3gp2</desktop:FileType>
+              <desktop:FileType>.3gpp</desktop:FileType>
+              <desktop:FileType>.aac</desktop:FileType>
+              <desktop:FileType>.ac3</desktop:FileType>
+              <desktop:FileType>.adts</desktop:FileType>
+              <desktop:FileType>.ai</desktop:FileType>
+              <desktop:FileType>.aif</desktop:FileType>
+              <desktop:FileType>.aifc</desktop:FileType>
+              <desktop:FileType>.aiff</desktop:FileType>
+              <desktop:FileType>.alac</desktop:FileType>
+              <desktop:FileType>.amr</desktop:FileType>
+              <desktop:FileType>.ape</desktop:FileType>
+              <desktop:FileType>.apng</desktop:FileType>
+              <desktop:FileType>.ari</desktop:FileType>
+              <desktop:FileType>.arw</desktop:FileType>
+              <desktop:FileType>.asf</desktop:FileType>
+              <desktop:FileType>.au</desktop:FileType>
+              <desktop:FileType>.av1</desktop:FileType>
+              <desktop:FileType>.avi</desktop:FileType>
+              <desktop:FileType>.avif</desktop:FileType>
+              <desktop:FileType>.avifs</desktop:FileType>
+              <desktop:FileType>.awb</desktop:FileType>
+              <desktop:FileType>.bay</desktop:FileType>
+              <desktop:FileType>.bik</desktop:FileType>
+              <desktop:FileType>.bmp</desktop:FileType>
+              <desktop:FileType>.bw</desktop:FileType>
+              <desktop:FileType>.caf</desktop:FileType>
+              <desktop:FileType>.cap</desktop:FileType>
+              <desktop:FileType>.cin</desktop:FileType>
+              <desktop:FileType>.cr2</desktop:FileType>
+              <desktop:FileType>.cr3</desktop:FileType>
+              <desktop:FileType>.crw</desktop:FileType>
+              <desktop:FileType>.cur</desktop:FileType>
+              <desktop:FileType>.dcm</desktop:FileType>
+              <desktop:FileType>.dcr</desktop:FileType>
+              <desktop:FileType>.dcx</desktop:FileType>
+              <desktop:FileType>.dds</desktop:FileType>
+              <desktop:FileType>.dff</desktop:FileType>
+              <desktop:FileType>.dib</desktop:FileType>
+              <desktop:FileType>.dicom</desktop:FileType>
+              <desktop:FileType>.dif</desktop:FileType>
+              <desktop:FileType>.divx</desktop:FileType>
+              <desktop:FileType>.dng</desktop:FileType>
+              <desktop:FileType>.dpx</desktop:FileType>
+              <desktop:FileType>.drf</desktop:FileType>
+              <desktop:FileType>.dsf</desktop:FileType>
+              <desktop:FileType>.dts</desktop:FileType>
+              <desktop:FileType>.dtshd</desktop:FileType>
+              <desktop:FileType>.dv</desktop:FileType>
+              <desktop:FileType>.dvr-ms</desktop:FileType>
+              <desktop:FileType>.eac3</desktop:FileType>
+              <desktop:FileType>.ec3</desktop:FileType>
+              <desktop:FileType>.eip</desktop:FileType>
+              <desktop:FileType>.emf</desktop:FileType>
+              <desktop:FileType>.eps</desktop:FileType>
+              <desktop:FileType>.erf</desktop:FileType>
+              <desktop:FileType>.evo</desktop:FileType>
+              <desktop:FileType>.exr</desktop:FileType>
+              <desktop:FileType>.f4v</desktop:FileType>
+              <desktop:FileType>.fff</desktop:FileType>
+              <desktop:FileType>.fit</desktop:FileType>
+              <desktop:FileType>.fits</desktop:FileType>
+              <desktop:FileType>.flac</desktop:FileType>
+              <desktop:FileType>.flv</desktop:FileType>
+              <desktop:FileType>.fts</desktop:FileType>
+              <desktop:FileType>.gif</desktop:FileType>
+              <desktop:FileType>.gsm</desktop:FileType>
+              <desktop:FileType>.gxf</desktop:FileType>
+              <desktop:FileType>.h264</desktop:FileType>
+              <desktop:FileType>.h265</desktop:FileType>
+              <desktop:FileType>.hdr</desktop:FileType>
               <desktop:FileType>.heic</desktop:FileType>
               <desktop:FileType>.heif</desktop:FileType>
-              <desktop:FileType>.avif</desktop:FileType>
-              <desktop:FileType>.webp</desktop:FileType>
-              <desktop:FileType>.cr2</desktop:FileType>
-              <desktop:FileType>.nef</desktop:FileType>
-              <desktop:FileType>.arw</desktop:FileType>
-              <desktop:FileType>.dng</desktop:FileType>
-              <desktop:FileType>.psd</desktop:FileType>
-              <desktop:FileType>.xcf</desktop:FileType>
-              <desktop:FileType>.exr</desktop:FileType>
-              <desktop:FileType>.tga</desktop:FileType>
-              <desktop:FileType>.dds</desktop:FileType>
+              <desktop:FileType>.hevc</desktop:FileType>
+              <desktop:FileType>.hif</desktop:FileType>
+              <desktop:FileType>.icb</desktop:FileType>
+              <desktop:FileType>.ico</desktop:FileType>
+              <desktop:FileType>.iiq</desktop:FileType>
+              <desktop:FileType>.ircam</desktop:FileType>
+              <desktop:FileType>.ivf</desktop:FileType>
+              <desktop:FileType>.j2k</desktop:FileType>
+              <desktop:FileType>.jfif</desktop:FileType>
+              <desktop:FileType>.jng</desktop:FileType>
               <desktop:FileType>.jp2</desktop:FileType>
-              <desktop:FileType>.svg</desktop:FileType>
+              <desktop:FileType>.jpe</desktop:FileType>
+              <desktop:FileType>.jpeg</desktop:FileType>
+              <desktop:FileType>.jpf</desktop:FileType>
+              <desktop:FileType>.jpg</desktop:FileType>
+              <desktop:FileType>.jpm</desktop:FileType>
+              <desktop:FileType>.jpx</desktop:FileType>
+              <desktop:FileType>.jxl</desktop:FileType>
+              <desktop:FileType>.k25</desktop:FileType>
+              <desktop:FileType>.kdc</desktop:FileType>
+              <desktop:FileType>.m1v</desktop:FileType>
+              <desktop:FileType>.m2t</desktop:FileType>
+              <desktop:FileType>.m2ts</desktop:FileType>
+              <desktop:FileType>.m2v</desktop:FileType>
+              <desktop:FileType>.m4a</desktop:FileType>
+              <desktop:FileType>.m4b</desktop:FileType>
+              <desktop:FileType>.m4r</desktop:FileType>
+              <desktop:FileType>.m4v</desktop:FileType>
+              <desktop:FileType>.mac</desktop:FileType>
+              <desktop:FileType>.mat</desktop:FileType>
+              <desktop:FileType>.mdc</desktop:FileType>
+              <desktop:FileType>.mef</desktop:FileType>
+              <desktop:FileType>.mid</desktop:FileType>
+              <desktop:FileType>.midi</desktop:FileType>
+              <desktop:FileType>.mk3d</desktop:FileType>
+              <desktop:FileType>.mka</desktop:FileType>
               <desktop:FileType>.mkv</desktop:FileType>
-              <desktop:FileType>.webm</desktop:FileType>
-              <desktop:FileType>.flv</desktop:FileType>
-              <desktop:FileType>.opus</desktop:FileType>
+              <desktop:FileType>.mlp</desktop:FileType>
+              <desktop:FileType>.mng</desktop:FileType>
+              <desktop:FileType>.mos</desktop:FileType>
+              <desktop:FileType>.mov</desktop:FileType>
+              <desktop:FileType>.mp+</desktop:FileType>
+              <desktop:FileType>.mp1</desktop:FileType>
+              <desktop:FileType>.mp2</desktop:FileType>
+              <desktop:FileType>.mp3</desktop:FileType>
+              <desktop:FileType>.mp4</desktop:FileType>
+              <desktop:FileType>.mpa</desktop:FileType>
+              <desktop:FileType>.mpc</desktop:FileType>
+              <desktop:FileType>.mpe</desktop:FileType>
+              <desktop:FileType>.mpeg</desktop:FileType>
+              <desktop:FileType>.mpg</desktop:FileType>
+              <desktop:FileType>.mpp</desktop:FileType>
+              <desktop:FileType>.mpv</desktop:FileType>
+              <desktop:FileType>.mrw</desktop:FileType>
+              <desktop:FileType>.mts</desktop:FileType>
+              <desktop:FileType>.mtv</desktop:FileType>
+              <desktop:FileType>.mxf</desktop:FileType>
+              <desktop:FileType>.nef</desktop:FileType>
+              <desktop:FileType>.nist</desktop:FileType>
+              <desktop:FileType>.nrw</desktop:FileType>
+              <desktop:FileType>.nsv</desktop:FileType>
+              <desktop:FileType>.nut</desktop:FileType>
+              <desktop:FileType>.obu</desktop:FileType>
+              <desktop:FileType>.ofr</desktop:FileType>
+              <desktop:FileType>.ofs</desktop:FileType>
+              <desktop:FileType>.oga</desktop:FileType>
               <desktop:FileType>.ogg</desktop:FileType>
-              <desktop:FileType>.flac</desktop:FileType>
+              <desktop:FileType>.ogm</desktop:FileType>
+              <desktop:FileType>.ogv</desktop:FileType>
+              <desktop:FileType>.opus</desktop:FileType>
+              <desktop:FileType>.orf</desktop:FileType>
+              <desktop:FileType>.otb</desktop:FileType>
+              <desktop:FileType>.palm</desktop:FileType>
+              <desktop:FileType>.pam</desktop:FileType>
+              <desktop:FileType>.pbm</desktop:FileType>
+              <desktop:FileType>.pcd</desktop:FileType>
+              <desktop:FileType>.pcm</desktop:FileType>
+              <desktop:FileType>.pct</desktop:FileType>
+              <desktop:FileType>.pcx</desktop:FileType>
+              <desktop:FileType>.pdf</desktop:FileType>
+              <desktop:FileType>.pef</desktop:FileType>
+              <desktop:FileType>.pfm</desktop:FileType>
+              <desktop:FileType>.pgm</desktop:FileType>
+              <desktop:FileType>.pic</desktop:FileType>
+              <desktop:FileType>.pict</desktop:FileType>
+              <desktop:FileType>.pix</desktop:FileType>
+              <desktop:FileType>.png</desktop:FileType>
+              <desktop:FileType>.pnm</desktop:FileType>
+              <desktop:FileType>.ppm</desktop:FileType>
+              <desktop:FileType>.ps</desktop:FileType>
+              <desktop:FileType>.psb</desktop:FileType>
+              <desktop:FileType>.psd</desktop:FileType>
+              <desktop:FileType>.ptx</desktop:FileType>
+              <desktop:FileType>.pwp</desktop:FileType>
+              <desktop:FileType>.pxn</desktop:FileType>
+              <desktop:FileType>.qt</desktop:FileType>
+              <desktop:FileType>.r3d</desktop:FileType>
+              <desktop:FileType>.ra</desktop:FileType>
+              <desktop:FileType>.raf</desktop:FileType>
+              <desktop:FileType>.ram</desktop:FileType>
+              <desktop:FileType>.ras</desktop:FileType>
+              <desktop:FileType>.raw</desktop:FileType>
+              <desktop:FileType>.rf64</desktop:FileType>
+              <desktop:FileType>.rgb</desktop:FileType>
+              <desktop:FileType>.rgba</desktop:FileType>
+              <desktop:FileType>.rgbe</desktop:FileType>
+              <desktop:FileType>.rla</desktop:FileType>
+              <desktop:FileType>.rle</desktop:FileType>
+              <desktop:FileType>.rm</desktop:FileType>
+              <desktop:FileType>.rmi</desktop:FileType>
+              <desktop:FileType>.rmvb</desktop:FileType>
+              <desktop:FileType>.roq</desktop:FileType>
+              <desktop:FileType>.rw2</desktop:FileType>
+              <desktop:FileType>.rwl</desktop:FileType>
+              <desktop:FileType>.sct</desktop:FileType>
+              <desktop:FileType>.sfw</desktop:FileType>
+              <desktop:FileType>.sgi</desktop:FileType>
+              <desktop:FileType>.shn</desktop:FileType>
+              <desktop:FileType>.smk</desktop:FileType>
+              <desktop:FileType>.snd</desktop:FileType>
+              <desktop:FileType>.sph</desktop:FileType>
+              <desktop:FileType>.spx</desktop:FileType>
+              <desktop:FileType>.sr2</desktop:FileType>
+              <desktop:FileType>.srf</desktop:FileType>
+              <desktop:FileType>.srw</desktop:FileType>
+              <desktop:FileType>.sun</desktop:FileType>
+              <desktop:FileType>.svg</desktop:FileType>
+              <desktop:FileType>.svgz</desktop:FileType>
+              <desktop:FileType>.tak</desktop:FileType>
+              <desktop:FileType>.tga</desktop:FileType>
+              <desktop:FileType>.thd</desktop:FileType>
+              <desktop:FileType>.tif</desktop:FileType>
+              <desktop:FileType>.tiff</desktop:FileType>
+              <desktop:FileType>.tim</desktop:FileType>
+              <desktop:FileType>.truehd</desktop:FileType>
+              <desktop:FileType>.ts</desktop:FileType>
+              <desktop:FileType>.tta</desktop:FileType>
+              <desktop:FileType>.uyvy</desktop:FileType>
+              <desktop:FileType>.v</desktop:FileType>
+              <desktop:FileType>.vc1</desktop:FileType>
+              <desktop:FileType>.vda</desktop:FileType>
+              <desktop:FileType>.vicar</desktop:FileType>
+              <desktop:FileType>.viff</desktop:FileType>
+              <desktop:FileType>.vips</desktop:FileType>
+              <desktop:FileType>.vob</desktop:FileType>
+              <desktop:FileType>.voc</desktop:FileType>
+              <desktop:FileType>.vox</desktop:FileType>
+              <desktop:FileType>.vp8</desktop:FileType>
+              <desktop:FileType>.vp9</desktop:FileType>
+              <desktop:FileType>.vst</desktop:FileType>
+              <desktop:FileType>.w64</desktop:FileType>
+              <desktop:FileType>.wav</desktop:FileType>
+              <desktop:FileType>.wave</desktop:FileType>
+              <desktop:FileType>.wbmp</desktop:FileType>
+              <desktop:FileType>.webm</desktop:FileType>
+              <desktop:FileType>.webp</desktop:FileType>
+              <desktop:FileType>.wma</desktop:FileType>
+              <desktop:FileType>.wmf</desktop:FileType>
+              <desktop:FileType>.wmv</desktop:FileType>
+              <desktop:FileType>.wsd</desktop:FileType>
+              <desktop:FileType>.wtv</desktop:FileType>
+              <desktop:FileType>.wv</desktop:FileType>
+              <desktop:FileType>.wvc</desktop:FileType>
+              <desktop:FileType>.x3f</desktop:FileType>
+              <desktop:FileType>.xbm</desktop:FileType>
+              <desktop:FileType>.xcf</desktop:FileType>
+              <desktop:FileType>.xpm</desktop:FileType>
+              <desktop:FileType>.xv</desktop:FileType>
+              <desktop:FileType>.xvid</desktop:FileType>
+              <desktop:FileType>.y4m</desktop:FileType>
+              <desktop:FileType>.yuv</desktop:FileType>
             </desktop:SupportedFileTypes>
           </desktop:FileTypeAssociation>
         </desktop:Extension>

@@ -2,7 +2,7 @@
 #include <initguid.h>
 #include <shlobj.h>
 #include <vips/vips8>
-#include <Magick++.h>
+#include "MagickCompat.hpp"
 #include "UniversalThumbnailProvider.hpp"
 
 static std::atomic<ULONG> g_dllRefCount{ 0 };
@@ -51,7 +51,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
         g_hModule = hModule;
         DisableThreadLibraryCalls(hModule);
         VIPS_INIT("UniversalThumbnailHandler");
-        Magick::InitializeMagick(nullptr);
+        MagickBackend::Initialize();
     }
     return TRUE;
 }
@@ -65,16 +65,14 @@ STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, void** ppv) {
     return hr;
 }
 
-STDAPI DllCanUnloadNow() {
-    return (g_dllRefCount == 0) ? S_OK : S_FALSE;
-}
+STDAPI DllCanUnloadNow() { return (g_dllRefCount == 0) ? S_OK : S_FALSE; }
 
 STDAPI DllRegisterServer() {
     wchar_t modulePath[MAX_PATH];
     GetModuleFileNameW(g_hModule, modulePath, MAX_PATH);
 
     const wchar_t* clsidStr = L"{E1A5F271-8D45-4C1E-AB64-0A7F2D4E5B03}";
-    const wchar_t* thumbGuid = L"{E357FCCD-A995-4576-B01F-234630154E96}"; // IThumbnailProvider
+    const wchar_t* thumbGuid = L"{E357FCCD-A995-4576-B01F-234630154E96}";
 
     HKEY hKey = nullptr;
     std::wstring clsidKey = std::wstring(L"CLSID\\") + clsidStr;
@@ -91,12 +89,7 @@ STDAPI DllRegisterServer() {
         RegCloseKey(hKey);
     }
 
-    const wchar_t* extensions[] = {
-        L".jxl", L".heic", L".heif", L".avif", L".webp", L".cr2", L".nef", L".arw", L".dng",
-        L".psd", L".xcf", L".exr", L".tga", L".dds", L".jp2", L".svg",
-        L".mkv", L".webm", L".flv", L".ts", L".vob", L".mpg", L".mpeg"
-    };
-
+    const wchar_t* extensions[] = { L".264", L".265", L".3fr", L".3g2", L".3gp", L".3gp2", L".3gpp", L".ai", L".apng", L".ari", L".arw", L".asf", L".av1", L".avi", L".avif", L".avifs", L".bay", L".bik", L".bmp", L".bw", L".cap", L".cin", L".cr2", L".cr3", L".crw", L".cur", L".dcm", L".dcr", L".dcx", L".dds", L".dib", L".dicom", L".dif", L".divx", L".dng", L".dpx", L".drf", L".dv", L".dvr-ms", L".eip", L".emf", L".eps", L".erf", L".evo", L".exr", L".f4v", L".fff", L".fit", L".fits", L".flv", L".fts", L".gif", L".gxf", L".h264", L".h265", L".hdr", L".heic", L".heif", L".hevc", L".hif", L".icb", L".ico", L".iiq", L".ivf", L".j2k", L".jfif", L".jng", L".jp2", L".jpe", L".jpeg", L".jpf", L".jpg", L".jpm", L".jpx", L".jxl", L".k25", L".kdc", L".m1v", L".m2t", L".m2ts", L".m2v", L".m4v", L".mat", L".mdc", L".mef", L".mk3d", L".mkv", L".mng", L".mos", L".mov", L".mp2", L".mp4", L".mpe", L".mpeg", L".mpg", L".mpv", L".mrw", L".mts", L".mtv", L".mxf", L".nef", L".nrw", L".nsv", L".nut", L".obu", L".ogg", L".ogm", L".ogv", L".orf", L".otb", L".palm", L".pam", L".pbm", L".pcd", L".pct", L".pcx", L".pdf", L".pef", L".pfm", L".pgm", L".pic", L".pict", L".pix", L".png", L".pnm", L".ppm", L".ps", L".psb", L".psd", L".ptx", L".pwp", L".pxn", L".qt", L".r3d", L".raf", L".ras", L".rgb", L".rgba", L".rgbe", L".rla", L".rle", L".rm", L".rmvb", L".roq", L".rw2", L".rwl", L".sct", L".sfw", L".sgi", L".smk", L".sr2", L".srf", L".srw", L".sun", L".svg", L".svgz", L".tga", L".tif", L".tiff", L".tim", L".ts", L".uyvy", L".v", L".vc1", L".vda", L".vicar", L".viff", L".vips", L".vob", L".vp8", L".vp9", L".vst", L".wbmp", L".webm", L".webp", L".wmf", L".wmv", L".wtv", L".x3f", L".xbm", L".xcf", L".xpm", L".xv", L".xvid", L".y4m", L".yuv" };
     for (const wchar_t* ext : extensions) {
         std::wstring shellEx = std::wstring(ext) + L"\\ShellEx\\" + thumbGuid;
         if (RegCreateKeyExW(HKEY_CLASSES_ROOT, shellEx.c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {

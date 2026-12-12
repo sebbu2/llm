@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
+#include <algorithm>
 #include <zlib.h>
 
 class CgBIFixer {
@@ -71,7 +72,7 @@ public:
 
             std::string typeStr(ctype, 4);
             if (typeStr == "CgBI") {
-                continue; // Strip Apple proprietary chunk
+                continue;
             } else if (typeStr == "IHDR" && len >= 13) {
                 width = ReadBE32(chunkData);
                 height = ReadBE32(chunkData + 4);
@@ -91,7 +92,6 @@ public:
             throw std::runtime_error("Invalid CgBI PNG structure.");
         }
 
-        // Inflate raw deflate stream (no zlib header: windowBits = -MAX_WBITS)
         int channels = (colorType == 6) ? 4 : (colorType == 2 ? 3 : 4);
         size_t bpp = (bitDepth / 8) * channels;
         if (bpp == 0) bpp = 4;
@@ -114,7 +114,6 @@ public:
             throw std::runtime_error("inflate failed on CgBI IDAT.");
         }
 
-        // Reconstruct PNG scanline filters so we can swap BGRA -> RGBA and un-premultiply alpha
         std::vector<uint8_t> pixels(height * stride);
         for (uint32_t y = 0; y < height; ++y) {
             uint8_t filterType = rawScanlines[y * (1 + stride)];
@@ -138,7 +137,6 @@ public:
                 }
             }
 
-            // Convert BGRA (premultiplied) -> RGBA (straight alpha)
             if (bitDepth == 8 && (colorType == 6 || colorType == 2)) {
                 for (uint32_t px = 0; px < width; ++px) {
                     uint8_t* p = dstRow + px * bpp;
@@ -165,10 +163,9 @@ public:
             }
         }
 
-        // Re-encode with filter type 0 (None) and standard zlib header
         std::vector<uint8_t> cleanScanlines(height * (1 + stride));
         for (uint32_t y = 0; y < height; ++y) {
-            cleanScanlines[y * (1 + stride)] = 0; // Filter None
+            cleanScanlines[y * (1 + stride)] = 0;
             std::memcpy(&cleanScanlines[y * (1 + stride) + 1], &pixels[y * stride], stride);
         }
 
@@ -179,7 +176,6 @@ public:
         }
         standardZlib.resize(bound);
 
-        // Assemble standard PNG
         std::vector<uint8_t> output;
         static const uint8_t pngSig[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
         output.insert(output.end(), pngSig, pngSig + 8);

@@ -1,17 +1,12 @@
 #include "UniversalWicDecoder.hpp"
 #include "CgBIFixer.hpp"
+#include "MagickCompat.hpp"
 #include <vips/vips8>
-#include <Magick++.h>
 #include <cstring>
 #include <algorithm>
 
-UniversalWicDecoder::UniversalWicDecoder() {
-    InitializeCriticalSection(&m_cs);
-}
-
-UniversalWicDecoder::~UniversalWicDecoder() {
-    DeleteCriticalSection(&m_cs);
-}
+UniversalWicDecoder::UniversalWicDecoder() { InitializeCriticalSection(&m_cs); }
+UniversalWicDecoder::~UniversalWicDecoder() { DeleteCriticalSection(&m_cs); }
 
 IFACEMETHODIMP UniversalWicDecoder::QueryInterface(REFIID riid, void** ppvObject) {
     if (!ppvObject) return E_INVALIDARG;
@@ -24,15 +19,10 @@ IFACEMETHODIMP UniversalWicDecoder::QueryInterface(REFIID riid, void** ppvObject
     return E_NOINTERFACE;
 }
 
-IFACEMETHODIMP_(ULONG) UniversalWicDecoder::AddRef() {
-    return ++m_refCount;
-}
-
+IFACEMETHODIMP_(ULONG) UniversalWicDecoder::AddRef() { return ++m_refCount; }
 IFACEMETHODIMP_(ULONG) UniversalWicDecoder::Release() {
     ULONG count = --m_refCount;
-    if (count == 0) {
-        delete this;
-    }
+    if (count == 0) delete this;
     return count;
 }
 
@@ -45,13 +35,11 @@ IFACEMETHODIMP UniversalWicDecoder::QueryCapability(IStream* pIStream, DWORD* pd
 
 HRESULT UniversalWicDecoder::DecodeBufferWithLibVips(const std::vector<uint8_t>& buffer) {
     try {
-        // Load all pages/frames if animated (n = -1)
         vips::VOption* opts = vips::VImage::option()->set("n", -1);
         vips::VImage img;
         try {
             img = vips::VImage::new_from_buffer(buffer.data(), buffer.size(), "", opts);
         } catch (...) {
-            // Retry without n=-1 for single-page formats that reject 'n'
             img = vips::VImage::new_from_buffer(buffer.data(), buffer.size(), "");
         }
 
@@ -69,7 +57,6 @@ HRESULT UniversalWicDecoder::DecodeBufferWithLibVips(const std::vector<uint8_t>&
                 ? img.crop(0, i * pageHeight, width, pageHeight)
                 : img;
 
-            // Normalize colorspace to sRGB 8-bit 4-channel RGBA
             if (frameImg.interpretation() != VIPS_INTERPRETATION_sRGB) {
                 frameImg = frameImg.colourspace(VIPS_INTERPRETATION_sRGB);
             }
@@ -92,10 +79,10 @@ HRESULT UniversalWicDecoder::DecodeBufferWithLibVips(const std::vector<uint8_t>&
             std::vector<uint8_t> bgra(static_cast<size_t>(width) * pageHeight * 4);
             const uint8_t* src = static_cast<const uint8_t*>(rawRgba);
             for (size_t px = 0; px < static_cast<size_t>(width) * pageHeight; ++px) {
-                bgra[px * 4 + 0] = src[px * 4 + 2]; // B
-                bgra[px * 4 + 1] = src[px * 4 + 1]; // G
-                bgra[px * 4 + 2] = src[px * 4 + 0]; // R
-                bgra[px * 4 + 3] = src[px * 4 + 3]; // A
+                bgra[px * 4 + 0] = src[px * 4 + 2];
+                bgra[px * 4 + 1] = src[px * 4 + 1];
+                bgra[px * 4 + 2] = src[px * 4 + 0];
+                bgra[px * 4 + 3] = src[px * 4 + 3];
             }
             g_free(rawRgba);
 
@@ -110,26 +97,14 @@ HRESULT UniversalWicDecoder::DecodeBufferWithLibVips(const std::vector<uint8_t>&
     }
 }
 
-HRESULT UniversalWicDecoder::DecodeBufferWithImageMagick(const std::vector<uint8_t>& buffer) {
+HRESULT UniversalWicDecoder::DecodeBufferWithMagick(const std::vector<uint8_t>& buffer) {
     try {
-        Magick::Blob blob(buffer.data(), buffer.size());
-        std::vector<Magick::Image> magickFrames;
-        Magick::readImages(&magickFrames, blob);
-        if (magickFrames.empty()) return WINCODEC_ERR_BADIMAGE;
+        auto frames = MagickBackend::DecodeAllFrames(buffer);
+        if (frames.empty()) return WINCODEC_ERR_BADIMAGE;
 
-        // Coalesce animated frames (GIF/WebP/APNG/MNG)
-        std::vector<Magick::Image> coalesced;
-        Magick::coalesceImages(&coalesced, magickFrames.begin(), magickFrames.end());
-
-        for (auto& frame : coalesced) {
-            UINT w = static_cast<UINT>(frame.columns());
-            UINT h = static_cast<UINT>(frame.rows());
-            std::vector<uint8_t> bgra(static_cast<size_t>(w) * h * 4);
-            frame.write(0, 0, w, h, "BGRA", Magick::CharPixel, bgra.data());
-
-            UINT delayMs = static_cast<UINT>(frame.animationDelay() * 10);
+        for (auto& f : frames) {
             Microsoft::WRL::ComPtr<UniversalWicFrame> wicFrame;
-            wicFrame.Attach(new UniversalWicFrame(w, h, std::move(bgra), 96.0, 96.0, delayMs));
+            wicFrame.Attach(new UniversalWicFrame(f.width, f.height, std::move(f.bgraPixels), 96.0, 96.0, f.delayMs));
             m_frames.push_back(std::move(wicFrame));
         }
         return S_OK;
@@ -138,13 +113,12 @@ HRESULT UniversalWicDecoder::DecodeBufferWithImageMagick(const std::vector<uint8
     }
 }
 
-IFACEMETHODIMP UniversalWicDecoder::Initialize(IStream* pIStream, WICDecodeOptions cacheOptions) {
+IFACEMETHODIMP UniversalWicDecoder::Initialize(IStream* pIStream, WICDecodeOptions) {
     if (!pIStream) return E_INVALIDARG;
 
     EnterCriticalSection(&m_cs);
     m_frames.clear();
 
-    // Seek to beginning and read entire stream
     LARGE_INTEGER zero{};
     pIStream->Seek(zero, STREAM_SEEK_SET, nullptr);
 
@@ -160,18 +134,13 @@ IFACEMETHODIMP UniversalWicDecoder::Initialize(IStream* pIStream, WICDecodeOptio
         return WINCODEC_ERR_STREAMREAD;
     }
 
-    // Normalize Apple CgBI PNGs into standard PNGs before decoding
     if (CgBIFixer::IsAppleCgBI(buffer)) {
-        try {
-            buffer = CgBIFixer::ConvertToStandardPNG(buffer);
-        } catch (...) {
-            // Continue to fallback decoders
-        }
+        try { buffer = CgBIFixer::ConvertToStandardPNG(buffer); } catch (...) {}
     }
 
     HRESULT hr = DecodeBufferWithLibVips(buffer);
     if (FAILED(hr)) {
-        hr = DecodeBufferWithImageMagick(buffer);
+        hr = DecodeBufferWithMagick(buffer);
     }
 
     LeaveCriticalSection(&m_cs);
@@ -199,34 +168,19 @@ IFACEMETHODIMP UniversalWicDecoder::GetDecoderInfo(IWICBitmapDecoderInfo** ppIDe
     return compInfo.CopyTo(ppIDecoderInfo);
 }
 
-IFACEMETHODIMP UniversalWicDecoder::CopyPalette(IWICPalette* pIPalette) {
-    return WINCODEC_ERR_PALETTEUNAVAILABLE;
+IFACEMETHODIMP UniversalWicDecoder::CopyPalette(IWICPalette*) { return WINCODEC_ERR_PALETTEUNAVAILABLE; }
+IFACEMETHODIMP UniversalWicDecoder::GetMetadataQueryReader(IWICMetadataQueryReader** pp) {
+    if (!pp) return E_INVALIDARG; *pp = nullptr; return WINCODEC_ERR_UNSUPPORTEDOPERATION;
 }
-
-IFACEMETHODIMP UniversalWicDecoder::GetMetadataQueryReader(IWICMetadataQueryReader** ppIMetadataQueryReader) {
-    if (!ppIMetadataQueryReader) return E_INVALIDARG;
-    *ppIMetadataQueryReader = nullptr;
-    return WINCODEC_ERR_UNSUPPORTEDOPERATION;
+IFACEMETHODIMP UniversalWicDecoder::GetPreview(IWICBitmapSource** pp) {
+    if (!pp) return E_INVALIDARG; *pp = nullptr; return WINCODEC_ERR_UNSUPPORTEDOPERATION;
 }
-
-IFACEMETHODIMP UniversalWicDecoder::GetPreview(IWICBitmapSource** ppIBitmapSource) {
-    if (!ppIBitmapSource) return E_INVALIDARG;
-    *ppIBitmapSource = nullptr;
-    return WINCODEC_ERR_UNSUPPORTEDOPERATION;
+IFACEMETHODIMP UniversalWicDecoder::GetColorContexts(UINT, IWICColorContext**, UINT* pc) {
+    if (!pc) return E_INVALIDARG; *pc = 0; return S_OK;
 }
-
-IFACEMETHODIMP UniversalWicDecoder::GetColorContexts(UINT cCount, IWICColorContext** ppIColorContexts, UINT* pcActualCount) {
-    if (!pcActualCount) return E_INVALIDARG;
-    *pcActualCount = 0;
-    return S_OK;
+IFACEMETHODIMP UniversalWicDecoder::GetThumbnail(IWICBitmapSource** pp) {
+    if (!pp) return E_INVALIDARG; *pp = nullptr; return WINCODEC_ERR_CODECNOTHUMBNAIL;
 }
-
-IFACEMETHODIMP UniversalWicDecoder::GetThumbnail(IWICBitmapSource** ppIThumbnail) {
-    if (!ppIThumbnail) return E_INVALIDARG;
-    *ppIThumbnail = nullptr;
-    return WINCODEC_ERR_CODECNOTHUMBNAIL;
-}
-
 IFACEMETHODIMP UniversalWicDecoder::GetFrameCount(UINT* pCount) {
     if (!pCount) return E_INVALIDARG;
     EnterCriticalSection(&m_cs);
@@ -234,11 +188,9 @@ IFACEMETHODIMP UniversalWicDecoder::GetFrameCount(UINT* pCount) {
     LeaveCriticalSection(&m_cs);
     return S_OK;
 }
-
 IFACEMETHODIMP UniversalWicDecoder::GetFrame(UINT index, IWICBitmapFrameDecode** ppIBitmapFrame) {
     if (!ppIBitmapFrame) return E_INVALIDARG;
     *ppIBitmapFrame = nullptr;
-
     EnterCriticalSection(&m_cs);
     if (index >= m_frames.size()) {
         LeaveCriticalSection(&m_cs);

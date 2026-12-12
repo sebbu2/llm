@@ -1,7 +1,7 @@
 #include "UniversalThumbnailProvider.hpp"
 #include "CgBIFixer.hpp"
+#include "MagickCompat.hpp"
 #include <vips/vips8>
-#include <Magick++.h>
 #include <cstring>
 #include <algorithm>
 
@@ -28,7 +28,6 @@ IFACEMETHODIMP UniversalThumbnailProvider::QueryInterface(REFIID riid, void** pp
 }
 
 IFACEMETHODIMP_(ULONG) UniversalThumbnailProvider::AddRef() { return ++m_refCount; }
-
 IFACEMETHODIMP_(ULONG) UniversalThumbnailProvider::Release() {
     ULONG c = --m_refCount;
     if (c == 0) delete this;
@@ -42,7 +41,6 @@ IFACEMETHODIMP UniversalThumbnailProvider::Initialize(IStream* pstream, DWORD) {
     LARGE_INTEGER zero{};
     pstream->Seek(zero, STREAM_SEEK_SET, nullptr);
 
-    // Cap read at 64 MB for fast File Explorer shell previews
     const size_t maxReadBytes = 64 * 1024 * 1024;
     uint8_t buf[65536];
     ULONG read = 0;
@@ -58,7 +56,7 @@ HBITMAP UniversalThumbnailProvider::Create32BitDIB(UINT width, UINT height, cons
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bmi.bmiHeader.biWidth = static_cast<LONG>(width);
-    bmi.bmiHeader.biHeight = -static_cast<LONG>(height); // Top-down DIB
+    bmi.bmiHeader.biHeight = -static_cast<LONG>(height);
     bmi.bmiHeader.biPlanes = 1;
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
@@ -77,7 +75,6 @@ HBITMAP UniversalThumbnailProvider::RenderImageThumbnail(UINT cx) {
         try { data = CgBIFixer::ConvertToStandardPNG(data); } catch (...) {}
     }
 
-    // 1. Try libvips thumbnail_buffer (fast shrink-on-load)
     try {
         vips::VImage thumb = vips::VImage::thumbnail_buffer(
             data.data(), data.size(), static_cast<int>(cx),
@@ -107,17 +104,11 @@ HBITMAP UniversalThumbnailProvider::RenderImageThumbnail(UINT cx) {
         }
     } catch (...) {}
 
-    // 2. Fallback to ImageMagick
     try {
-        Magick::Blob blob(data.data(), data.size());
-        Magick::Image img;
-        img.read(blob);
-        img.thumbnail(Magick::Geometry(cx, cx));
-        UINT w = static_cast<UINT>(img.columns());
-        UINT h = static_cast<UINT>(img.rows());
-        std::vector<uint8_t> bgra(static_cast<size_t>(w) * h * 4);
-        img.write(0, 0, w, h, "BGRA", Magick::CharPixel, bgra.data());
-        return Create32BitDIB(w, h, bgra.data());
+        auto frame = MagickBackend::DecodeThumbnail(data, cx);
+        if (frame.width > 0 && frame.height > 0) {
+            return Create32BitDIB(frame.width, frame.height, frame.bgraPixels.data());
+        }
     } catch (...) {}
 
     return nullptr;
@@ -204,10 +195,7 @@ HBITMAP UniversalThumbnailProvider::RenderVideoThumbnail(UINT cx) {
     }
 
     if (fmtCtx) avformat_close_input(&fmtCtx);
-    if (avioCtx) {
-        av_freep(&avioCtx->buffer);
-        avio_context_free(&avioCtx);
-    }
+    if (avioCtx) { av_freep(&avioCtx->buffer); avio_context_free(&avioCtx); }
     return hBmp;
 }
 
@@ -217,11 +205,9 @@ IFACEMETHODIMP UniversalThumbnailProvider::GetThumbnail(UINT cx, HBITMAP* phbmp,
     *pdwAlpha = WTSAT_ARGB;
 
     HBITMAP bmp = RenderImageThumbnail(cx);
-    if (!bmp) {
-        bmp = RenderVideoThumbnail(cx);
-    }
-
+    if (!bmp) bmp = RenderVideoThumbnail(cx);
     if (!bmp) return E_FAIL;
+
     *phbmp = bmp;
     return S_OK;
 }

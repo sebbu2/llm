@@ -1,0 +1,44 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "win-x64-imagemagick",
+      "displayName": "Windows x64 Release (libvips + ImageMagick + FFmpeg)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/im-x64",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "USE_GRAPHICSMAGICK": "OFF",
+        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+        "VCPKG_TARGET_TRIPLET": "x64-windows"
+      }
+    },
+    {
+      "name": "win-x64-graphicsmagick",
+      "displayName": "Windows x64 Release (libvips + GraphicsMagick + FFmpeg)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/gm-x64",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "USE_GRAPHICSMAGICK": "ON",
+        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+        "VCPKG_TARGET_TRIPLET": "x64-windows"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "build-imagemagick",
+      "configurePreset": "win-x64-imagemagick"
+    },
+    {
+      "name": "build-graphicsmagick",
+      "configurePreset": "win-x64-graphicsmagick"
+    }
+  ]
+}

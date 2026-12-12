@@ -13,7 +13,6 @@ IFACEMETHODIMP FFmpegByteStreamHandler::QueryInterface(REFIID riid, void** ppvOb
 }
 
 IFACEMETHODIMP_(ULONG) FFmpegByteStreamHandler::AddRef() { return ++m_refCount; }
-
 IFACEMETHODIMP_(ULONG) FFmpegByteStreamHandler::Release() {
     ULONG c = --m_refCount;
     if (c == 0) delete this;
@@ -46,13 +45,10 @@ int64_t FFmpegByteStreamHandler::SeekCallback(void* opaque, int64_t offset, int 
     }
 
     QWORD newPos = 0;
-    if (FAILED(ctx->byteStream->Seek(origin, offset, MFBYTESTREAM_SEEK_FLAG_CANCEL_PENDING_IO, &newPos))) {
-        return -1;
-    }
+    if (FAILED(ctx->byteStream->Seek(origin, offset, MFBYTESTREAM_SEEK_FLAG_CANCEL_PENDING_IO, &newPos))) return -1;
     return static_cast<int64_t>(newPos);
 }
 
-// Custom IMFMediaSource backed by libavformat demuxer
 class FFmpegMediaSource : public IMFMediaSource {
 private:
     std::atomic<ULONG> m_refCount{ 1 };
@@ -72,10 +68,7 @@ public:
 
     ~FFmpegMediaSource() {
         if (m_fmtCtx) avformat_close_input(&m_fmtCtx);
-        if (m_avioCtx) {
-            av_freep(&m_avioCtx->buffer);
-            avio_context_free(&m_avioCtx);
-        }
+        if (m_avioCtx) { av_freep(&m_avioCtx->buffer); avio_context_free(&m_avioCtx); }
         if (m_streamCtx.byteStream) m_streamCtx.byteStream->Release();
     }
 
@@ -137,7 +130,6 @@ public:
         return hr;
     }
 
-    // IUnknown
     IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
         if (!ppv) return E_INVALIDARG;
         *ppv = nullptr;
@@ -155,7 +147,6 @@ public:
         return c;
     }
 
-    // IMFMediaEventGenerator
     IFACEMETHODIMP GetEvent(DWORD dwFlags, IMFMediaEvent** ppEvent) override { return m_eventQueue->GetEvent(dwFlags, ppEvent); }
     IFACEMETHODIMP BeginGetEvent(IMFAsyncCallback* pCallback, IUnknown* punkState) override { return m_eventQueue->BeginGetEvent(pCallback, punkState); }
     IFACEMETHODIMP EndGetEvent(IMFAsyncResult* pResult, IMFMediaEvent** ppEvent) override { return m_eventQueue->EndGetEvent(pResult, ppEvent); }
@@ -163,7 +154,6 @@ public:
         return m_eventQueue->QueueEventParamVar(met, guidExtendedType, hrStatus, pvValue);
     }
 
-    // IMFMediaSource
     IFACEMETHODIMP GetCharacteristics(DWORD* pdwCharacteristics) override {
         if (!pdwCharacteristics) return E_POINTER;
         *pdwCharacteristics = MFMEDIASOURCE_CAN_SEEK | MFMEDIASOURCE_CAN_PAUSE;
@@ -176,25 +166,14 @@ public:
     IFACEMETHODIMP Start(IMFPresentationDescriptor*, const GUID*, const PROPVARIANT* pvarStartPosition) override {
         return QueueEvent(MESourceStarted, GUID_NULL, S_OK, pvarStartPosition);
     }
-    IFACEMETHODIMP Stop() override {
-        return QueueEvent(MESourceStopped, GUID_NULL, S_OK, nullptr);
-    }
-    IFACEMETHODIMP Pause() override {
-        return QueueEvent(MESourcePaused, GUID_NULL, S_OK, nullptr);
-    }
-    IFACEMETHODIMP Shutdown() override {
-        return m_eventQueue->Shutdown();
-    }
+    IFACEMETHODIMP Stop() override { return QueueEvent(MESourceStopped, GUID_NULL, S_OK, nullptr); }
+    IFACEMETHODIMP Pause() override { return QueueEvent(MESourcePaused, GUID_NULL, S_OK, nullptr); }
+    IFACEMETHODIMP Shutdown() override { return m_eventQueue->Shutdown(); }
 };
 
 IFACEMETHODIMP FFmpegByteStreamHandler::BeginCreateObject(
-    IMFByteStream* pByteStream,
-    LPCWSTR,
-    DWORD dwFlags,
-    IPropertyStore*,
-    IUnknown** ppIUnknownCancelCookie,
-    IMFAsyncCallback* pCallback,
-    IUnknown* punkState) {
+    IMFByteStream* pByteStream, LPCWSTR, DWORD, IPropertyStore*,
+    IUnknown** ppIUnknownCancelCookie, IMFAsyncCallback* pCallback, IUnknown* punkState) {
 
     if (!pByteStream || !pCallback) return E_POINTER;
     if (ppIUnknownCancelCookie) *ppIUnknownCancelCookie = nullptr;
@@ -205,9 +184,7 @@ IFACEMETHODIMP FFmpegByteStreamHandler::BeginCreateObject(
 
     AVIOContext* avioCtx = avio_alloc_context(
         ioBuffer, ioBufferSize, 0, ctx,
-        &FFmpegByteStreamHandler::ReadPacketCallback,
-        nullptr,
-        &FFmpegByteStreamHandler::SeekCallback
+        &FFmpegByteStreamHandler::ReadPacketCallback, nullptr, &FFmpegByteStreamHandler::SeekCallback
     );
 
     AVFormatContext* fmtCtx = avformat_alloc_context();
@@ -235,26 +212,17 @@ IFACEMETHODIMP FFmpegByteStreamHandler::BeginCreateObject(
     return hr;
 }
 
-IFACEMETHODIMP FFmpegByteStreamHandler::EndCreateObject(
-    IMFAsyncResult* pResult,
-    MF_OBJECT_TYPE* pObjectType,
-    IUnknown** ppObject) {
-
+IFACEMETHODIMP FFmpegByteStreamHandler::EndCreateObject(IMFAsyncResult* pResult, MF_OBJECT_TYPE* pObjectType, IUnknown** ppObject) {
     if (!pResult || !pObjectType || !ppObject) return E_POINTER;
     *pObjectType = MF_OBJECT_MEDIASOURCE;
     HRESULT hr = pResult->GetStatus();
-    if (SUCCEEDED(hr)) {
-        hr = pResult->GetObject(ppObject);
-    }
+    if (SUCCEEDED(hr)) hr = pResult->GetObject(ppObject);
     return hr;
 }
 
-IFACEMETHODIMP FFmpegByteStreamHandler::CancelObjectCreation(IUnknown*) {
-    return E_NOTIMPL;
-}
-
+IFACEMETHODIMP FFmpegByteStreamHandler::CancelObjectCreation(IUnknown*) { return E_NOTIMPL; }
 IFACEMETHODIMP FFmpegByteStreamHandler::GetMaxNumberOfBytesRequiredForResolution(QWORD* pqwBytes) {
     if (!pqwBytes) return E_POINTER;
-    *pqwBytes = 65536; // 64 KB probe window
+    *pqwBytes = 65536;
     return S_OK;
 }

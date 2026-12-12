@@ -1,7 +1,7 @@
 #include <windows.h>
 #include <initguid.h>
 #include <vips/vips8>
-#include <Magick++.h>
+#include "MagickCompat.hpp"
 #include "UniversalWicDecoder.hpp"
 
 static std::atomic<ULONG> g_dllRefCount{ 0 };
@@ -45,12 +45,12 @@ public:
     }
 };
 
-BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserved) {
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID) {
     if (ul_reason_for_call == DLL_PROCESS_ATTACH) {
         g_hModule = hModule;
         DisableThreadLibraryCalls(hModule);
         VIPS_INIT("UniversalImageCodec");
-        Magick::InitializeMagick(nullptr);
+        MagickBackend::Initialize();
     } else if (ul_reason_for_call == DLL_PROCESS_DETACH) {
         vips_shutdown();
     }
@@ -66,11 +66,8 @@ STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, void** ppv) {
     return hr;
 }
 
-STDAPI DllCanUnloadNow() {
-    return (g_dllRefCount == 0) ? S_OK : S_FALSE;
-}
+STDAPI DllCanUnloadNow() { return (g_dllRefCount == 0) ? S_OK : S_FALSE; }
 
-// Helper for unpackaged / developer registration
 STDAPI DllRegisterServer() {
     wchar_t modulePath[MAX_PATH];
     GetModuleFileNameW(g_hModule, modulePath, MAX_PATH);
@@ -81,11 +78,15 @@ STDAPI DllRegisterServer() {
     HKEY hKey = nullptr;
     std::wstring subKey = std::wstring(L"CLSID\\") + clsidStr;
     if (RegCreateKeyExW(HKEY_CLASSES_ROOT, subKey.c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
+#if defined(USE_GRAPHICSMAGICK) && USE_GRAPHICSMAGICK == 1
+        const wchar_t* desc = L"Universal Fallback WIC Decoder (libvips + GraphicsMagick + CgBI)";
+#else
         const wchar_t* desc = L"Universal Fallback WIC Decoder (libvips + ImageMagick + CgBI)";
+#endif
         RegSetValueExW(hKey, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(desc), (wcslen(desc) + 1) * sizeof(wchar_t));
         RegSetValueExW(hKey, L"Author", 0, REG_SZ, reinterpret_cast<const BYTE*>(L"OpenCodecProject"), 17 * sizeof(wchar_t));
         RegSetValueExW(hKey, L"Version", 0, REG_SZ, reinterpret_cast<const BYTE*>(L"1.0.0.0"), 8 * sizeof(wchar_t));
-        const wchar_t* exts = L".jxl,.heic,.heif,.avif,.webp,.cr2,.nef,.arw,.dng,.orf,.rw2,.raf,.psd,.xcf,.exr,.hdr,.tga,.dds,.jp2,.svg,.png,.gif,.tiff,.tif,.ico";
+        const wchar_t* exts = L".png,.apng,.gif,.bmp,.dib,.ico,.cur,.jpg,.jpeg,.jpe,.jfif,.jxl,.webp,.heic,.heif,.hif,.avif,.avifs,.jp2,.j2k,.jpf,.jpx,.jpm,.dng,.cr2,.cr3,.crw,.nef,.nrw,.arw,.srf,.sr2,.orf,.rw2,.raf,.pef,.ptx,.srw,.x3f,.erf,.mef,.mrw,.mdc,.mos,.iiq,.3fr,.fff,.rwl,.bay,.kdc,.dcr,.drf,.k25,.ari,.cap,.eip,.pxn,.r3d,.tiff,.tif,.psd,.psb,.xcf,.exr,.hdr,.rgbe,.pic,.pfm,.pam,.pbm,.pgm,.ppm,.pnm,.fits,.fit,.fts,.dcm,.dicom,.svg,.svgz,.eps,.ps,.pdf,.ai,.wmf,.emf,.tga,.icb,.vda,.vst,.dds,.pcx,.dcx,.sgi,.rgb,.rgba,.bw,.xbm,.xpm,.wbmp,.mng,.jng,.cin,.dpx,.pcd,.mtv,.otb,.palm,.pict,.pct,.pix,.pwp,.rla,.rle,.sct,.sfw,.sun,.ras,.tim,.uyvy,.vicar,.viff,.xv,.mat,.vips,.v";
         RegSetValueExW(hKey, L"FileExtensions", 0, REG_SZ, reinterpret_cast<const BYTE*>(exts), (wcslen(exts) + 1) * sizeof(wchar_t));
         RegCloseKey(hKey);
     }
@@ -93,8 +94,7 @@ STDAPI DllRegisterServer() {
     std::wstring inprocKey = subKey + L"\\InprocServer32";
     if (RegCreateKeyExW(HKEY_CLASSES_ROOT, inprocKey.c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
         RegSetValueExW(hKey, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(modulePath), (wcslen(modulePath) + 1) * sizeof(wchar_t));
-        const wchar_t* tm = L"Both";
-        RegSetValueExW(hKey, L"ThreadingModel", 0, REG_SZ, reinterpret_cast<const BYTE*>(tm), 5 * sizeof(wchar_t));
+        RegSetValueExW(hKey, L"ThreadingModel", 0, REG_SZ, reinterpret_cast<const BYTE*>(L"Both"), 5 * sizeof(wchar_t));
         RegCloseKey(hKey);
     }
 

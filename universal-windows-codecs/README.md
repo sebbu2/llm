@@ -1,35 +1,20 @@
 # Universal Windows Media & Image Extensions
 
-A drop-in Windows codec and shell extension suite replicating and unifying Microsoft's store extensions (HEIF, WebP, JPEG XL, Raw Image, HEVC, AV1, MPEG-2) while extending support to **all formats handled by `libvips`, `ImageMagick`, and `FFmpeg`**, plus **Apple `CgBI` PNGs** and **multi-frame animated GIFs**.
+A unified, fallback-first Windows codec and shell extension suite replicating Microsoft's first-party extensions (HEIF, WebP, JPEG XL, Raw Image, HEVC, AV1, MPEG-2) while expanding native support in **Microsoft Photos**, **Movies & TV**, **Windows Media Player**, and **File Explorer** to **249 file formats** across `libvips`, `ImageMagick` or `GraphicsMagick`, and `FFmpeg`—plus **Apple `CgBI` PNGs** and **animated GIF/WebP**.
 
-## Components
+## Features
+- **Swappable Magick Engine (`-DUSE_GRAPHICSMAGICK=ON|OFF`)**: Compile against either `ImageMagick++` or `GraphicsMagick++` via `MagickCompat.hpp`.
+- **Reproducible / Deterministic Builds**: Configured with MSVC `/Brepro`, `/ZH:SHA_256`, `/experimental:deterministic`, .NET `<Deterministic>true</Deterministic>`, pinned `vcpkg-configuration.json` baseline, and timestamp normalization in `Scripts/build_reproducible.ps1`.
+- **Strict Fallback Arbitration**:
+  - WIC decoder registers only when Windows native codecs cannot decode a stream or format.
+  - Media Foundation MFT registers with `MFTSetMerit(..., 1)` so hardware inbox decoders (HEVC/AV1/VP9) always take priority.
 
-1. **`UniversalImageCodec.dll` (WIC Decoder)**
-   - Implements `IWICBitmapDecoder` and `IWICBitmapFrameDecode`.
-   - Includes `CgBIFixer` to transparently convert Apple Xcode-optimized PNGs (`CgBI` chunk, raw deflate, BGRA premultiplied alpha) into standard RGBA bitmaps.
-   - Uses `libvips` as primary fast-path decoder (including multi-page animated GIFs) and `ImageMagick` as secondary fallback.
-2. **`UniversalMediaMFT.dll` (Media Foundation Transform & Demuxer)**
-   - Implements `IMFTransform` (registered with low merit `1` so Windows hardware inbox decoders always take precedence) and `IMFByteStreamHandler` (demuxing `.mkv`, `.webm`, `.flv`, `.ogg`, `.opus`, `.mpg`, `.ts` via `libavformat`).
-3. **`UniversalThumbnailHandler.dll` (Windows Shell Thumbnail Provider)**
-   - Implements `IInitializeWithStream` and `IThumbnailProvider` to render File Explorer thumbnails for exotic image, RAW, and video formats.
-4. **`FormatInfoApp.exe` (Diagnostic Utility)**
-   - Inspects registered WIC and Media Foundation handlers and allows live test-decoding of sample files.
-
-## Building with CMake & vcpkg
+## Reproducible Build Instructions
 
 ```powershell
-# 1. Install dependencies via vcpkg
-vcpkg install --triplet x64-windows
+# Build with ImageMagick++ (default)
+.\Scripts\build_reproducible.ps1 -MagickBackend ImageMagick
 
-# 2. Configure & Build
-cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
-cmake --build build --config Release
-
-# 3. Register COM Servers (Developer Mode / Elevated Prompt)
-regsvr32 build\UniversalImageCodec\Release\UniversalImageCodec.dll
-regsvr32 build\UniversalMediaMFT\Release\UniversalMediaMFT.dll
-regsvr32 build\UniversalThumbnailHandler\Release\UniversalThumbnailHandler.dll
-
-# 4. Generate Sample Files
-python Scripts\generate_samples.py
+# Or build with GraphicsMagick++
+.\Scripts\build_reproducible.ps1 -MagickBackend GraphicsMagick
 ```

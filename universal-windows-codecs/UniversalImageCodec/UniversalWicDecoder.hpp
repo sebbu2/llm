@@ -20,18 +20,16 @@ private:
     CRITICAL_SECTION m_cs;
 
     HRESULT DecodeBufferWithLibVips(const std::vector<uint8_t>& buffer);
-    HRESULT DecodeBufferWithImageMagick(const std::vector<uint8_t>& buffer);
+    HRESULT DecodeBufferWithMagick(const std::vector<uint8_t>& buffer);
 
 public:
     UniversalWicDecoder();
     virtual ~UniversalWicDecoder();
 
-    // IUnknown
     IFACEMETHODIMP QueryInterface(REFIID riid, void** ppvObject) override;
     IFACEMETHODIMP_(ULONG) AddRef() override;
     IFACEMETHODIMP_(ULONG) Release() override;
 
-    // IWICBitmapDecoder
     IFACEMETHODIMP QueryCapability(IStream* pIStream, DWORD* pdwCapability) override;
     IFACEMETHODIMP Initialize(IStream* pIStream, WICDecodeOptions cacheOptions) override;
     IFACEMETHODIMP GetContainerFormat(GUID* pguidContainerFormat) override;

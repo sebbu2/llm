@@ -2,11 +2,10 @@
 #include <cstring>
 #include <algorithm>
 
-// Custom Media Foundation Subtype GUIDs for formats lacking inbox GUIDs
-// Opus: {7375704F-0000-0010-8000-00AA00389B71}
 DEFINE_GUID(MFAudioFormat_Opus_Custom, 0x7375704F, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
-// Vorbis: {42524F56-0000-0010-8000-00AA00389B71}
 DEFINE_GUID(MFAudioFormat_Vorbis_Custom, 0x42524F56, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
+DEFINE_GUID(MFAudioFormat_WavPack_Custom, 0x4B505657, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
+DEFINE_GUID(MFAudioFormat_APE_Custom, 0x20455041, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
 
 FFmpegUniversalMFT::FFmpegUniversalMFT() {
     InitializeCriticalSection(&m_cs);
@@ -39,7 +38,6 @@ IFACEMETHODIMP FFmpegUniversalMFT::QueryInterface(REFIID riid, void** ppvObject)
 }
 
 IFACEMETHODIMP_(ULONG) FFmpegUniversalMFT::AddRef() { return ++m_refCount; }
-
 IFACEMETHODIMP_(ULONG) FFmpegUniversalMFT::Release() {
     ULONG c = --m_refCount;
     if (c == 0) delete this;
@@ -58,8 +56,9 @@ AVCodecID FFmpegUniversalMFT::MapSubtypeToAVCodecID(const GUID& majorType, const
         if (subtype == MFVideoFormat_WMV3) return AV_CODEC_ID_WMV3;
         if (subtype == MFVideoFormat_WVC1) return AV_CODEC_ID_VC1;
         if (subtype == MFVideoFormat_MJPG) return AV_CODEC_ID_MJPEG;
-        // Fallback: interpret FourCC in Data1
-        const AVCodecDescriptor* desc = avcodec_descriptor_get_by_name(reinterpret_cast<const char*>(&subtype.Data1));
+        char fourcc[5] = { 0 };
+        std::memcpy(fourcc, &subtype.Data1, 4);
+        const AVCodecDescriptor* desc = avcodec_descriptor_get_by_name(fourcc);
         if (desc) return desc->id;
     } else if (majorType == MFMediaType_Audio) {
         if (subtype == MFAudioFormat_FLAC) return AV_CODEC_ID_FLAC;
@@ -71,6 +70,8 @@ AVCodecID FFmpegUniversalMFT::MapSubtypeToAVCodecID(const GUID& majorType, const
         if (subtype == MFAudioFormat_MP3) return AV_CODEC_ID_MP3;
         if (subtype == MFAudioFormat_Opus || subtype == MFAudioFormat_Opus_Custom) return AV_CODEC_ID_OPUS;
         if (subtype == MFAudioFormat_Vorbis_Custom) return AV_CODEC_ID_VORBIS;
+        if (subtype == MFAudioFormat_WavPack_Custom) return AV_CODEC_ID_WAVPACK;
+        if (subtype == MFAudioFormat_APE_Custom) return AV_CODEC_ID_APE;
     }
     return AV_CODEC_ID_NONE;
 }
@@ -89,9 +90,7 @@ IFACEMETHODIMP FFmpegUniversalMFT::GetStreamCount(DWORD* pcInputStreams, DWORD* 
     return S_OK;
 }
 
-IFACEMETHODIMP FFmpegUniversalMFT::GetStreamIDs(DWORD, DWORD*, DWORD, DWORD*) {
-    return E_NOTIMPL; // Fixed stream IDs 0 and 0
-}
+IFACEMETHODIMP FFmpegUniversalMFT::GetStreamIDs(DWORD, DWORD*, DWORD, DWORD*) { return E_NOTIMPL; }
 
 IFACEMETHODIMP FFmpegUniversalMFT::GetInputStreamInfo(DWORD dwInputStreamID, MFT_INPUT_STREAM_INFO* pStreamInfo) {
     if (dwInputStreamID != 0) return MF_E_INVALIDSTREAMNUMBER;
@@ -106,15 +105,11 @@ IFACEMETHODIMP FFmpegUniversalMFT::GetOutputStreamInfo(DWORD dwOutputStreamID, M
     if (!pStreamInfo) return E_POINTER;
     ZeroMemory(pStreamInfo, sizeof(MFT_OUTPUT_STREAM_INFO));
     pStreamInfo->dwFlags = MFT_OUTPUT_STREAM_WHOLE_SAMPLES | MFT_OUTPUT_STREAM_FIXED_SAMPLE_SIZE;
-    if (m_isVideo) {
-        pStreamInfo->cbSize = m_width * m_height * 3 / 2; // NV12 frame size
-    } else {
-        pStreamInfo->cbSize = m_sampleRate * m_channels * sizeof(float); // 1 second max buffer
-    }
+    pStreamInfo->cbSize = m_isVideo ? (m_width * m_height * 3 / 2) : (m_sampleRate * m_channels * sizeof(float));
     return S_OK;
 }
 
-IFACEMETHODIMP FFmpegUniversalMFT::GetAttributes(IMFAttributes** pAttributes) { return E_NOTIMPL; }
+IFACEMETHODIMP FFmpegUniversalMFT::GetAttributes(IMFAttributes**) { return E_NOTIMPL; }
 IFACEMETHODIMP FFmpegUniversalMFT::GetInputStreamAttributes(DWORD, IMFAttributes**) { return E_NOTIMPL; }
 IFACEMETHODIMP FFmpegUniversalMFT::GetOutputStreamAttributes(DWORD, IMFAttributes**) { return E_NOTIMPL; }
 IFACEMETHODIMP FFmpegUniversalMFT::DeleteInputStream(DWORD) { return E_NOTIMPL; }
@@ -135,7 +130,6 @@ IFACEMETHODIMP FFmpegUniversalMFT::GetInputAvailableType(DWORD dwInputStreamID, 
 
     const DWORD videoCount = ARRAYSIZE(supportedVideoSubtypes);
     const DWORD audioCount = ARRAYSIZE(supportedAudioSubtypes);
-
     if (dwTypeIndex >= videoCount + audioCount) return MF_E_NO_MORE_TYPES;
 
     Microsoft::WRL::ComPtr<IMFMediaType> mediaType;
@@ -249,16 +243,10 @@ IFACEMETHODIMP FFmpegUniversalMFT::SetOutputType(DWORD dwOutputStreamID, IMFMedi
     pType->GetGUID(MF_MT_MAJOR_TYPE, &majorType);
     pType->GetGUID(MF_MT_SUBTYPE, &subtype);
 
-    if (m_isVideo && (majorType != MFMediaType_Video || subtype != MFVideoFormat_NV12)) {
-        return MF_E_INVALIDMEDIATYPE;
-    }
-    if (!m_isVideo && (majorType != MFMediaType_Audio || subtype != MFAudioFormat_Float)) {
-        return MF_E_INVALIDMEDIATYPE;
-    }
+    if (m_isVideo && (majorType != MFMediaType_Video || subtype != MFVideoFormat_NV12)) return MF_E_INVALIDMEDIATYPE;
+    if (!m_isVideo && (majorType != MFMediaType_Audio || subtype != MFAudioFormat_Float)) return MF_E_INVALIDMEDIATYPE;
 
-    if (!(dwFlags & MFT_SET_TYPE_TEST_ONLY)) {
-        m_outputType = pType;
-    }
+    if (!(dwFlags & MFT_SET_TYPE_TEST_ONLY)) m_outputType = pType;
     return S_OK;
 }
 
@@ -293,11 +281,8 @@ IFACEMETHODIMP FFmpegUniversalMFT::ProcessEvent(DWORD, IMFMediaEvent*) { return 
 IFACEMETHODIMP FFmpegUniversalMFT::ProcessMessage(MFT_MESSAGE_TYPE eMessage, ULONG_PTR) {
     EnterCriticalSection(&m_cs);
     if (m_codecCtx) {
-        if (eMessage == MFT_MESSAGE_COMMAND_FLUSH) {
-            avcodec_flush_buffers(m_codecCtx);
-        } else if (eMessage == MFT_MESSAGE_COMMAND_DRAIN) {
-            avcodec_send_packet(m_codecCtx, nullptr);
-        }
+        if (eMessage == MFT_MESSAGE_COMMAND_FLUSH) avcodec_flush_buffers(m_codecCtx);
+        else if (eMessage == MFT_MESSAGE_COMMAND_DRAIN) avcodec_send_packet(m_codecCtx, nullptr);
     }
     LeaveCriticalSection(&m_cs);
     return S_OK;
@@ -310,16 +295,11 @@ IFACEMETHODIMP FFmpegUniversalMFT::ProcessInput(DWORD dwInputStreamID, IMFSample
 
     EnterCriticalSection(&m_cs);
     LONGLONG sampleTime = 0;
-    if (SUCCEEDED(pSample->GetSampleTime(&sampleTime))) {
-        m_lastTimestamp = sampleTime;
-    }
+    if (SUCCEEDED(pSample->GetSampleTime(&sampleTime))) m_lastTimestamp = sampleTime;
 
     Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
     HRESULT hr = pSample->ConvertToContiguousBuffer(&buffer);
-    if (FAILED(hr)) {
-        LeaveCriticalSection(&m_cs);
-        return hr;
-    }
+    if (FAILED(hr)) { LeaveCriticalSection(&m_cs); return hr; }
 
     BYTE* data = nullptr;
     DWORD len = 0;
@@ -344,14 +324,8 @@ IFACEMETHODIMP FFmpegUniversalMFT::ProcessOutput(DWORD, DWORD cOutputBufferCount
     EnterCriticalSection(&m_cs);
     av_frame_unref(m_frame);
     int ret = avcodec_receive_frame(m_codecCtx, m_frame);
-    if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) {
-        LeaveCriticalSection(&m_cs);
-        return MF_E_TRANSFORM_NEED_MORE_INPUT;
-    }
-    if (ret < 0) {
-        LeaveCriticalSection(&m_cs);
-        return E_FAIL;
-    }
+    if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) { LeaveCriticalSection(&m_cs); return MF_E_TRANSFORM_NEED_MORE_INPUT; }
+    if (ret < 0) { LeaveCriticalSection(&m_cs); return E_FAIL; }
 
     IMFSample* outSample = pOutputSamples[0].pSample;
     Microsoft::WRL::ComPtr<IMFMediaBuffer> outBuffer;
@@ -365,11 +339,7 @@ IFACEMETHODIMP FFmpegUniversalMFT::ProcessOutput(DWORD, DWORD cOutputBufferCount
         UINT32 w = static_cast<UINT32>(m_frame->width);
         UINT32 h = static_cast<UINT32>(m_frame->height);
         DWORD nv12Size = w * h * 3 / 2;
-        if (maxLen < nv12Size) {
-            outBuffer->Unlock();
-            LeaveCriticalSection(&m_cs);
-            return MF_E_BUFFERTOOSMALL;
-        }
+        if (maxLen < nv12Size) { outBuffer->Unlock(); LeaveCriticalSection(&m_cs); return MF_E_BUFFERTOOSMALL; }
 
         m_swsCtx = sws_getCachedContext(
             m_swsCtx, w, h, static_cast<AVPixelFormat>(m_frame->format),
@@ -381,7 +351,6 @@ IFACEMETHODIMP FFmpegUniversalMFT::ProcessOutput(DWORD, DWORD cOutputBufferCount
         sws_scale(m_swsCtx, m_frame->data, m_frame->linesize, 0, h, dstPlanes, dstStrides);
         outBuffer->SetCurrentLength(nv12Size);
     } else {
-        // Resample audio to interleaved 32-bit float PCM
         if (!m_swrCtx) {
             AVChannelLayout outLayout;
             av_channel_layout_default(&outLayout, static_cast<int>(m_channels));
@@ -394,11 +363,7 @@ IFACEMETHODIMP FFmpegUniversalMFT::ProcessOutput(DWORD, DWORD cOutputBufferCount
         }
         int outSamples = swr_get_out_samples(m_swrCtx, m_frame->nb_samples);
         DWORD outBytes = static_cast<DWORD>(outSamples * m_channels * sizeof(float));
-        if (maxLen < outBytes) {
-            outBuffer->Unlock();
-            LeaveCriticalSection(&m_cs);
-            return MF_E_BUFFERTOOSMALL;
-        }
+        if (maxLen < outBytes) { outBuffer->Unlock(); LeaveCriticalSection(&m_cs); return MF_E_BUFFERTOOSMALL; }
         int converted = swr_convert(m_swrCtx, &dstData, outSamples, const_cast<const uint8_t**>(m_frame->data), m_frame->nb_samples);
         outBuffer->SetCurrentLength(static_cast<DWORD>(std::max(0, converted) * m_channels * sizeof(float)));
     }

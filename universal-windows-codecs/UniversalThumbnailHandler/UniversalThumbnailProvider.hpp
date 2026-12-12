@@ -23,14 +23,10 @@ public:
     UniversalThumbnailProvider() = default;
     virtual ~UniversalThumbnailProvider() = default;
 
-    // IUnknown
     IFACEMETHODIMP QueryInterface(REFIID riid, void** ppvObject) override;
     IFACEMETHODIMP_(ULONG) AddRef() override;
     IFACEMETHODIMP_(ULONG) Release() override;
 
-    // IInitializeWithStream
     IFACEMETHODIMP Initialize(IStream* pstream, DWORD grfMode) override;
-
-    // IThumbnailProvider
     IFACEMETHODIMP GetThumbnail(UINT cx, HBITMAP* phbmp, WTS_ALPHATYPE* pdwAlpha) override;
 };

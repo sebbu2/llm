@@ -1,0 +1,30 @@
+<Window x:Class="FormatInfoApp.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Universal Media &amp; Image Codec Format Inspector" Height="680" Width="1040"
+        WindowStartupLocation="CenterScreen">
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+            <Button x:Name="BtnRefresh" Content="Rescan System Codecs" Padding="12,6" Margin="0,0,8,0" Click="BtnRefresh_Click"/>
+            <Button x:Name="BtnTestFile" Content="Test Decode Sample File..." Padding="12,6" Margin="0,0,12,0" Click="BtnTestFile_Click"/>
+            <TextBox x:Name="TxtFilter" Width="220" VerticalContentAlignment="Center" Padding="6,4" TextChanged="TxtFilter_TextChanged" ToolTip="Filter by extension or provider..."/>
+            <TextBlock x:Name="LblSummary" VerticalAlignment="Center" FontWeight="Bold" Margin="16,0,0,0"/>
+        </StackPanel>
+
+        <Border DockPanel.Dock="Right" Width="280" Margin="12,0,0,0" BorderBrush="#CCCCCC" BorderThickness="1" Background="#F9F9F9">
+            <Grid>
+                <TextBlock Text="WIC Live Image Preview" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="8" Foreground="#666666"/>
+                <Image x:Name="PreviewImage" Stretch="Uniform" Margin="10,30,10,10"/>
+            </Grid>
+        </Border>
+
+        <DataGrid x:Name="FormatDataGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Extension" Binding="{Binding Extension}" Width="140"/>
+                <DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="120"/>
+                <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="130"/>
+                <DataGridTextColumn Header="Active Handler / Backend" Binding="{Binding Provider}" Width="*"/>
+            </DataGrid.Columns>
+        </DataGrid>
+    </DockPanel>
+</Window>

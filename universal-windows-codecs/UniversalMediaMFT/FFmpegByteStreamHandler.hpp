@@ -30,12 +30,10 @@ public:
     FFmpegByteStreamHandler() = default;
     virtual ~FFmpegByteStreamHandler() = default;
 
-    // IUnknown
     IFACEMETHODIMP QueryInterface(REFIID riid, void** ppvObject) override;
     IFACEMETHODIMP_(ULONG) AddRef() override;
     IFACEMETHODIMP_(ULONG) Release() override;
 
-    // IMFByteStreamHandler
     IFACEMETHODIMP BeginCreateObject(
         IMFByteStream* pByteStream,
         LPCWSTR pwszURL,

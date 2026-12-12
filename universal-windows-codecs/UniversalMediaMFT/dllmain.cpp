@@ -68,24 +68,24 @@ STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, void** ppv) {
     return hr;
 }
 
-STDAPI DllCanUnloadNow() {
-    return (g_dllRefCount == 0) ? S_OK : S_FALSE;
-}
+STDAPI DllCanUnloadNow() { return (g_dllRefCount == 0) ? S_OK : S_FALSE; }
 
 STDAPI DllRegisterServer() {
     wchar_t modulePath[MAX_PATH];
     GetModuleFileNameW(g_hModule, modulePath, MAX_PATH);
 
-    // Register MFT with Low Merit (1) so Inbox Hardware MFTs take priority and this acts strictly as fallback
     MFT_REGISTER_TYPE_INFO inputTypes[] = {
         { MFMediaType_Video, MFVideoFormat_HEVC },
         { MFMediaType_Video, MFVideoFormat_AV1 },
         { MFMediaType_Video, MFVideoFormat_VP9 },
+        { MFMediaType_Video, MFVideoFormat_VP8 },
         { MFMediaType_Video, MFVideoFormat_MPEG2 },
+        { MFMediaType_Video, MFVideoFormat_H264 },
         { MFMediaType_Audio, MFAudioFormat_FLAC },
         { MFMediaType_Audio, MFAudioFormat_Opus },
         { MFMediaType_Audio, MFAudioFormat_ALAC },
         { MFMediaType_Audio, MFAudioFormat_Dolby_AC3 },
+        { MFMediaType_Audio, MFAudioFormat_Dolby_DDPlus },
         { MFMediaType_Audio, MFAudioFormat_DTS }
     };
     MFT_REGISTER_TYPE_INFO outputTypes[] = {
@@ -93,7 +93,6 @@ STDAPI DllRegisterServer() {
         { MFMediaType_Audio, MFAudioFormat_Float }
     };
 
-    // Register CLSIDs in HKCR
     auto regClsid = [&](const wchar_t* clsid, const wchar_t* name) {
         HKEY hKey = nullptr;
         std::wstring key = std::wstring(L"CLSID\\") + clsid;
@@ -117,18 +116,15 @@ STDAPI DllRegisterServer() {
         MFT_CATEGORY_VIDEO_DECODER,
         const_cast<LPWSTR>(L"FFmpeg Fallback Video/Audio Decoder"),
         MFT_ENUM_FLAG_SYNCMFT,
-        ARRAYSIZE(inputTypes),
-        inputTypes,
-        ARRAYSIZE(outputTypes),
-        outputTypes,
+        ARRAYSIZE(inputTypes), inputTypes,
+        ARRAYSIZE(outputTypes), outputTypes,
         nullptr
     );
 
-    // Lower MFT merit to 1 (fallback priority)
+    // Merit = 1 ensures Windows native hardware decoders always take priority
     MFTSetMerit(CLSID_FFmpegUniversalMFT, 1);
 
-    // Register ByteStreamHandler for container formats (.mkv, .webm, .flv, .ogg, .opus, .mka, .ts, .vob)
-    const wchar_t* containerExts[] = { L".mkv", L".webm", L".flv", L".ogg", L".opus", L".mka", L".ts", L".vob", L".mpg", L".mpeg" };
+    const wchar_t* containerExts[] = { L".264", L".265", L".3g2", L".3gp", L".3gp2", L".3gpp", L".aac", L".ac3", L".adts", L".aif", L".aifc", L".aiff", L".alac", L".amr", L".ape", L".asf", L".au", L".av1", L".avi", L".awb", L".bik", L".caf", L".dff", L".dif", L".divx", L".dsf", L".dts", L".dtshd", L".dv", L".dvr-ms", L".eac3", L".ec3", L".evo", L".f4v", L".flac", L".flv", L".gsm", L".gxf", L".h264", L".h265", L".hevc", L".ircam", L".ivf", L".m1v", L".m2t", L".m2ts", L".m2v", L".m4a", L".m4b", L".m4r", L".m4v", L".mac", L".mid", L".midi", L".mk3d", L".mka", L".mkv", L".mlp", L".mov", L".mp+", L".mp1", L".mp2", L".mp3", L".mp4", L".mpa", L".mpc", L".mpe", L".mpeg", L".mpg", L".mpp", L".mpv", L".mts", L".mxf", L".nist", L".nsv", L".nut", L".obu", L".ofr", L".ofs", L".oga", L".ogg", L".ogm", L".ogv", L".opus", L".pcm", L".qt", L".ra", L".ram", L".raw", L".rf64", L".rm", L".rmi", L".rmvb", L".roq", L".shn", L".smk", L".snd", L".sph", L".spx", L".tak", L".thd", L".truehd", L".ts", L".tta", L".vc1", L".vob", L".voc", L".vox", L".vp8", L".vp9", L".w64", L".wav", L".wave", L".webm", L".wma", L".wmv", L".wsd", L".wtv", L".wv", L".wvc", L".xvid", L".y4m", L".yuv" };
     for (const wchar_t* ext : containerExts) {
         HKEY hKey = nullptr;
         std::wstring bshPath = std::wstring(L"Software\\Microsoft\\Windows Media Foundation\\ByteStreamHandlers\\") + ext;
