@@ -20,4 +20,5 @@ list-*/*.csv
 list-*/*.json
 *.egg-info/
 imgui.ini
+/sfml-spine/
 

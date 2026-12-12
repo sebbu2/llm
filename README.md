@@ -21,7 +21,9 @@ Contains all my llm-generated projects
 | [regex-debug](regex-debug/) | c++ | allow to debug regex step-by-step with a GUI. support several engines |
 | [rpgmaker_tracker](rpgmaker_tracker/) | python | read a rpg maker game's data and save, detects quests and tells where/how to continue them. doesn't modify anything |
 | [rpg-maker-bridge](rpg-maker-bridge/) | c# | hooks into rpg maker with a dll. has a gui took to interact with it, for example heal HP/MP or change party gold amount |
-| [sfml-live2d](sfml-live2d/) | c++ | small project that uses smfl for graphisms and show a live2d animated avatar |
+| [sfml-live2d](sfml-live2d/) | c++ | small project that uses sfml for graphisms and show a live2d animated avatar |
+| [sfml-spine](https://github.com/EsotericSoftware/spine-runtimes/tree/4.3/spine-sfml) | c++ | [3rd Party, Licenced] Official repository of sfml-spine by spine |
+| [sfml-live2d-spine](sfml-live2d-spine) | c++ | small project that uses sfml for graphisms and show a live2d or spine animated avatar |
 | [shared_archive_decode](shared_archive_decode/) | c++ | project that make a stream to read a file from several archive formats, then uses them as resources in sdl or sfml. it is seekable as audio/video files needs it |
 | [stream-tracker](stream-tracker/) | php | connect a streaming service (goodgame, kick, twitch, youtube, etc...), a music recognition service (audd, shazam, soundcloud, soundhound, etc...) or streamer metadata (streamelements, streamersonglist, etc...) and an audio profile (deezer, last.fm, spotify, etc...), in order to have a history of what you listened to |
 | [universal-windows-codecs](universal-windows-codecs/) | c++ | project that uses libvips, imagemagick/graphicsmagick and ffmpeg to support most formats in microsoft photos, microsoft movies & tv & explorer thumbnails |
