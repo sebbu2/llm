@@ -51,6 +51,28 @@ std::vector<uint8_t> inflate_raw_range(const std::vector<uint8_t>& in,const ZipE
 // this keeps both compressed input and discarded output bounded for large
 // archive members. It still starts at the beginning of the stream; persistent
 // restart checkpoints are a separate feature.
+std::vector<uint8_t> stored_range_file(std::ifstream& file,uint64_t data_offset,
+                                       const ZipEntry& e,uint64_t offset,uint64_t length,
+                                       bool verify_crc){
+ if(length>SIZE_MAX) throw std::runtime_error("requested ZIP range too large");
+ std::vector<uint8_t> selected; selected.reserve((size_t)length);
+ std::array<uint8_t,65536> buf{}; uint64_t pos=0; uLong crc=crc32(0L,Z_NULL,0);
+ while(pos<e.uncompressed_size){
+   size_t n=(size_t)std::min<uint64_t>(buf.size(),e.uncompressed_size-pos);
+   file.clear(); file.seekg((std::streamoff)(data_offset+pos));
+   file.read((char*)buf.data(),(std::streamsize)n);
+   if((size_t)file.gcount()!=n) throw std::runtime_error("truncated stored ZIP entry");
+   if(verify_crc) crc=crc32(crc,buf.data(),(uInt)n);
+   uint64_t end=pos+n, wanted_end=offset+length;
+   uint64_t begin=std::max(pos,offset), copy_end=std::min(end,wanted_end);
+   if(copy_end>begin){size_t at=(size_t)(begin-pos), count=(size_t)(copy_end-begin);selected.insert(selected.end(),buf.begin()+at,buf.begin()+at+count);}
+   pos=end;
+ }
+ if(selected.size()!=length) throw std::runtime_error("stored ZIP range extraction produced an incomplete range");
+ if(verify_crc && (uint32_t)crc!=e.crc32) throw std::runtime_error("ZIP CRC-32 mismatch");
+ return selected;
+}
+
 std::vector<uint8_t> inflate_raw_range_file(std::ifstream& file,uint64_t data_offset,
                                             uint64_t compressed_size,const ZipEntry& e,
                                             uint64_t offset,uint64_t length,bool verify_crc){
@@ -87,6 +109,42 @@ std::vector<uint8_t> inflate_raw_range_file(std::ifstream& file,uint64_t data_of
  if(!consumed) throw std::runtime_error("trailing bytes in DEFLATE payload");
  if(output_pos!=e.uncompressed_size) throw std::runtime_error("ZIP uncompressed size mismatch");
  if(selected.size()!=length) throw std::runtime_error("DEFLATE range extraction produced an incomplete range");
+ if(verify_crc && (uint32_t)crc!=e.crc32) throw std::runtime_error("ZIP CRC-32 mismatch");
+ return selected;
+}
+
+std::vector<uint8_t> bzip2_range_file(std::ifstream& file,uint64_t data_offset,
+                                      uint64_t compressed_size,const ZipEntry& e,
+                                      uint64_t offset,uint64_t length,bool verify_crc){
+ if(length>SIZE_MAX) throw std::runtime_error("requested ZIP range too large");
+ bz_stream z{}; if(BZ2_bzDecompressInit(&z,0,0)!=BZ_OK) throw std::runtime_error("BZIP2 init failed");
+ std::vector<uint8_t> selected; selected.reserve((size_t)length);
+ std::array<char,65536> input{}, output{}; uint64_t input_read=0, output_pos=0;
+ int rc=BZ_OK; uLong crc=crc32(0L,Z_NULL,0);
+ while(rc!=BZ_STREAM_END){
+   if(z.avail_in==0 && input_read<compressed_size){
+     size_t n=(size_t)std::min<uint64_t>(input.size(),compressed_size-input_read);
+     file.clear(); file.seekg((std::streamoff)(data_offset+input_read));
+     file.read(input.data(),(std::streamsize)n);
+     if((size_t)file.gcount()!=n){BZ2_bzDecompressEnd(&z);throw std::runtime_error("truncated ZIP BZIP2 payload");}
+     z.next_in=input.data(); z.avail_in=(unsigned)n; input_read+=n;
+   }
+   z.next_out=output.data(); z.avail_out=(unsigned)output.size();
+   rc=BZ2_bzDecompress(&z);
+   if(rc!=BZ_OK && rc!=BZ_STREAM_END){BZ2_bzDecompressEnd(&z);throw std::runtime_error("invalid ZIP BZIP2 payload");}
+   size_t made=output.size()-z.avail_out;
+   if(output_pos>e.uncompressed_size || made>e.uncompressed_size-output_pos){BZ2_bzDecompressEnd(&z);throw std::runtime_error("ZIP output exceeds declared size");}
+   if(verify_crc && made) crc=crc32(crc,(const Bytef*)output.data(),(uInt)made);
+   uint64_t chunk_end=output_pos+made, wanted_end=offset+length;
+   uint64_t begin=std::max(output_pos,offset), end=std::min(chunk_end,wanted_end);
+   if(end>begin){size_t at=(size_t)(begin-output_pos), count=(size_t)(end-begin);selected.insert(selected.end(),output.begin()+at,output.begin()+at+count);}
+   output_pos=chunk_end;
+   if(rc!=BZ_STREAM_END && z.avail_in==0 && input_read==compressed_size && made==0){BZ2_bzDecompressEnd(&z);throw std::runtime_error("truncated ZIP BZIP2 payload");}
+ }
+ bool consumed=(input_read-z.avail_in)==compressed_size; BZ2_bzDecompressEnd(&z);
+ if(!consumed) throw std::runtime_error("trailing bytes in ZIP BZIP2 payload");
+ if(output_pos!=e.uncompressed_size) throw std::runtime_error("ZIP uncompressed size mismatch");
+ if(selected.size()!=length) throw std::runtime_error("BZIP2 range extraction produced an incomplete range");
  if(verify_crc && (uint32_t)crc!=e.crc32) throw std::runtime_error("ZIP CRC-32 mismatch");
  return selected;
 }
@@ -160,8 +218,9 @@ std::vector<uint8_t> aes_decrypt(const std::vector<uint8_t>&in,const ZipEntry&e,
 std::vector<uint8_t> read_zip_entry(const std::filesystem::path&p,const ZipEntry&e,ZipReadOptions opt){if((e.method==1||e.method==6||e.method==9||e.method==96||e.method==97||e.method==98) && !e.aes && !e.strong_encryption) return libarchive_zip_decode(p,e,opt.password);if(e.strong_encryption){if(e.strong_flags==2)throw std::runtime_error("PKWARE Strong Encryption entry is certificate-only; certificate support is not enabled");if(opt.password.empty())throw std::runtime_error("PKWARE Strong Encryption requires a password");throw std::runtime_error("PKWARE Strong Encryption password decryption is not implemented: the public APPNOTE leaves DeriveKey() undefined; refusing to guess a non-interoperable key derivation");}if(e.uncompressed_size>SIZE_MAX||e.compressed_size>SIZE_MAX)throw std::runtime_error("ZIP entry too large for address space");std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("cannot open ZIP");auto po=payload_offset(f,e);auto in=read_exact(f,po.offset,(size_t)e.compressed_size);uint16_t method=e.method;if(e.aes){if(!e.encrypted)throw std::runtime_error("WinZip AES entry lacks encryption flag");in=aes_decrypt(in,e,opt.password);method=e.aes_method;}else if(e.encrypted)in=pkware_decrypt(in,e,opt.password);std::vector<uint8_t>out;if(method==0){if(in.size()!=e.uncompressed_size)throw std::runtime_error("stored ZIP size mismatch");out=std::move(in);}else if(method==8)out=inflate_raw(in,e.uncompressed_size);else if(method==12)out=bzip2_decode(in,e.uncompressed_size);else if(method==14)out=zip_lzma_decode(in,e.uncompressed_size);else if(method==20||method==93)out=zstd_decode(in,e.uncompressed_size);else if(method==95)out=lzma_stream_decode(in,e.uncompressed_size,true);else if(method==1||method==6||method==9||method==96||method==97||method==98)throw std::runtime_error("legacy ZIP method fallback unavailable for this entry");else throw std::runtime_error("unsupported ZIP compression method: "+std::to_string(method));if(opt.verify_crc&&!(e.aes&&e.aes_version==2&&e.crc32==0))crc_check(out,e);return out;}
 std::vector<uint8_t> read_zip_entry_range(const std::filesystem::path&p,const ZipEntry&e,uint64_t off,uint64_t len,ZipReadOptions opt){
  if(off>e.uncompressed_size||len>e.uncompressed_size-off)throw std::out_of_range("ZIP range outside entry");
- if(e.method==0&&!e.encrypted){std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("cannot open ZIP");auto po=payload_offset(f,e);auto r=read_exact(f,po.offset+off,(size_t)len);if(opt.verify_crc&&off==0&&len==e.uncompressed_size)crc_check(r,e);return r;}
+ if(e.method==0&&!e.encrypted){std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("cannot open ZIP");auto po=payload_offset(f,e);if(opt.verify_crc)return stored_range_file(f,po.offset,e,off,len,true);if(len>SIZE_MAX)throw std::runtime_error("requested ZIP range too large");return read_exact(f,po.offset+off,(size_t)len);}
  uint16_t method=e.aes?e.aes_method:e.method;
+ if(method==12 && !e.encrypted && !e.aes){std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("cannot open ZIP");auto po=payload_offset(f,e);return bzip2_range_file(f,po.offset,e.compressed_size,e,off,len,opt.verify_crc);}
  if(method==8 && !e.strong_encryption){
    if(e.uncompressed_size>SIZE_MAX||e.compressed_size>SIZE_MAX)throw std::runtime_error("ZIP entry too large for address space");
    std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("cannot open ZIP");auto po=payload_offset(f,e);
