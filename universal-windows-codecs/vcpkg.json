@@ -1,7 +1,7 @@
 {
   "name": "universal-windows-codecs",
-  "version-string": "1.0.0",
-  "description": "Universal WIC, Media Foundation, and Shell Thumbnail extensions powered by libvips, ImageMagick/GraphicsMagick, and FFmpeg.",
+  "version-string": "1.1.0",
+  "description": "Universal WIC, Media Foundation, and Shell Thumbnail extensions powered by libvips, ImageMagick/GraphicsMagick, FFmpeg, and CD-Video/DVD/Blu-ray/HD-DVD/DVB libraries.",
   "dependencies": [
     "libvips",
     "imagemagick",
@@ -10,6 +10,14 @@
       "name": "ffmpeg",
       "features": ["avcodec", "avformat", "swscale", "swresample"]
     },
+    "libdvdcss",
+    "libdvdread",
+    "libdvdnav",
+    "libbluray",
+    "libaacs",
+    "libbdplus",
+    "libdvbpsi",
+    "libdvbcsa",
     "zlib",
     "wil"
   ]

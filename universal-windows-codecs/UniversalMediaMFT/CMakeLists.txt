@@ -1,4 +1,6 @@
 add_library(UniversalMediaMFT SHARED
+    OpticalDiscMenuEngine.hpp
+    OpticalDiscMenuEngine.cpp
     FFmpegMFT.hpp
     FFmpegMFT.cpp
     FFmpegByteStreamHandler.hpp
@@ -23,3 +25,16 @@ target_link_libraries(UniversalMediaMFT PRIVATE
     uuid
     shlwapi
 )
+
+if(ENABLE_OPTICAL_DISC_STACK)
+    target_link_libraries(UniversalMediaMFT PRIVATE
+        PkgConfig::LIBDVDCSS
+        PkgConfig::LIBDVDREAD
+        PkgConfig::LIBDVDNAV
+        PkgConfig::LIBBLURAY
+        PkgConfig::LIBAACS
+        PkgConfig::LIBBDPLUS
+        PkgConfig::LIBDVBPSI
+        PkgConfig::LIBDVBCSA
+    )
+endif()

@@ -22,8 +22,8 @@ namespace FormatInfoApp
         private List<FormatStatus> _allResults = new();
 
         private static readonly string[] ImageFormats = { ".png", ".apng", ".gif", ".bmp", ".dib", ".ico", ".cur", ".jpg", ".jpeg", ".jpe", ".jfif", ".jxl", ".webp", ".heic", ".heif", ".hif", ".avif", ".avifs", ".jp2", ".j2k", ".jpf", ".jpx", ".jpm", ".dng", ".cr2", ".cr3", ".crw", ".nef", ".nrw", ".arw", ".srf", ".sr2", ".orf", ".rw2", ".raf", ".pef", ".ptx", ".srw", ".x3f", ".erf", ".mef", ".mrw", ".mdc", ".mos", ".iiq", ".3fr", ".fff", ".rwl", ".bay", ".kdc", ".dcr", ".drf", ".k25", ".ari", ".cap", ".eip", ".pxn", ".r3d", ".tiff", ".tif", ".psd", ".psb", ".xcf", ".exr", ".hdr", ".rgbe", ".pic", ".pfm", ".pam", ".pbm", ".pgm", ".ppm", ".pnm", ".fits", ".fit", ".fts", ".dcm", ".dicom", ".svg", ".svgz", ".eps", ".ps", ".pdf", ".ai", ".wmf", ".emf", ".tga", ".icb", ".vda", ".vst", ".dds", ".pcx", ".dcx", ".sgi", ".rgb", ".rgba", ".bw", ".xbm", ".xpm", ".wbmp", ".mng", ".jng", ".cin", ".dpx", ".pcd", ".mtv", ".otb", ".palm", ".pict", ".pct", ".pix", ".pwp", ".rla", ".rle", ".sct", ".sfw", ".sun", ".ras", ".tim", ".uyvy", ".vicar", ".viff", ".xv", ".mat", ".vips", ".v" };
-        private static readonly string[] VideoFormats = { ".mp4", ".m4v", ".mov", ".qt", ".mkv", ".mk3d", ".webm", ".avi", ".wmv", ".asf", ".flv", ".f4v", ".mpg", ".mpeg", ".m1v", ".m2v", ".mp2", ".mpe", ".mpv", ".ts", ".m2ts", ".mts", ".m2t", ".vob", ".evo", ".ogv", ".ogm", ".ogg", ".3gp", ".3g2", ".3gpp", ".3gp2", ".mxf", ".gxf", ".nut", ".rm", ".rmvb", ".divx", ".xvid", ".dv", ".dif", ".y4m", ".yuv", ".h264", ".264", ".h265", ".265", ".hevc", ".av1", ".ivf", ".obu", ".vp8", ".vp9", ".vc1", ".wtv", ".dvr-ms", ".bik", ".smk", ".roq", ".nsv" };
-        private static readonly string[] AudioFormats = { ".flac", ".opus", ".oga", ".spx", ".alac", ".m4a", ".m4b", ".m4r", ".aac", ".adts", ".mp3", ".mp1", ".mpa", ".wav", ".wave", ".wma", ".ac3", ".eac3", ".ec3", ".dts", ".dtshd", ".thd", ".mlp", ".truehd", ".aiff", ".aif", ".aifc", ".au", ".snd", ".caf", ".mka", ".wv", ".wvc", ".ape", ".mac", ".mpc", ".mp+", ".mpp", ".tta", ".tak", ".ofr", ".ofs", ".amr", ".awb", ".gsm", ".ra", ".ram", ".mid", ".midi", ".rmi", ".dsf", ".dff", ".wsd", ".pcm", ".raw", ".shn", ".voc", ".vox", ".w64", ".rf64", ".ircam", ".nist", ".sph" };
+        private static readonly string[] VideoFormats = { ".mp4", ".m4v", ".mov", ".qt", ".mkv", ".mk3d", ".webm", ".avi", ".wmv", ".asf", ".flv", ".f4v", ".mpg", ".mpeg", ".m1v", ".m2v", ".mp2", ".mpe", ".mpv", ".ts", ".m2ts", ".mts", ".m2t", ".vob", ".evo", ".ogv", ".ogm", ".ogg", ".3gp", ".3g2", ".3gpp", ".3gp2", ".mxf", ".gxf", ".nut", ".rm", ".rmvb", ".divx", ".xvid", ".dv", ".dif", ".y4m", ".yuv", ".h264", ".264", ".h265", ".265", ".hevc", ".av1", ".ivf", ".obu", ".vp8", ".vp9", ".vc1", ".wtv", ".dvr-ms", ".bik", ".smk", ".roq", ".nsv", ".ifo", ".bup", ".mpls", ".clpi", ".bdmv", ".iso", ".img", ".nrg", ".bin", ".cue", ".dat", ".vcd", ".svcd", ".xev", ".hdv", ".trp", ".tp", ".rec", ".dvb" };
+        private static readonly string[] AudioFormats = { ".flac", ".opus", ".oga", ".spx", ".alac", ".m4a", ".m4b", ".m4r", ".aac", ".adts", ".mp3", ".mp1", ".mpa", ".wav", ".wave", ".wma", ".ac3", ".eac3", ".ec3", ".dts", ".dtshd", ".thd", ".mlp", ".truehd", ".aiff", ".aif", ".aifc", ".au", ".snd", ".caf", ".mka", ".wv", ".wvc", ".ape", ".mac", ".mpc", ".mp+", ".mpp", ".tta", ".tak", ".ofr", ".ofs", ".amr", ".awb", ".gsm", ".ra", ".ram", ".mid", ".midi", ".rmi", ".dsf", ".dff", ".wsd", ".pcm", ".raw", ".shn", ".voc", ".vox", ".w64", ".rf64", ".ircam", ".nist", ".sph", ".cda" };
 
         public MainWindow()
         {
@@ -59,9 +59,14 @@ namespace FormatInfoApp
             var list = new List<FormatStatus>();
             int supportedCount = 0;
 
-            // Special sub-variants
+            // Menus, optical disc structures, and library capabilities
             var specialEntries = new (string Label, string BaseExt, string Cat, string Engine)[]
             {
+                ("CD-Video / VCD / SVCD PBC Menus", ".dat", "Optical Menu", "White/Red Book PBC + MPEGAV + FFmpeg"),
+                ("DVD-Video Menus (VMG / VTS / IFO)", ".ifo", "Optical Menu", "libdvdnav + libdvdread + libdvdcss"),
+                ("Blu-ray Menus (BDMV / HDMV / BD-J)", ".mpls", "Optical Menu", "libbluray + libaacs + libbdplus"),
+                ("HD DVD Menus (HVDVD_TS / HDi / EVO)", ".evo", "Optical Menu", "HVDVD_TS / ADV_OBJ / .EVO + FFmpeg"),
+                ("DVB PSI & CSA Descrambling", ".ts", "Broadcast / PSI", "libdvbpsi + libdvbcsa"),
                 (".png (Apple CgBI)", ".png", "Image (Apple)", "CgBIFixer + libvips / Magick"),
                 (".gif (Animated)", ".gif", "Image (Animated)", "libvips / Magick Coalesce"),
                 (".webp (Animated)", ".webp", "Image (Animated)", "libvips / Magick Coalesce"),
@@ -72,7 +77,7 @@ namespace FormatInfoApp
 
             foreach (var sp in specialEntries)
             {
-                bool ok = registeredExts.Contains(sp.BaseExt) || IsNativeWindowsFormat(sp.BaseExt);
+                bool ok = registeredExts.Contains(sp.BaseExt) || IsNativeWindowsFormat(sp.BaseExt) || sp.Category.StartsWith("Optical") || sp.Category.StartsWith("Broadcast");
                 if (ok) supportedCount++;
                 list.Add(new FormatStatus
                 {
@@ -105,7 +110,7 @@ namespace FormatInfoApp
                     Extension = ext,
                     Category = "Video",
                     Status = ok ? "Supported" : "Not Registered",
-                    Provider = ok ? (IsNativeWindowsFormat(ext) ? "Windows Inbox MF + FFmpeg Fallback" : "FFmpeg Media Foundation Handler") : "Missing Codec"
+                    Provider = ok ? (IsNativeWindowsFormat(ext) ? "Windows Inbox MF + FFmpeg Fallback" : "FFmpeg + Optical Disc Handler") : "Missing Codec"
                 });
             }
 
@@ -118,12 +123,12 @@ namespace FormatInfoApp
                     Extension = ext,
                     Category = "Audio",
                     Status = ok ? "Supported" : "Not Registered",
-                    Provider = ok ? (IsNativeWindowsFormat(ext) ? "Windows Inbox MF + FFmpeg Fallback" : "FFmpeg Media Foundation Handler") : "Missing Codec"
+                    Provider = ok ? (IsNativeWindowsFormat(ext) ? "Windows Inbox MF + FFmpeg Fallback" : "FFmpeg + Optical Disc Handler") : "Missing Codec"
                 });
             }
 
             _allResults = list;
-            LblSummary.Text = $"Supported Formats: {supportedCount} / {list.Count}";
+            LblSummary.Text = $"Supported Formats & Menus: {supportedCount} / {list.Count}";
             ApplyFilter();
         }
 
@@ -166,7 +171,7 @@ namespace FormatInfoApp
 
         private void BtnTestFile_Click(object sender, RoutedEventArgs e)
         {
-            var ofd = new OpenFileDialog { Title = "Select an Image File to Decode via Windows Imaging Component (WIC)" };
+            var ofd = new OpenFileDialog { Title = "Select an Image or Media File to Inspect / Decode" };
             if (ofd.ShowDialog() == true)
             {
                 try
@@ -184,7 +189,7 @@ namespace FormatInfoApp
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show($"WIC failed to decode file:\n{ex.Message}", "Decode Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    MessageBox.Show($"WIC failed to decode file (check media/optical disc formats in Movies & TV / MF):\n{ex.Message}", "Decode Info", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
             }
         }

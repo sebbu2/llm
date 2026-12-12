@@ -7,11 +7,11 @@
 
   <Identity Name="OpenCodecProject.UniversalMediaExtensions"
             Publisher="CN=OpenCodecProject"
-            Version="1.0.0.0"
+            Version="1.1.0.0"
             ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>Universal Media &amp; Image Extensions (libvips / Magick / FFmpeg)</DisplayName>
+    <DisplayName>Universal Media, Optical Disc &amp; Image Extensions</DisplayName>
     <PublisherDisplayName>Open Codec Project</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
@@ -26,8 +26,8 @@
 
   <Applications>
     <Application Id="FormatInfoApp" Executable="FormatInfoApp.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="Codec Format Inspector"
-                          Description="Inspects WIC and Media Foundation codec support across all image, video, and audio formats"
+      <uap:VisualElements DisplayName="Codec &amp; Disc Format Inspector"
+                          Description="Inspects WIC, Media Foundation, CD-Video, DVD, Blu-ray, HD-DVD, and DVB format support"
                           BackgroundColor="transparent"
                           Square150x150Logo="Assets\Square150x150Logo.png"
                           Square44x44Logo="Assets\Square44x44Logo.png" />
@@ -38,10 +38,10 @@
             <com:SurrogateServer DisplayName="Universal WIC Image Decoder">
               <com:Class Id="B8D2C94E-5A12-4F8B-9E31-7D4C9A1B2E01" Path="UniversalImageCodec.dll" ThreadingModel="Both" />
             </com:SurrogateServer>
-            <com:SurrogateServer DisplayName="Universal Media Foundation Decoder MFT">
+            <com:SurrogateServer DisplayName="Universal Media Foundation &amp; Disc Decoder MFT">
               <com:Class Id="C9E3D05F-6B23-4A9C-8F42-8E5D0B2C3F01" Path="UniversalMediaMFT.dll" ThreadingModel="Both" />
             </com:SurrogateServer>
-            <com:SurrogateServer DisplayName="Universal Media Foundation ByteStreamHandler">
+            <com:SurrogateServer DisplayName="Universal Media Foundation &amp; Optical ByteStreamHandler">
               <com:Class Id="D0F4E160-7C34-4B0D-9A53-9F6E1C3D4A02" Path="UniversalMediaMFT.dll" ThreadingModel="Both" />
             </com:SurrogateServer>
             <com:SurrogateServer DisplayName="Universal Shell Thumbnail Handler">
@@ -81,16 +81,23 @@
               <desktop:FileType>.avifs</desktop:FileType>
               <desktop:FileType>.awb</desktop:FileType>
               <desktop:FileType>.bay</desktop:FileType>
+              <desktop:FileType>.bdmv</desktop:FileType>
               <desktop:FileType>.bik</desktop:FileType>
+              <desktop:FileType>.bin</desktop:FileType>
               <desktop:FileType>.bmp</desktop:FileType>
+              <desktop:FileType>.bup</desktop:FileType>
               <desktop:FileType>.bw</desktop:FileType>
               <desktop:FileType>.caf</desktop:FileType>
               <desktop:FileType>.cap</desktop:FileType>
+              <desktop:FileType>.cda</desktop:FileType>
               <desktop:FileType>.cin</desktop:FileType>
+              <desktop:FileType>.clpi</desktop:FileType>
               <desktop:FileType>.cr2</desktop:FileType>
               <desktop:FileType>.cr3</desktop:FileType>
               <desktop:FileType>.crw</desktop:FileType>
+              <desktop:FileType>.cue</desktop:FileType>
               <desktop:FileType>.cur</desktop:FileType>
+              <desktop:FileType>.dat</desktop:FileType>
               <desktop:FileType>.dcm</desktop:FileType>
               <desktop:FileType>.dcr</desktop:FileType>
               <desktop:FileType>.dcx</desktop:FileType>
@@ -107,6 +114,7 @@
               <desktop:FileType>.dts</desktop:FileType>
               <desktop:FileType>.dtshd</desktop:FileType>
               <desktop:FileType>.dv</desktop:FileType>
+              <desktop:FileType>.dvb</desktop:FileType>
               <desktop:FileType>.dvr-ms</desktop:FileType>
               <desktop:FileType>.eac3</desktop:FileType>
               <desktop:FileType>.ec3</desktop:FileType>
@@ -129,14 +137,18 @@
               <desktop:FileType>.h264</desktop:FileType>
               <desktop:FileType>.h265</desktop:FileType>
               <desktop:FileType>.hdr</desktop:FileType>
+              <desktop:FileType>.hdv</desktop:FileType>
               <desktop:FileType>.heic</desktop:FileType>
               <desktop:FileType>.heif</desktop:FileType>
               <desktop:FileType>.hevc</desktop:FileType>
               <desktop:FileType>.hif</desktop:FileType>
               <desktop:FileType>.icb</desktop:FileType>
               <desktop:FileType>.ico</desktop:FileType>
+              <desktop:FileType>.ifo</desktop:FileType>
               <desktop:FileType>.iiq</desktop:FileType>
+              <desktop:FileType>.img</desktop:FileType>
               <desktop:FileType>.ircam</desktop:FileType>
+              <desktop:FileType>.iso</desktop:FileType>
               <desktop:FileType>.ivf</desktop:FileType>
               <desktop:FileType>.j2k</desktop:FileType>
               <desktop:FileType>.jfif</desktop:FileType>
@@ -182,6 +194,7 @@
               <desktop:FileType>.mpe</desktop:FileType>
               <desktop:FileType>.mpeg</desktop:FileType>
               <desktop:FileType>.mpg</desktop:FileType>
+              <desktop:FileType>.mpls</desktop:FileType>
               <desktop:FileType>.mpp</desktop:FileType>
               <desktop:FileType>.mpv</desktop:FileType>
               <desktop:FileType>.mrw</desktop:FileType>
@@ -190,6 +203,7 @@
               <desktop:FileType>.mxf</desktop:FileType>
               <desktop:FileType>.nef</desktop:FileType>
               <desktop:FileType>.nist</desktop:FileType>
+              <desktop:FileType>.nrg</desktop:FileType>
               <desktop:FileType>.nrw</desktop:FileType>
               <desktop:FileType>.nsv</desktop:FileType>
               <desktop:FileType>.nut</desktop:FileType>
@@ -233,6 +247,7 @@
               <desktop:FileType>.ram</desktop:FileType>
               <desktop:FileType>.ras</desktop:FileType>
               <desktop:FileType>.raw</desktop:FileType>
+              <desktop:FileType>.rec</desktop:FileType>
               <desktop:FileType>.rf64</desktop:FileType>
               <desktop:FileType>.rgb</desktop:FileType>
               <desktop:FileType>.rgba</desktop:FileType>
@@ -257,6 +272,7 @@
               <desktop:FileType>.srf</desktop:FileType>
               <desktop:FileType>.srw</desktop:FileType>
               <desktop:FileType>.sun</desktop:FileType>
+              <desktop:FileType>.svcd</desktop:FileType>
               <desktop:FileType>.svg</desktop:FileType>
               <desktop:FileType>.svgz</desktop:FileType>
               <desktop:FileType>.tak</desktop:FileType>
@@ -265,12 +281,15 @@
               <desktop:FileType>.tif</desktop:FileType>
               <desktop:FileType>.tiff</desktop:FileType>
               <desktop:FileType>.tim</desktop:FileType>
+              <desktop:FileType>.tp</desktop:FileType>
+              <desktop:FileType>.trp</desktop:FileType>
               <desktop:FileType>.truehd</desktop:FileType>
               <desktop:FileType>.ts</desktop:FileType>
               <desktop:FileType>.tta</desktop:FileType>
               <desktop:FileType>.uyvy</desktop:FileType>
               <desktop:FileType>.v</desktop:FileType>
               <desktop:FileType>.vc1</desktop:FileType>
+              <desktop:FileType>.vcd</desktop:FileType>
               <desktop:FileType>.vda</desktop:FileType>
               <desktop:FileType>.vicar</desktop:FileType>
               <desktop:FileType>.viff</desktop:FileType>
@@ -297,6 +316,7 @@
               <desktop:FileType>.x3f</desktop:FileType>
               <desktop:FileType>.xbm</desktop:FileType>
               <desktop:FileType>.xcf</desktop:FileType>
+              <desktop:FileType>.xev</desktop:FileType>
               <desktop:FileType>.xpm</desktop:FileType>
               <desktop:FileType>.xv</desktop:FileType>
               <desktop:FileType>.xvid</desktop:FileType>

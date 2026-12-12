@@ -8,24 +8,26 @@
   "configurePresets": [
     {
       "name": "win-x64-imagemagick",
-      "displayName": "Windows x64 Release (libvips + ImageMagick + FFmpeg)",
+      "displayName": "Windows x64 Release (libvips + ImageMagick + FFmpeg + Optical/Disc)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/im-x64",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "USE_GRAPHICSMAGICK": "OFF",
+        "ENABLE_OPTICAL_DISC_STACK": "ON",
         "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
         "VCPKG_TARGET_TRIPLET": "x64-windows"
       }
     },
     {
       "name": "win-x64-graphicsmagick",
-      "displayName": "Windows x64 Release (libvips + GraphicsMagick + FFmpeg)",
+      "displayName": "Windows x64 Release (libvips + GraphicsMagick + FFmpeg + Optical/Disc)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/gm-x64",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "USE_GRAPHICSMAGICK": "ON",
+        "ENABLE_OPTICAL_DISC_STACK": "ON",
         "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
         "VCPKG_TARGET_TRIPLET": "x64-windows"
       }
