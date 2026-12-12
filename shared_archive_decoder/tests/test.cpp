@@ -58,6 +58,12 @@ int main(){
  auto write_aes_extra=[&](std::ofstream&f){w16(f,0x9901);w16(f,7);w16(f,2);f.put('A');f.put('E');f.put(1);w16(f,0);};
  {std::ofstream q(ap,std::ios::binary);uint32_t localoff=0;w32(q,0x04034b50);w16(q,51);w16(q,1);w16(q,99);w16(q,0);w16(q,0);w32(q,0);w32(q,aes_payload.size());w32(q,aesplain.size());w16(q,1);w16(q,11);q.put('a');write_aes_extra(q);q.write((char*)aes_payload.data(),aes_payload.size());uint32_t cdpos=(uint32_t)q.tellp();w32(q,0x02014b50);w16(q,51);w16(q,51);w16(q,1);w16(q,99);w16(q,0);w16(q,0);w32(q,0);w32(q,aes_payload.size());w32(q,aesplain.size());w16(q,1);w16(q,11);w16(q,0);w16(q,0);w16(q,0);w32(q,0);w32(q,localoff);q.put('a');write_aes_extra(q);uint32_t cdsize=46+1+11;w32(q,0x06054b50);w16(q,0);w16(q,0);w16(q,1);w16(q,1);w32(q,cdsize);w32(q,cdpos);w16(q,0);}
  auto ad=read_zip_directory(ap);assert(ad.entries.size()==1&&ad.entries[0].aes&&ad.entries[0].aes_strength==1&&ad.entries[0].aes_method==0);auto adec=read_zip_entry(ap,ad.entries[0],ZipReadOptions{true,aespass});assert(std::string(adec.begin(),adec.end())==aesplain);bool aesbad=false;try{(void)read_zip_entry(ap,ad.entries[0],ZipReadOptions{true,"bad"});}catch(const std::exception&){aesbad=true;}assert(aesbad);std::filesystem::remove(ap);
+ // ZIP method 98 is routed through libarchive's PPMd8 ZIP decoder.
+ // This malformed fixture exercises the fallback's error path without pretending
+ // that a DEFLATE payload is a valid PPMd stream.
+ auto pp=std::filesystem::temp_directory_path()/"arcidx-ppmd-invalid.zip";
+ {std::ofstream q(pp,std::ios::binary);w32(q,0x04034b50);w16(q,20);w16(q,0);w16(q,98);w16(q,0);w16(q,0);w32(q,0);w32(q,4);w32(q,4);w16(q,1);w16(q,0);q.put('p');q.write("bad!",4);}
+ ZipEntry pe;pe.name="p";pe.method=98;pe.compressed_size=4;pe.uncompressed_size=4;bool ppmd_rejected=false;try{(void)read_zip_entry(pp,pe);}catch(const std::exception&){ppmd_rejected=true;}assert(ppmd_rejected);std::filesystem::remove(pp);
  // PKWARE Strong Encryption metadata is parsed and classified explicitly.
  // Decryption is deliberately rejected rather than guessing the undocumented DeriveKey().
  auto sp=std::filesystem::temp_directory_path()/"arcidx-pkware-strong-metadata.zip";

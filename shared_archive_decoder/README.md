@@ -2,7 +2,7 @@
 
 ## Build
 
-Requirements: CMake 3.20+, a C++20 compiler, zlib, bzip2, liblzma, OpenSSL, pkg-config, and libzstd.
+Requirements: CMake 3.20+, a C++20 compiler, zlib, bzip2, liblzma, OpenSSL, libarchive (with ZIP/PPMd8 support), pkg-config, and libzstd.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -21,6 +21,7 @@ ctest --test-dir build --output-on-failure
 | Zstandard | 93 | Implemented via system libzstd |
 | Zstandard compatibility ID | 20 | Accepted as an alias; validate against a broader archive corpus before relying on it |
 | XZ | 95 | Implemented via system liblzma XZ decoder |
+| PPMd | 98 | Routed through the system libarchive ZIP/PPMd8 reader |
 
 The new decoders enforce the declared uncompressed size and reject truncated or trailing compressed data. Full-entry extraction performs CRC-32 verification, except WinZip AES AE-2 entries with a zero CRC, which rely on the AES authentication code.
 
@@ -40,11 +41,12 @@ The parser recognizes general-purpose bits 0 and 6 together and parses the centr
 
 - Stored, unencrypted entries support direct byte-range reads.
 - Compressed and encrypted range reads currently extract/decrypt the complete entry and then slice it; this is not compressed random access.
-- Deflate64 (method 9), PPMd (98), Shrink (1), Implode (6), and other ZIP methods are not implemented yet.
+- Deflate64 (method 9), Shrink (1), Implode (6), and other ZIP methods are not implemented yet.
+- PPMd (method 98) is delegated to the installed libarchive ZIP reader rather than decoded by an in-tree codec. It requires a libarchive build with ZIP/PPMd8 support. The fallback identifies entries by pathname and deliberately refuses duplicate names because this API currently has no central-directory ordinal passed to the fallback. PPMd extraction has not yet been validated against a corpus of independently generated method-98 archives; the current test covers safe rejection of a malformed PPMd stream, not successful decoding.
 - Multi-disk ZIP archives are rejected; data descriptors are not parsed or independently validated.
 - The local-header AES extra field is not cross-validated against central-directory AES metadata.
 - This project is not yet the requested complete libarchive-based multi-format reader: 7z/RAR solid decoding, persistent codec checkpoints, and SDL/SFML frontends remain outstanding.
 
 ## Tests
 
-CTest exercises Stored, DEFLATE, BZIP2, ZIP-LZMA, Zstandard, XZ, ZipCrypto, WinZip AES, strong-encryption metadata fail-closed behavior, Zstandard frame indexing/ranges, and persistent index save/load.
+CTest exercises Stored, DEFLATE, BZIP2, ZIP-LZMA, Zstandard, XZ, PPMd fallback error handling, ZipCrypto, WinZip AES, strong-encryption metadata fail-closed behavior, Zstandard frame indexing/ranges, and persistent index save/load.
