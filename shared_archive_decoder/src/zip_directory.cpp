@@ -33,6 +33,7 @@ ZipDirectory read_zip_directory(const std::filesystem::path&p){
   auto rest=readat(f,pos+46,(size_t)nl+el+cl);x.name.assign((char*)rest.data(),nl);
   size_t q=nl;while(q<nl+el){if(q+4>nl+el)throw std::runtime_error("bad ZIP extra field");uint16_t id=u16(rest.data()+q),n=u16(rest.data()+q+2);q+=4;if(q+n>nl+el)throw std::runtime_error("truncated ZIP extra field");
    if(id==0x9901){if(n!=7)throw std::runtime_error("invalid WinZip AES extra field");x.aes_version=u16(rest.data()+q);x.aes_vendor_id=u16(rest.data()+q+2);x.aes_strength=rest[q+4];x.aes_method=u16(rest.data()+q+5);if((x.aes_version!=1&&x.aes_version!=2)||x.aes_vendor_id!=0x4541||x.aes_strength<1||x.aes_strength>3||method!=99)throw std::runtime_error("invalid/unsupported WinZip AES metadata");x.aes=true;}
+   if(id==0x0017){if(n<8)throw std::runtime_error("truncated PKWARE Strong Encryption extra field");x.strong_format=u16(rest.data()+q);x.strong_algorithm=u16(rest.data()+q+2);x.strong_bit_length=u16(rest.data()+q+4);x.strong_flags=u16(rest.data()+q+6);if(x.strong_format!=2)throw std::runtime_error("unsupported PKWARE Strong Encryption extra-field format");if(x.strong_flags!=1&&x.strong_flags!=2&&x.strong_flags!=3)throw std::runtime_error("PKWARE Strong Encryption requires unsupported certificate/reserved processing flags");if(x.strong_bit_length<32||x.strong_bit_length>448)throw std::runtime_error("invalid PKWARE Strong Encryption key length");x.strong_encryption=true;}
    if(id==1){size_t v=q;if(x.uncompressed_size==0xffffffffu){if(v+8>q+n)throw std::runtime_error("bad ZIP64 size extra");x.uncompressed_size=u64(rest.data()+v);v+=8;}
     if(x.compressed_size==0xffffffffu){if(v+8>q+n)throw std::runtime_error("bad ZIP64 compressed size");x.compressed_size=u64(rest.data()+v);v+=8;}
     if(x.local_header_offset==0xffffffffu){if(v+8>q+n)throw std::runtime_error("bad ZIP64 local offset");x.local_header_offset=u64(rest.data()+v);v+=8;}
@@ -40,7 +41,7 @@ ZipDirectory read_zip_directory(const std::filesystem::path&p){
     x.zip64=true;
    }q+=n;
   }
-  x.encrypted=(flags&1)!=0;x.strong_encryption=(flags&0x40)!=0;if(x.aes&&!x.encrypted)throw std::runtime_error("WinZip AES entry missing encryption flag");
+  x.encrypted=(flags&1)!=0;bool strong_bits=(flags&0x41)==0x41;if(strong_bits&&!x.strong_encryption)throw std::runtime_error("PKWARE Strong Encryption flags are set but central extra field 0x0017 is missing");if(x.strong_encryption&&!strong_bits)throw std::runtime_error("PKWARE Strong Encryption extra field is present without both required general-purpose flag bits");if(x.aes&&!x.encrypted)throw std::runtime_error("WinZip AES entry missing encryption flag");
   if(x.disk_start)throw std::runtime_error("entry resides on another ZIP disk");
   out.entries.push_back(std::move(x));pos+=46+nl+el+cl;
  }
