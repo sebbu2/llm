@@ -47,34 +47,38 @@ std::vector<uint8_t> zstd_decode(const std::vector<uint8_t>&in,uint64_t expected
 // implementation. The custom central-directory parser remains authoritative
 // for the metadata passed to this function.
 std::vector<uint8_t> libarchive_zip_decode(const std::filesystem::path& path,const ZipEntry& wanted,const std::string& password){
- auto directory=read_zip_directory(path);
- size_t same_name=0; for(const auto& e:directory.entries) if(e.name==wanted.name) ++same_name;
- if(same_name!=1) throw std::runtime_error("PPMd fallback requires a unique entry pathname (duplicate names are ambiguous)");
  struct ArchiveDeleter { void operator()(archive* a) const { if(a) archive_read_free(a); } };
  std::unique_ptr<archive,ArchiveDeleter> a(archive_read_new());
  if(!a) throw std::runtime_error("cannot allocate libarchive reader");
  archive_read_support_filter_all(a.get());
  if(archive_read_support_format_zip(a.get())!=ARCHIVE_OK) throw std::runtime_error("libarchive ZIP support unavailable");
- if(!password.empty()) archive_read_add_passphrase(a.get(),password.c_str());
+ if(!password.empty() && archive_read_add_passphrase(a.get(),password.c_str())!=ARCHIVE_OK)
+   throw std::runtime_error("libarchive rejected ZIP passphrase configuration");
  if(archive_read_open_filename(a.get(),path.string().c_str(),64*1024)!=ARCHIVE_OK)
    throw std::runtime_error(std::string("libarchive cannot open ZIP: ")+archive_error_string(a.get()));
- archive_entry* ent=nullptr; int rc=ARCHIVE_OK;
+ archive_entry* ent=nullptr; int rc=ARCHIVE_OK; uint64_t ordinal=0;
  while((rc=archive_read_next_header(a.get(),&ent))==ARCHIVE_OK || rc==ARCHIVE_WARN){
-   const char* name=archive_entry_pathname_utf8(ent); if(!name) name=archive_entry_pathname(ent);
-   if(name && wanted.name==name){
-     std::vector<uint8_t> out; if(wanted.uncompressed_size>SIZE_MAX) throw std::runtime_error("PPMd output too large");
-     out.reserve((size_t)wanted.uncompressed_size); std::array<uint8_t,65536> buf{};
-     for(;;){ la_ssize_t n=archive_read_data(a.get(),buf.data(),buf.size()); if(n==0) break; if(n<0) throw std::runtime_error(std::string("libarchive PPMd extraction failed: ")+archive_error_string(a.get()));
-       if((uint64_t)n>wanted.uncompressed_size-out.size()) throw std::runtime_error("PPMd output exceeds declared size");
-       out.insert(out.end(),buf.begin(),buf.begin()+n);
-     }
-     if(out.size()!=wanted.uncompressed_size) throw std::runtime_error("PPMd uncompressed size mismatch");
-     crc_check(out,wanted); return out;
+   if(ordinal++ != wanted.central_directory_index){
+     if(archive_read_data_skip(a.get())<ARCHIVE_WARN)
+       throw std::runtime_error(std::string("libarchive cannot skip ZIP entry: ")+archive_error_string(a.get()));
+     continue;
    }
-   if(archive_read_data_skip(a.get())<ARCHIVE_WARN) throw std::runtime_error(std::string("libarchive cannot skip ZIP entry: ")+archive_error_string(a.get()));
+   const char* name=archive_entry_pathname_utf8(ent); if(!name) name=archive_entry_pathname(ent);
+   if(!name || wanted.name!=name) throw std::runtime_error("libarchive entry order/name differs from ZIP central-directory index");
+   if(archive_entry_size_is_set(ent) && archive_entry_size(ent)>=0 &&
+      (uint64_t)archive_entry_size(ent)!=wanted.uncompressed_size)
+     throw std::runtime_error("libarchive entry size differs from ZIP central directory");
+   std::vector<uint8_t> out; if(wanted.uncompressed_size>SIZE_MAX) throw std::runtime_error("legacy ZIP output too large");
+   out.reserve((size_t)wanted.uncompressed_size); std::array<uint8_t,65536> buf{};
+   for(;;){ la_ssize_t n=archive_read_data(a.get(),buf.data(),buf.size()); if(n==0) break; if(n<0) throw std::runtime_error(std::string("libarchive legacy ZIP extraction failed: ")+archive_error_string(a.get()));
+     if((uint64_t)n>wanted.uncompressed_size-out.size()) throw std::runtime_error("legacy ZIP output exceeds declared size");
+     out.insert(out.end(),buf.begin(),buf.begin()+n);
+   }
+   if(out.size()!=wanted.uncompressed_size) throw std::runtime_error("legacy ZIP uncompressed size mismatch");
+   crc_check(out,wanted); return out;
  }
  if(rc!=ARCHIVE_EOF) throw std::runtime_error(std::string("libarchive ZIP traversal failed: ")+archive_error_string(a.get()));
- throw std::runtime_error("PPMd entry not found by libarchive ZIP reader");
+ throw std::runtime_error("central-directory entry ordinal not found by libarchive ZIP reader");
 }
 
 uint32_t crc_byte(uint32_t c){for(int i=0;i<8;i++)c=(c&1)?(c>>1)^0xedb88320u:c>>1;return c;}

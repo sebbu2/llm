@@ -24,7 +24,17 @@ int main(){
  }
  auto zd=read_zip_directory(zp);assert(zd.entries.size()==1&&zd.entries[0].name=="x"&&zd.entries[0].method==0);
  auto zr=read_zip_entry(zp,zd.entries[0]);assert(zr.empty());
+ assert(zd.entries[0].central_directory_index==0);
  std::filesystem::remove(zp);
+ // Central-directory ordinals distinguish duplicate pathnames for the
+ // libarchive legacy-method fallback.
+ auto dup=std::filesystem::temp_directory_path()/"arcidx-duplicate-names.zip";
+ {std::ofstream q(dup,std::ios::binary);uint32_t local0=0;
+  for(int i=0;i<2;i++){w32(q,0x04034b50);w16(q,20);w16(q,0);w16(q,0);w16(q,0);w16(q,0);w32(q,0);w32(q,0);w32(q,0);w16(q,1);w16(q,0);q.put('x');}
+  uint32_t cdpos=(uint32_t)q.tellp();
+  for(int i=0;i<2;i++){w32(q,0x02014b50);w16(q,20);w16(q,20);w16(q,0);w16(q,0);w16(q,0);w16(q,0);w32(q,0);w32(q,0);w32(q,0);w16(q,1);w16(q,0);w16(q,0);w16(q,0);w16(q,0);w32(q,0);w32(q,local0);q.put('x');local0+=31;}
+  uint32_t cdsize=2*(46+1);w32(q,0x06054b50);w16(q,0);w16(q,0);w16(q,2);w16(q,2);w32(q,cdsize);w32(q,cdpos);w16(q,0);}
+ auto dupd=read_zip_directory(dup);assert(dupd.entries.size()==2);assert(dupd.entries[0].name==dupd.entries[1].name);assert(dupd.entries[0].central_directory_index==0&&dupd.entries[1].central_directory_index==1);std::filesystem::remove(dup);
  // Exercise ZIP method 8 with a real raw-DEFLATE payload and CRC verification.
  auto dp=std::filesystem::temp_directory_path()/"arcidx-deflated-entry.zip";
  std::string plain="a real DEFLATE ZIP entry with enough data to exercise the inflater";
