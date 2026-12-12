@@ -45,6 +45,9 @@ int main(){
  ZipEntry de;de.name="d";de.method=8;de.crc32=(uint32_t)crc;de.compressed_size=packed.size();de.uncompressed_size=plain.size();
  auto decoded=read_zip_entry(dp,de);assert(std::string(decoded.begin(),decoded.end())==plain);
  auto partial=read_zip_entry_range(dp,de,4,12);assert(std::string(partial.begin(),partial.end())==plain.substr(4,12));
+ auto tail=read_zip_entry_range(dp,de,plain.size()-7,7);assert(std::string(tail.begin(),tail.end())==plain.substr(plain.size()-7));
+ auto empty_range=read_zip_entry_range(dp,de,plain.size(),0);assert(empty_range.empty());
+ ZipEntry bad_crc_entry=de;bad_crc_entry.crc32^=1;bool range_crc_rejected=false;try{(void)read_zip_entry_range(dp,bad_crc_entry,4,12);}catch(const std::exception&){range_crc_rejected=true;}assert(range_crc_rejected);
 
  std::filesystem::remove(dp);
  // Additional ZIP methods: BZIP2 (12), ZIP-LZMA (14), Zstandard (93), and XZ (95).
