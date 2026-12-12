@@ -115,6 +115,14 @@ bool SFMLView::initialize()
     }
     glGetError(); // clear GLEW noise
 
+	if (!fallbackTexture.loadFromFile("resources/player.png")) {
+        sf::Image fallbackImg({64u, 64u}, sf::Color::Cyan);
+        (void)fallbackTexture.loadFromImage(fallbackImg);
+    }
+    fallbackSprite.setTexture(fallbackTexture, true);
+    fallbackSprite.setScale({0.25f, 0.25f});
+    fallbackSprite.setPosition({250.f, static_cast<float>(frameHeight) * 0.5f - 32.f});
+
     // Initialize Cubism Framework once
     static bool cubismStarted = false;
     if (!cubismStarted) {
@@ -283,6 +291,24 @@ void SFMLView::timerCallback(void* userdata)
 
 void SFMLView::update(float deltaTime)
 {
+	if (focused && fallbackTexture.getSize().x > 0) {
+        constexpr float moveSpeed = 300.f;
+        sf::Vector2f movement(0.f, 0.f);
+        if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Left))  movement.x -= moveSpeed * deltaTime;
+        if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Right)) movement.x += moveSpeed * deltaTime;
+        if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Up))    movement.y -= moveSpeed * deltaTime;
+        if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Down))  movement.y += moveSpeed * deltaTime;
+
+        fallbackSprite.move(movement);
+
+        sf::Vector2f pos = fallbackSprite.getPosition();
+        sf::FloatRect bounds = fallbackSprite.getGlobalBounds();
+        float maxLeftSideX = std::max(0.f, (static_cast<float>(frameWidth) * 0.5f) - bounds.size.x);
+        float maxBottomY   = std::max(0.f, static_cast<float>(frameHeight) - bounds.size.y);
+        pos.x = std::clamp(pos.x, 0.f, maxLeftSideX);
+        pos.y = std::clamp(pos.y, 0.f, maxBottomY);
+        fallbackSprite.setPosition(pos);
+    }
     if (currentModel == ModelType::Live2D && live2dReady) {
         live2dModel->Update(deltaTime);
     }
@@ -315,7 +341,8 @@ void SFMLView::drawSpine()
 {
     if (!spineReady || !renderer || !spineSkeleton) return;
 
-    // Spine draws through SFML
+    renderer->setActive(true);
+    renderer->resetGLStates();
     renderer->clear(sf::Color(38, 42, 50));
     spine::SFML_draw(*spineSkeleton, *renderer, true);
 }
@@ -331,22 +358,24 @@ void SFMLView::render()
 
     update(deltaTime);
 
-    if (currentModel == ModelType::Live2D && live2dReady) {
+	if (currentModel == ModelType::Live2D && live2dReady) {
         drawLive2D();
-		renderer->resetGLStates();
-        // After Cubism OpenGL draw we still need to "display" the RenderTexture
-        // so its texture is up to date for the subsequent copy.
-        renderer->display();
+        renderer->resetGLStates();
     }
     else if (currentModel == ModelType::Spine && spineReady) {
         drawSpine();
-        renderer->display();
     }
     else {
-        // Fallback
         renderer->clear(sf::Color(38, 42, 50));
-        renderer->display();
     }
+
+    if (fallbackTexture.getSize().x > 0) {
+        renderer->pushGLStates();
+        renderer->draw(fallbackSprite);
+        renderer->popGLStates();
+    }
+
+    renderer->display();
 
     copyFrameToRgb();
     redraw();
