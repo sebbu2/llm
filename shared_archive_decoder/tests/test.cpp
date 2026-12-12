@@ -6,6 +6,8 @@
 #include <fstream>
 #include <iostream>
 #include <zstd.h>
+#include <bzlib.h>
+#include <lzma.h>
 #include <zlib.h>
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
@@ -33,7 +35,15 @@ int main(){
  ZipEntry de;de.name="d";de.method=8;de.crc32=(uint32_t)crc;de.compressed_size=packed.size();de.uncompressed_size=plain.size();
  auto decoded=read_zip_entry(dp,de);assert(std::string(decoded.begin(),decoded.end())==plain);
  auto partial=read_zip_entry_range(dp,de,4,12);assert(std::string(partial.begin(),partial.end())==plain.substr(4,12));
+
  std::filesystem::remove(dp);
+ // Additional ZIP methods: BZIP2 (12), ZIP-LZMA (14), Zstandard (93), and XZ (95).
+ auto make_local_entry=[&](const std::string& tag,uint16_t method,const std::vector<uint8_t>& payload,const std::string& raw){auto path=std::filesystem::temp_directory_path()/("arcidx-"+tag+".zip");uLong c=crc32(0L,Z_NULL,0);c=crc32(c,(const Bytef*)raw.data(),raw.size());{std::ofstream q(path,std::ios::binary);w32(q,0x04034b50);w16(q,20);w16(q,0);w16(q,method);w16(q,0);w16(q,0);w32(q,(uint32_t)c);w32(q,payload.size());w32(q,raw.size());w16(q,1);w16(q,0);q.put('m');q.write((const char*)payload.data(),payload.size());}ZipEntry e;e.name="m";e.method=method;e.crc32=(uint32_t)c;e.compressed_size=payload.size();e.uncompressed_size=raw.size();auto got=read_zip_entry(path,e);assert(std::string(got.begin(),got.end())==raw);std::filesystem::remove(path);};
+ std::string method_plain="Additional ZIP compression method fixture data, repeated repeated repeated.";
+ {unsigned n=method_plain.size()*2+600;std::vector<char> b(n);unsigned outn=n;int rc=BZ2_bzBuffToBuffCompress(b.data(),&outn,(char*)method_plain.data(),method_plain.size(),9,0,30);assert(rc==BZ_OK);b.resize(outn);make_local_entry("bzip2",12,{b.begin(),b.end()},method_plain);}
+ {std::vector<uint8_t>b(ZSTD_compressBound(method_plain.size()));size_t n=ZSTD_compress(b.data(),b.size(),method_plain.data(),method_plain.size(),3);assert(!ZSTD_isError(n));b.resize(n);make_local_entry("zstd",93,b,method_plain);}
+ {std::vector<uint8_t>b(lzma_stream_buffer_bound(method_plain.size()));size_t pos=0;assert(lzma_easy_buffer_encode(6,LZMA_CHECK_CRC64,nullptr,(const uint8_t*)method_plain.data(),method_plain.size(),b.data(),&pos,b.size())==LZMA_OK);b.resize(pos);make_local_entry("xz",95,b,method_plain);}
+ {lzma_options_lzma opt;assert(lzma_lzma_preset(&opt,6)==false);lzma_filter filters[2]={{LZMA_FILTER_LZMA1,&opt},{LZMA_VLI_UNKNOWN,nullptr}};uint8_t props[5];assert(lzma_properties_encode(&filters[0],props)==LZMA_OK);std::vector<uint8_t>b(method_plain.size()*2+1024);size_t pos=0;assert(lzma_raw_buffer_encode(filters,nullptr,(const uint8_t*)method_plain.data(),method_plain.size(),b.data(),&pos,b.size())==LZMA_OK);b.resize(pos);std::vector<uint8_t> framed={0,0,5,0};framed.insert(framed.end(),props,props+5);framed.insert(framed.end(),b.begin(),b.end());make_local_entry("zip-lzma",14,framed,method_plain);}
  // Traditional PKWARE encryption fixture (header check byte + encrypted stored bytes).
  auto ep=std::filesystem::temp_directory_path()/"arcidx-pkware.zip";
  std::string secret="encrypted stored payload", password="s3cret";
