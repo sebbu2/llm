@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <zstd.h>
+#include <bzlib.h>
 #include <zlib.h>
 int main(){
  using namespace arcidx;
@@ -32,6 +33,18 @@ int main(){
  auto decoded=read_zip_entry(dp,de);assert(std::string(decoded.begin(),decoded.end())==plain);
  auto partial=read_zip_entry_range(dp,de,4,12);assert(std::string(partial.begin(),partial.end())==plain.substr(4,12));
  std::filesystem::remove(dp);
+ // ZIP method 12: BZIP2 payload, including size and CRC checks.
+ auto bp=std::filesystem::temp_directory_path()/"arcidx-bzip2-entry.zip";
+ std::string bplain="BZIP2-compressed ZIP payload used to test method twelve";
+ unsigned int bcap=(unsigned int)(bplain.size()*2+600);std::vector<char> bpacked(bcap);
+ int brc=BZ2_bzBuffToBuffCompress(bpacked.data(),&bcap,(char*)bplain.data(),(unsigned)bplain.size(),9,0,30);
+ assert(brc==BZ_OK);bpacked.resize(bcap);
+ uLong bcrc=crc32(0L,Z_NULL,0);bcrc=crc32(bcrc,(const Bytef*)bplain.data(),bplain.size());
+ {std::ofstream q(bp,std::ios::binary);w32(q,0x04034b50);w16(q,20);w16(q,0);w16(q,12);w16(q,0);w16(q,0);w32(q,(uint32_t)bcrc);w32(q,bpacked.size());w32(q,bplain.size());w16(q,1);w16(q,0);q.put('b');q.write(bpacked.data(),bpacked.size());}
+ ZipEntry be;be.name="b";be.method=12;be.crc32=(uint32_t)bcrc;be.compressed_size=bpacked.size();be.uncompressed_size=bplain.size();
+ auto bdecoded=read_zip_entry(bp,be);assert(std::string(bdecoded.begin(),bdecoded.end())==bplain);
+ auto bpartial=read_zip_entry_range(bp,be,7,9);assert(std::string(bpartial.begin(),bpartial.end())==bplain.substr(7,9));
+ std::filesystem::remove(bp);
  auto p=std::filesystem::temp_directory_path()/"arcidx-test.zst";
  std::string a="first frame payload",b="second frame payload";
  std::ofstream o(p,std::ios::binary);std::vector<char>c(ZSTD_compressBound(a.size()));auto n=ZSTD_compress(c.data(),c.size(),a.data(),a.size(),1);o.write(c.data(),n);c.resize(ZSTD_compressBound(b.size()));n=ZSTD_compress(c.data(),c.size(),b.data(),b.size(),1);o.write(c.data(),n);o.close();

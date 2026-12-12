@@ -1,5 +1,6 @@
 #include "arcidx/zip_entry.hpp"
 #include <zlib.h>
+#include <bzlib.h>
 #include <fstream>
 #include <array>
 #include <algorithm>
@@ -19,6 +20,27 @@ Payload payload_offset(std::ifstream&f,const ZipEntry&e){
  return {off};
 }
 void crc_check(const std::vector<uint8_t>&d,const ZipEntry&e){uLong c=crc32(0L,Z_NULL,0);size_t pos=0;while(pos<d.size()){uInt n=(uInt)std::min<size_t>(d.size()-pos,UINT_MAX);c=crc32(c,d.data()+pos,n);pos+=n;}if((uint32_t)c!=e.crc32)throw std::runtime_error("ZIP CRC-32 mismatch");}
+std::vector<uint8_t> bunzip(const std::vector<uint8_t>& in,uint64_t expected){
+ if(expected>SIZE_MAX)throw std::runtime_error("BZIP2 output too large for address space");
+ bz_stream z{};int rc=BZ2_bzDecompressInit(&z,0,0);if(rc!=BZ_OK)throw std::runtime_error("BZIP2 decoder init failed");
+ std::vector<uint8_t> out;out.reserve((size_t)std::min<uint64_t>(expected,64*1024*1024));
+ std::array<char,65536> block{};size_t pos=0;
+ try {
+  for(;;){
+   if(z.avail_in==0&&pos<in.size()){size_t n=std::min<size_t>(in.size()-pos,UINT_MAX);z.next_in=(char*)in.data()+pos;z.avail_in=(unsigned)n;pos+=n;}
+   z.next_out=block.data();z.avail_out=(unsigned)block.size();rc=BZ2_bzDecompress(&z);
+   size_t produced=block.size()-z.avail_out;
+   if(produced>expected-out.size())throw std::runtime_error("BZIP2 output exceeds declared ZIP size");
+   out.insert(out.end(),(uint8_t*)block.data(),(uint8_t*)block.data()+produced);
+   if(rc==BZ_STREAM_END)break;
+   if(rc!=BZ_OK)throw std::runtime_error("invalid BZIP2 ZIP payload");
+   if(z.avail_in==0&&pos==in.size()&&produced==0)throw std::runtime_error("truncated BZIP2 ZIP payload");
+  }
+  if(pos-z.avail_in!=in.size())throw std::runtime_error("trailing bytes in BZIP2 ZIP payload");
+  if(out.size()!=expected)throw std::runtime_error("ZIP uncompressed size mismatch");
+ } catch(...){BZ2_bzDecompressEnd(&z);throw;}
+ BZ2_bzDecompressEnd(&z);return out;
+}
 std::vector<uint8_t> inflate_raw(const std::vector<uint8_t>&in,uint64_t expected){
  z_stream z{};if(inflateInit2(&z,-MAX_WBITS)!=Z_OK)throw std::runtime_error("inflate init failed");
  std::vector<uint8_t>out;out.reserve((size_t)std::min<uint64_t>(expected,64*1024*1024));
@@ -39,6 +61,7 @@ std::vector<uint8_t> read_zip_entry(const std::filesystem::path&p,const ZipEntry
  auto po=payload_offset(f,e);auto in=read_exact(f,po.offset,(size_t)e.compressed_size);std::vector<uint8_t>out;
  if(e.method==0){if(e.compressed_size!=e.uncompressed_size)throw std::runtime_error("stored ZIP size mismatch");out=std::move(in);}
  else if(e.method==8)out=inflate_raw(in,e.uncompressed_size);
+ else if(e.method==12)out=bunzip(in,e.uncompressed_size);
  else throw std::runtime_error("unsupported ZIP compression method: "+std::to_string(e.method));
  if(opt.verify_crc)crc_check(out,e);return out;
 }
