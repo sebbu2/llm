@@ -12,7 +12,7 @@ Contains all my llm-generated projects
 | [curl-archives](curl-archives/) | c++ | list remote archives (zip, etc...) and download just a single file from it |
 | [detect-game-engine](detect-game-engine/) | powershell | script that detect the game engine of a given game in a path |
 | [fltk-sfml](fltk-sfml/) | c++ | small project that uses fltk to make a window and sfml for graphisms |
-| fltk-sfml-live2d-spine2d | c++ | project that uses fltk, sfml, live2d and spine2d, and switch between the two |
+| [fltk-sfml-live2d-spine](fltk-sfml-live2d-spine/) | c++ | project that uses fltk, sfml, live2d and spine, and switch between the two |
 | [fslocate](fslocate/) | c | locate implementation that reads a disk filesystem header / FAT instead of browsing directories so it's very fast |
 | [list-mobile-apps](list-mobile-apps/) | python | from a desktop, list apps installed on android / ios |
 | [list-mobile-backups](list-mobile-backups/) | python | list mobile backups (android adb, apple icloud, apple itunes, google one, helium backup) |
