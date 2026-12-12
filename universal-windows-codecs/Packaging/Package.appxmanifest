@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+         xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+         IgnorableNamespaces="uap com desktop">
+
+  <Identity Name="OpenCodecProject.UniversalMediaExtensions"
+            Publisher="CN=OpenCodecProject"
+            Version="1.0.0.0"
+            ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Universal Media &amp; Image Extensions (libvips / ImageMagick / FFmpeg)</DisplayName>
+    <PublisherDisplayName>Open Codec Project</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-US" />
+  </Resources>
+
+  <Applications>
+    <Application Id="FormatInfoApp" Executable="FormatInfoApp.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Codec Format Inspector"
+                          Description="Inspects WIC and Media Foundation codec support"
+                          BackgroundColor="transparent"
+                          Square150x150Logo="Assets\Square150x150Logo.png"
+                          Square44x44Logo="Assets\Square44x44Logo.png" />
+
+      <Extensions>
+        <!-- Register COM In-Process Servers for WIC, MFT, and Thumbnail Handler -->
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="Universal WIC Image Decoder">
+              <com:Class Id="B8D2C94E-5A12-4F8B-9E31-7D4C9A1B2E01" Path="UniversalImageCodec.dll" ThreadingModel="Both" />
+            </com:SurrogateServer>
+            <com:SurrogateServer DisplayName="Universal Media Foundation Decoder MFT">
+              <com:Class Id="C9E3D05F-6B23-4A9C-8F42-8E5D0B2C3F01" Path="UniversalMediaMFT.dll" ThreadingModel="Both" />
+            </com:SurrogateServer>
+            <com:SurrogateServer DisplayName="Universal Media Foundation ByteStreamHandler">
+              <com:Class Id="D0F4E160-7C34-4B0D-9A53-9F6E1C3D4A02" Path="UniversalMediaMFT.dll" ThreadingModel="Both" />
+            </com:SurrogateServer>
+            <com:SurrogateServer DisplayName="Universal Shell Thumbnail Handler">
+              <com:Class Id="E1A5F271-8D45-4C1E-AB64-0A7F2D4E5B03" Path="UniversalThumbnailHandler.dll" ThreadingModel="Apartment" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+
+        <!-- Associate File Types with Windows Photos & Media Player -->
+        <desktop:Extension Category="windows.fileTypeAssociation">
+          <desktop:FileTypeAssociation Name="universalmedia">
+            <desktop:SupportedFileTypes>
+              <desktop:FileType>.jxl</desktop:FileType>
+              <desktop:FileType>.heic</desktop:FileType>
+              <desktop:FileType>.heif</desktop:FileType>
+              <desktop:FileType>.avif</desktop:FileType>
+              <desktop:FileType>.webp</desktop:FileType>
+              <desktop:FileType>.cr2</desktop:FileType>
+              <desktop:FileType>.nef</desktop:FileType>
+              <desktop:FileType>.arw</desktop:FileType>
+              <desktop:FileType>.dng</desktop:FileType>
+              <desktop:FileType>.psd</desktop:FileType>
+              <desktop:FileType>.xcf</desktop:FileType>
+              <desktop:FileType>.exr</desktop:FileType>
+              <desktop:FileType>.tga</desktop:FileType>
+              <desktop:FileType>.dds</desktop:FileType>
+              <desktop:FileType>.jp2</desktop:FileType>
+              <desktop:FileType>.svg</desktop:FileType>
+              <desktop:FileType>.mkv</desktop:FileType>
+              <desktop:FileType>.webm</desktop:FileType>
+              <desktop:FileType>.flv</desktop:FileType>
+              <desktop:FileType>.opus</desktop:FileType>
+              <desktop:FileType>.ogg</desktop:FileType>
+              <desktop:FileType>.flac</desktop:FileType>
+            </desktop:SupportedFileTypes>
+          </desktop:FileTypeAssociation>
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

@@ -1,0 +1,15 @@
+{
+  "name": "universal-windows-codecs",
+  "version-string": "1.0.0",
+  "description": "Universal WIC, Media Foundation, and Shell Thumbnail extensions powered by libvips, ImageMagick, and FFmpeg.",
+  "dependencies": [
+    "libvips",
+    "imagemagick",
+    {
+      "name": "ffmpeg",
+      "features": ["avcodec", "avformat", "swscale", "swresample"]
+    },
+    "zlib",
+    "wil"
+  ]
+}
