@@ -47,6 +47,50 @@ std::vector<uint8_t> inflate_raw_range(const std::vector<uint8_t>& in,const ZipE
  return selected;
 }
 
+// File-backed raw-DEFLATE range reader. Unlike the vector-backed variant,
+// this keeps both compressed input and discarded output bounded for large
+// archive members. It still starts at the beginning of the stream; persistent
+// restart checkpoints are a separate feature.
+std::vector<uint8_t> inflate_raw_range_file(std::ifstream& file,uint64_t data_offset,
+                                            uint64_t compressed_size,const ZipEntry& e,
+                                            uint64_t offset,uint64_t length,bool verify_crc){
+ z_stream z{};
+ if(inflateInit2(&z,-MAX_WBITS)!=Z_OK) throw std::runtime_error("inflate init failed");
+ std::vector<uint8_t> selected;
+ if(length>SIZE_MAX){inflateEnd(&z);throw std::runtime_error("requested ZIP range too large");}
+ selected.reserve((size_t)length);
+ std::array<uint8_t,65536> input{}, output{};
+ uint64_t input_read=0, output_pos=0;
+ int rc=Z_OK; uLong crc=crc32(0L,Z_NULL,0);
+ while(rc!=Z_STREAM_END){
+   if(z.avail_in==0 && input_read<compressed_size){
+     size_t n=(size_t)std::min<uint64_t>(input.size(),compressed_size-input_read);
+     file.clear(); file.seekg((std::streamoff)(data_offset+input_read));
+     file.read((char*)input.data(),(std::streamsize)n);
+     if((size_t)file.gcount()!=n){inflateEnd(&z);throw std::runtime_error("truncated ZIP DEFLATE payload");}
+     z.next_in=input.data(); z.avail_in=(uInt)n; input_read+=n;
+   }
+   z.next_out=output.data(); z.avail_out=(uInt)output.size();
+   rc=inflate(&z,Z_NO_FLUSH);
+   if(rc!=Z_OK && rc!=Z_STREAM_END){inflateEnd(&z);throw std::runtime_error("invalid raw DEFLATE payload");}
+   size_t made=output.size()-z.avail_out;
+   if(output_pos>e.uncompressed_size || made>e.uncompressed_size-output_pos){inflateEnd(&z);throw std::runtime_error("ZIP output exceeds declared size");}
+   if(verify_crc && made){size_t at=0,left=made;while(left){uInt n=(uInt)std::min<size_t>(left,UINT_MAX);crc=crc32(crc,output.data()+at,n);at+=n;left-=n;}}
+   uint64_t chunk_end=output_pos+made, wanted_end=offset+length;
+   uint64_t begin=std::max(output_pos,offset), end=std::min(chunk_end,wanted_end);
+   if(end>begin){size_t at=(size_t)(begin-output_pos), n=(size_t)(end-begin);selected.insert(selected.end(),output.begin()+at,output.begin()+at+n);}
+   output_pos=chunk_end;
+   if(rc!=Z_STREAM_END && z.avail_in==0 && input_read==compressed_size && made==0){inflateEnd(&z);throw std::runtime_error("truncated DEFLATE payload");}
+ }
+ bool consumed=(input_read-z.avail_in)==compressed_size;
+ inflateEnd(&z);
+ if(!consumed) throw std::runtime_error("trailing bytes in DEFLATE payload");
+ if(output_pos!=e.uncompressed_size) throw std::runtime_error("ZIP uncompressed size mismatch");
+ if(selected.size()!=length) throw std::runtime_error("DEFLATE range extraction produced an incomplete range");
+ if(verify_crc && (uint32_t)crc!=e.crc32) throw std::runtime_error("ZIP CRC-32 mismatch");
+ return selected;
+}
+
 std::vector<uint8_t> bzip2_decode(const std::vector<uint8_t>& in,uint64_t expected){
  if(expected>SIZE_MAX)throw std::runtime_error("BZIP2 output too large");
  bz_stream s{};if(BZ2_bzDecompressInit(&s,0,0)!=BZ_OK)throw std::runtime_error("BZIP2 init failed");
@@ -120,9 +164,11 @@ std::vector<uint8_t> read_zip_entry_range(const std::filesystem::path&p,const Zi
  uint16_t method=e.aes?e.aes_method:e.method;
  if(method==8 && !e.strong_encryption){
    if(e.uncompressed_size>SIZE_MAX||e.compressed_size>SIZE_MAX)throw std::runtime_error("ZIP entry too large for address space");
-   std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("cannot open ZIP");auto po=payload_offset(f,e);auto in=read_exact(f,po.offset,(size_t)e.compressed_size);
-   if(e.aes) in=aes_decrypt(in,e,opt.password); else if(e.encrypted) in=pkware_decrypt(in,e,opt.password);
+   std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("cannot open ZIP");auto po=payload_offset(f,e);
    bool check=opt.verify_crc && !(e.aes&&e.aes_version==2&&e.crc32==0);
+   if(!e.encrypted && !e.aes) return inflate_raw_range_file(f,po.offset,e.compressed_size,e,off,len,check);
+   auto in=read_exact(f,po.offset,(size_t)e.compressed_size);
+   if(e.aes) in=aes_decrypt(in,e,opt.password); else if(e.encrypted) in=pkware_decrypt(in,e,opt.password);
    return inflate_raw_range(in,e,off,len,check);
  }
  auto all=read_zip_entry(p,e,opt);return {all.begin()+off,all.begin()+off+len};
