@@ -76,7 +76,7 @@ int main(){
    uint32_t cdpos=local;w32(q,0x02014b50);w16(q,20);w16(q,20);w16(q,0);w16(q,method);w16(q,0);w16(q,0);w32(q,0);w32(q,bad.size());w32(q,4);w16(q,name.size());w16(q,0);w16(q,0);w16(q,0);w16(q,0);w32(q,0);w32(q,0);q.write(name.data(),name.size());
    uint32_t cdsize=46+(uint32_t)name.size();w32(q,0x06054b50);w16(q,0);w16(q,0);w16(q,1);w16(q,1);w32(q,cdsize);w32(q,cdpos);w16(q,0);
  };
- for(uint16_t method : {uint16_t(1),uint16_t(6),uint16_t(9),uint16_t(98)}){
+ for(uint16_t method : {uint16_t(1),uint16_t(6),uint16_t(9),uint16_t(96),uint16_t(97),uint16_t(98)}){
    auto legacy=std::filesystem::temp_directory_path()/("arcidx-legacy-"+std::to_string(method)+".zip");write_legacy_fixture(legacy,method,"legacy");
    auto parsed=read_zip_directory(legacy);assert(parsed.entries.size()==1&&parsed.entries[0].method==method);
    bool rejected=false;try{(void)read_zip_entry(legacy,parsed.entries[0]);}catch(const std::exception&){rejected=true;}assert(rejected);std::filesystem::remove(legacy);

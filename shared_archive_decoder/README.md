@@ -24,6 +24,8 @@ ctest --test-dir build --output-on-failure
 | Shrink | 1 | Delegated to system libarchive ZIP reader when available |
 | Implode | 6 | Delegated to system libarchive ZIP reader when available |
 | Deflate64 | 9 | Delegated to system libarchive ZIP reader when available |
+| JPEG | 96 | Delegated to system libarchive ZIP reader when available; codec support is build-dependent |
+| WavPack | 97 | Delegated to system libarchive ZIP reader when available; codec support is build-dependent |
 | PPMd | 98 | Delegated to system libarchive ZIP/PPMd8 reader when available |
 
 The in-tree decoders enforce the declared uncompressed size and reject truncated or trailing compressed data. Full-entry extraction performs CRC-32 verification, except WinZip AES AE-2 entries with a zero CRC, which rely on the AES authentication code.
@@ -51,4 +53,4 @@ The parser recognizes general-purpose bits 0 and 6 together and parses the centr
 
 ## Tests
 
-CTest exercises Stored, DEFLATE, BZIP2, ZIP-LZMA, Zstandard, XZ, legacy-method fallback error handling and duplicate-name central-directory ordinals, ZipCrypto, WinZip AES, strong-encryption metadata fail-closed behavior, Zstandard frame indexing/ranges, and persistent index save/load.
+CTest exercises Stored, DEFLATE, BZIP2, ZIP-LZMA, Zstandard, XZ, legacy-method fallback error handling (Shrink, Implode, Deflate64, JPEG, WavPack, PPMd) and duplicate-name central-directory ordinals, ZipCrypto, WinZip AES, strong-encryption metadata fail-closed behavior, Zstandard frame indexing/ranges, and persistent index save/load.
