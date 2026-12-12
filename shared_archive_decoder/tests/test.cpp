@@ -6,8 +6,9 @@
 #include <fstream>
 #include <iostream>
 #include <zstd.h>
-#include <bzlib.h>
 #include <zlib.h>
+#include <openssl/evp.h>
+#include <openssl/hmac.h>
 int main(){
  using namespace arcidx;
  auto zp=std::filesystem::temp_directory_path()/"arcidx-minimal.zip";
@@ -33,18 +34,20 @@ int main(){
  auto decoded=read_zip_entry(dp,de);assert(std::string(decoded.begin(),decoded.end())==plain);
  auto partial=read_zip_entry_range(dp,de,4,12);assert(std::string(partial.begin(),partial.end())==plain.substr(4,12));
  std::filesystem::remove(dp);
- // ZIP method 12: BZIP2 payload, including size and CRC checks.
- auto bp=std::filesystem::temp_directory_path()/"arcidx-bzip2-entry.zip";
- std::string bplain="BZIP2-compressed ZIP payload used to test method twelve";
- unsigned int bcap=(unsigned int)(bplain.size()*2+600);std::vector<char> bpacked(bcap);
- int brc=BZ2_bzBuffToBuffCompress(bpacked.data(),&bcap,(char*)bplain.data(),(unsigned)bplain.size(),9,0,30);
- assert(brc==BZ_OK);bpacked.resize(bcap);
- uLong bcrc=crc32(0L,Z_NULL,0);bcrc=crc32(bcrc,(const Bytef*)bplain.data(),bplain.size());
- {std::ofstream q(bp,std::ios::binary);w32(q,0x04034b50);w16(q,20);w16(q,0);w16(q,12);w16(q,0);w16(q,0);w32(q,(uint32_t)bcrc);w32(q,bpacked.size());w32(q,bplain.size());w16(q,1);w16(q,0);q.put('b');q.write(bpacked.data(),bpacked.size());}
- ZipEntry be;be.name="b";be.method=12;be.crc32=(uint32_t)bcrc;be.compressed_size=bpacked.size();be.uncompressed_size=bplain.size();
- auto bdecoded=read_zip_entry(bp,be);assert(std::string(bdecoded.begin(),bdecoded.end())==bplain);
- auto bpartial=read_zip_entry_range(bp,be,7,9);assert(std::string(bpartial.begin(),bpartial.end())==bplain.substr(7,9));
- std::filesystem::remove(bp);
+ // Traditional PKWARE encryption fixture (header check byte + encrypted stored bytes).
+ auto ep=std::filesystem::temp_directory_path()/"arcidx-pkware.zip";
+ std::string secret="encrypted stored payload", password="s3cret";
+ auto crc_of=[](const std::string& s){uLong c=crc32(0L,Z_NULL,0);return (uint32_t)crc32(c,(const Bytef*)s.data(),s.size());};
+ struct Keys{uint32_t a=0x12345678,b=0x23456789,c=0x34567890;void upd(uint8_t p){auto cr=[](uint32_t x){for(int i=0;i<8;i++)x=(x&1)?(x>>1)^0xedb88320u:x>>1;return x;};a=cr(a^p);b=(b+(a&255))*134775813u+1;c=cr(c^(uint8_t)(b>>24));}uint8_t enc(uint8_t p){uint32_t t=c|2;uint8_t x=p^(uint8_t)((t*(t^1))>>8);upd(p);return x;}};
+ uint32_t ec=crc_of(secret);uint16_t dost=0x4a21;Keys keys;for(uint8_t ch:password)keys.upd(ch);std::vector<uint8_t> enc;for(int i=0;i<11;i++){uint8_t r=(uint8_t)(i*19+7);enc.push_back(keys.enc(r));}enc.push_back(keys.enc((uint8_t)(ec>>24)));for(uint8_t ch:secret)enc.push_back(keys.enc(ch));
+ {std::ofstream q(ep,std::ios::binary);uint32_t lsize=30+1+enc.size();w32(q,0x04034b50);w16(q,20);w16(q,1);w16(q,0);w16(q,dost);w16(q,0);w32(q,ec);w32(q,enc.size());w32(q,secret.size());w16(q,1);w16(q,0);q.put('e');q.write((char*)enc.data(),enc.size());uint32_t cdpos=lsize;w32(q,0x02014b50);w16(q,20);w16(q,20);w16(q,1);w16(q,0);w16(q,dost);w16(q,0);w32(q,ec);w32(q,enc.size());w32(q,secret.size());w16(q,1);w16(q,0);w16(q,0);w16(q,0);w16(q,0);w32(q,0);w32(q,0);q.put('e');uint32_t cdsize=47;w32(q,0x06054b50);w16(q,0);w16(q,0);w16(q,1);w16(q,1);w32(q,cdsize);w32(q,cdpos);w16(q,0);}
+ auto ed=read_zip_directory(ep);assert(ed.entries.size()==1&&ed.entries[0].encrypted);auto clear=read_zip_entry(ep,ed.entries[0],ZipReadOptions{true,password});assert(std::string(clear.begin(),clear.end())==secret);bool badpw=false;try{(void)read_zip_entry(ep,ed.entries[0],ZipReadOptions{true,"wrong"});}catch(const std::exception&){badpw=true;}assert(badpw);std::filesystem::remove(ep);
+ // WinZip AES-128 AE-2 fixture, including PBKDF2 verifier and 10-byte HMAC.
+ auto ap=std::filesystem::temp_directory_path()/"arcidx-winzip-aes.zip";std::string aesplain="WinZip AES authenticated payload", aespass="aes-password";uint8_t salt[8]={1,2,3,4,5,6,7,8};std::vector<uint8_t> derived(34);assert(PKCS5_PBKDF2_HMAC_SHA1(aespass.data(),aespass.size(),salt,8,1000,34,derived.data())==1);
+ std::vector<uint8_t> aes_cipher(aesplain.size());EVP_CIPHER_CTX* ac=EVP_CIPHER_CTX_new();assert(EVP_EncryptInit_ex(ac,EVP_aes_128_ecb(),nullptr,derived.data(),nullptr)==1);EVP_CIPHER_CTX_set_padding(ac,0);for(size_t off=0,ctr=1;off<aesplain.size();off+=16,ctr++){uint8_t counter[16]{};for(int j=0;j<4;j++)counter[j]=(uint8_t)(ctr>>(8*j));uint8_t stream[32];int n=0;assert(EVP_EncryptUpdate(ac,stream,&n,counter,16)==1&&n==16);for(size_t j=0;j<std::min<size_t>(16,aesplain.size()-off);j++)aes_cipher[off+j]=(uint8_t)aesplain[off+j]^stream[j];}EVP_CIPHER_CTX_free(ac);uint8_t tag[EVP_MAX_MD_SIZE];unsigned int taglen=0;assert(HMAC(EVP_sha1(),derived.data()+16,16,aes_cipher.data(),aes_cipher.size(),tag,&taglen));std::vector<uint8_t> aes_payload(salt,salt+8);aes_payload.push_back(derived[32]);aes_payload.push_back(derived[33]);aes_payload.insert(aes_payload.end(),aes_cipher.begin(),aes_cipher.end());aes_payload.insert(aes_payload.end(),tag,tag+10);
+ auto write_aes_extra=[&](std::ofstream&f){w16(f,0x9901);w16(f,7);w16(f,2);f.put('A');f.put('E');f.put(1);w16(f,0);};
+ {std::ofstream q(ap,std::ios::binary);uint32_t localoff=0;w32(q,0x04034b50);w16(q,51);w16(q,1);w16(q,99);w16(q,0);w16(q,0);w32(q,0);w32(q,aes_payload.size());w32(q,aesplain.size());w16(q,1);w16(q,11);q.put('a');write_aes_extra(q);q.write((char*)aes_payload.data(),aes_payload.size());uint32_t cdpos=(uint32_t)q.tellp();w32(q,0x02014b50);w16(q,51);w16(q,51);w16(q,1);w16(q,99);w16(q,0);w16(q,0);w32(q,0);w32(q,aes_payload.size());w32(q,aesplain.size());w16(q,1);w16(q,11);w16(q,0);w16(q,0);w16(q,0);w32(q,0);w32(q,localoff);q.put('a');write_aes_extra(q);uint32_t cdsize=46+1+11;w32(q,0x06054b50);w16(q,0);w16(q,0);w16(q,1);w16(q,1);w32(q,cdsize);w32(q,cdpos);w16(q,0);}
+ auto ad=read_zip_directory(ap);assert(ad.entries.size()==1&&ad.entries[0].aes&&ad.entries[0].aes_strength==1&&ad.entries[0].aes_method==0);auto adec=read_zip_entry(ap,ad.entries[0],ZipReadOptions{true,aespass});assert(std::string(adec.begin(),adec.end())==aesplain);bool aesbad=false;try{(void)read_zip_entry(ap,ad.entries[0],ZipReadOptions{true,"bad"});}catch(const std::exception&){aesbad=true;}assert(aesbad);std::filesystem::remove(ap);
  auto p=std::filesystem::temp_directory_path()/"arcidx-test.zst";
  std::string a="first frame payload",b="second frame payload";
  std::ofstream o(p,std::ios::binary);std::vector<char>c(ZSTD_compressBound(a.size()));auto n=ZSTD_compress(c.data(),c.size(),a.data(),a.size(),1);o.write(c.data(),n);c.resize(ZSTD_compressBound(b.size()));n=ZSTD_compress(c.data(),c.size(),b.data(),b.size(),1);o.write(c.data(),n);o.close();

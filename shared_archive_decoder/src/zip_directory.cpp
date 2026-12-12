@@ -29,9 +29,10 @@ ZipDirectory read_zip_directory(const std::filesystem::path&p){
  while(pos<end){
   auto h=readat(f,pos,46);if(u32(h.data())!=0x02014b50u)throw std::runtime_error("invalid central directory signature");
   uint16_t flags=u16(h.data()+8),method=u16(h.data()+10),nl=u16(h.data()+28),el=u16(h.data()+30),cl=u16(h.data()+32);
-  ZipEntry x;x.flags=flags;x.method=method;x.crc32=u32(h.data()+16);x.compressed_size=u32(h.data()+20);x.uncompressed_size=u32(h.data()+24);x.disk_start=u16(h.data()+34);x.local_header_offset=u32(h.data()+42);
+  ZipEntry x;x.flags=flags;x.method=method;x.dos_time=u16(h.data()+12);x.dos_date=u16(h.data()+14);x.crc32=u32(h.data()+16);x.compressed_size=u32(h.data()+20);x.uncompressed_size=u32(h.data()+24);x.disk_start=u16(h.data()+34);x.local_header_offset=u32(h.data()+42);
   auto rest=readat(f,pos+46,(size_t)nl+el+cl);x.name.assign((char*)rest.data(),nl);
   size_t q=nl;while(q<nl+el){if(q+4>nl+el)throw std::runtime_error("bad ZIP extra field");uint16_t id=u16(rest.data()+q),n=u16(rest.data()+q+2);q+=4;if(q+n>nl+el)throw std::runtime_error("truncated ZIP extra field");
+   if(id==0x9901){if(n!=7)throw std::runtime_error("invalid WinZip AES extra field");x.aes_version=u16(rest.data()+q);x.aes_vendor_id=u16(rest.data()+q+2);x.aes_strength=rest[q+4];x.aes_method=u16(rest.data()+q+5);if((x.aes_version!=1&&x.aes_version!=2)||x.aes_vendor_id!=0x4541||x.aes_strength<1||x.aes_strength>3||method!=99)throw std::runtime_error("invalid/unsupported WinZip AES metadata");x.aes=true;}
    if(id==1){size_t v=q;if(x.uncompressed_size==0xffffffffu){if(v+8>q+n)throw std::runtime_error("bad ZIP64 size extra");x.uncompressed_size=u64(rest.data()+v);v+=8;}
     if(x.compressed_size==0xffffffffu){if(v+8>q+n)throw std::runtime_error("bad ZIP64 compressed size");x.compressed_size=u64(rest.data()+v);v+=8;}
     if(x.local_header_offset==0xffffffffu){if(v+8>q+n)throw std::runtime_error("bad ZIP64 local offset");x.local_header_offset=u64(rest.data()+v);v+=8;}
@@ -39,7 +40,7 @@ ZipDirectory read_zip_directory(const std::filesystem::path&p){
     x.zip64=true;
    }q+=n;
   }
-  x.encrypted=(flags&1)!=0;x.strong_encryption=(flags&0x40)!=0;
+  x.encrypted=(flags&1)!=0;x.strong_encryption=(flags&0x40)!=0;if(x.aes&&!x.encrypted)throw std::runtime_error("WinZip AES entry missing encryption flag");
   if(x.disk_start)throw std::runtime_error("entry resides on another ZIP disk");
   out.entries.push_back(std::move(x));pos+=46+nl+el+cl;
  }
