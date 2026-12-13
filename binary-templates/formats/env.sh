@@ -1,0 +1,13 @@
+HFB_BINJA_DIR=/htdocs/llm/binary-templates/formats/binaryninja-api
+HFB_BINJA_INDEX=/htdocs/llm/binary-templates/formats/community-plugins/plugins.json
+HFB_BT_DIR=/htdocs/llm/binary-templates/formats/010editor/repository/files
+HFB_GRAMMARS_DIR=/htdocs/llm/binary-templates/formats/Grammars
+HFB_HEXFIEND_DIR=/htdocs/llm/binary-templates/formats/HexFiend
+HFB_HEXNEO_DIR=/htdocs/llm/binary-templates/formats/hex-editor-definition-library/h
+HFB_HEXPAT_DIR=/htdocs/llm/binary-templates/formats/ImHex-Patterns
+HFB_KSY_DIR=/htdocs/llm/binary-templates/formats/kaitai_struct_formats
+HFB_OKTETA_DIR=/htdocs/llm/binary-templates/formats/okteta
+HFB_POKE_DIR=/htdocs/llm/binary-templates/formats/poke
+HFB_REHEX_DIR=/htdocs/llm/binary-templates/formats/rehex/plugins
+HFB_WIRESHARK_DIR=/htdocs/llm/binary-templates/formats/wireshark/epan/dissectors
+HFB_WIRETAP_DIR=/htdocs/llm/binary-templates/formats/wireshark/wiretap
