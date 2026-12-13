@@ -57,7 +57,8 @@ void     blk_set_chunk(blk_t *b, size_t bytes);   /* power of two >= 4096 */
 int      blk_read(blk_t *b, uint64_t off, void *dst, size_t n); /* 0 = ok */
 uint64_t blk_size(blk_t *b);                      /* 0 = unknown */
 void     blk_close(blk_t *b);
-blk_t   *blk_sub(blk_t *parent, uint64_t off, uint64_t size);   /* view of a byte range (partition); close it before the parent */
+blk_t   *blk_sub(blk_t *parent, uint64_t off, uint64_t size);
+blk_t   *blk_sectors(blk_t *parent, uint64_t base, unsigned ss, unsigned uoff, uint64_t nsectors);   /* view of a byte range (partition); close it before the parent */
 
 /* parts.c: MBR (incl. logical), GPT and Apple partition maps */
 typedef struct { uint64_t start, size; char name[80]; } part_t;
@@ -128,6 +129,13 @@ int xfs_scan(blk_t *b, scan_t *s);                /* XFS v4/v5 */
 int hfs_scan(blk_t *b, scan_t *s);                /* HFS / HFS+ / HFSX */
 int apfs_scan(blk_t *b, scan_t *s);               /* APFS (unencrypted volumes) */
 int zfs_scan(blk_t *b, scan_t *s);                /* ZFS pool made of one device */
+int refs_scan(blk_t *b, scan_t *s);               /* ReFS 1.x / 3.x */
+
+/* optical.c / udf.c: ISO 9660 (+Joliet, Rock Ridge), UDF, raw sector layouts, multi-session */
+enum { SESS_LAST = 0, SESS_MERGE, SESS_ALL, SESS_EACH };
+extern int g_sessions;
+int optical_scan(blk_t *b, scan_t *s);
+int optical_info(blk_t *b, FILE *o);                  /* media description; 0 = recognized */
 int zfs_scan_devs(blk_t **devs, size_t n, scan_t *s);   /* ZFS pool made of several devices (mirror, raidz, stripes) */
 int walk_scan(const char *mount, scan_t *s);      /* fallback: plain readdir (POSIX) */
 

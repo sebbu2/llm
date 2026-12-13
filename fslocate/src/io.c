@@ -22,6 +22,7 @@
 struct blk {
     struct blk *parent;             /* sub-view of a parent device (partition) */
     uint64_t soff;
+    unsigned sv_ss, sv_uoff;        /* optical sector view: raw sector size / user-data offset (0 = plain sub-view) */
 #ifdef _WIN32
     HANDLE h;
 #else
@@ -105,6 +106,16 @@ static int raw_read(blk_t *b, uint64_t off, uint8_t *dst, size_t n, size_t *got)
 }
 
 int blk_read(blk_t *b, uint64_t off, void *vdst, size_t n) {
+    if (b->parent && b->sv_ss) {                         /* logical 2048-byte sectors stored as raw sectors */
+        uint8_t *d = vdst;
+        while (n) {
+            uint64_t lba = off / 2048; size_t in = (size_t)(off % 2048);
+            size_t take = 2048 - in < n ? 2048 - in : n;
+            if (blk_read(b->parent, b->soff + lba * b->sv_ss + b->sv_uoff + in, d, take)) return -1;
+            off += take; d += take; n -= take;
+        }
+        return 0;
+    }
     if (b->parent) {
         if (b->size && (off > b->size || n > b->size - off)) return -1;
         return blk_read(b->parent, b->soff + off, vdst, n);
@@ -132,6 +143,13 @@ int blk_read(blk_t *b, uint64_t off, void *vdst, size_t n) {
 blk_t *blk_sub(blk_t *parent, uint64_t off, uint64_t size) {
     blk_t *b = xcalloc(1, sizeof *b);
     b->parent = parent; b->soff = off; b->size = size;
+    return b;
+}
+
+/* view of an optical image as 2048-byte logical sectors; raw sectors of ss bytes with user data at uoff, starting at base */
+blk_t *blk_sectors(blk_t *parent, uint64_t base, unsigned ss, unsigned uoff, uint64_t nsectors) {
+    blk_t *b = blk_sub(parent, base, nsectors * 2048);
+    b->sv_ss = ss; b->sv_uoff = uoff;
     return b;
 }
 

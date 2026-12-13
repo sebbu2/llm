@@ -15,9 +15,32 @@ merged and atomically rewritten, so volumes that are offline keep their entries.
 | HFS+ / HFSX / HFS | raw catalog B-tree, HFS+ in an HFS wrapper, MacRoman for classic HFS; HFS+ names normalized to NFC; journal not replayed |
 | APFS | container superblock (newest checkpoint), object maps, volume B-trees; one directory per volume if several; encrypted volumes are skipped; snapshots ignored |
 | ZFS | vdev labels, newest uberblock, MOS, dataset tree, ZPL directories (micro and fat ZAPs); single-disk, mirror and RAIDZ1-3 vdevs (all members must be given: `-d dev1,dev2,...:MNT`, any order); child datasets mount over their parent's directory; lz4/lzjb/zle/uncompressed metadata and embedded blocks; no big-endian pools, encryption, gang blocks, gzip/zstd metadata or snapshots |
+| ReFS 1.x / 3.x | superblock, newest checkpoint, object table, directory object trees; v3 virtual cluster numbers resolved through the container table. Checked on ReFS 1.2 and 3.2 images; 3.4+ layouts are untested |
+| ISO 9660 / Joliet / Rock Ridge | volume descriptors, Joliet (UCS-2) or Rock Ridge names (CE continuation, CL/RE relocated deep directories), multi-extent files |
+| UDF 1.01 - 2.60 | anchor, volume descriptors, physical / sparable / virtual (VAT 1.50, 2.00+) / metadata partitions, file and extended file entries, embedded data. Metadata partitions (UDF 2.50/2.60, Blu-ray) are implemented from the specification but could not be tested: no sample image exists here |
 | anything else | `-a -t` falls back to a plain `readdir` walk on POSIX |
 
-Not supported: ReFS and Storage Spaces (no test images available yet). WinFS never shipped as an on-disk format (it was a store layered over NTFS), so there is nothing to read.
+Not supported: Storage Spaces (a pool layer below the filesystem, no sample available).
+
+### Optical discs
+CD, CD-ROM XA, Video CD / SVCD, DVD (incl. DVD-Video), Blu-ray (incl. BDMV/AVCHD), HD DVD and audio CDs are handled as disc images or drives:
+`fslocate -d disc.iso:/mnt/cd`, `fslocate -d /dev/sr0:/mnt/cd`, `fslocate -M disc.iso` (describes the disc, then exits).
+Sector layouts 2048, raw 2352 (Mode 1 / Mode 2 XA), 2336 and 2448 are detected; Nero `.nrg` data tracks are located from the Nero
+trailer; a CUE sheet is not parsed (pass the `.bin`). Disc type is recognized from its content (VIDEO_TS, BDMV, HVDVD_TS, MPEGAV/MPEG2...)
+and size class; audio CDs are recognized (raw CD-DA, Nero disc-at-once) but have no files to list.
+
+Multi-session and rewritable discs: every session leaves volume descriptors at its start + 16 (and a UDF anchor); sessions are found by
+scanning. `--sessions MODE` chooses what is listed:
+
+| mode | meaning |
+|---|---|
+| `last` (default) | what an operating system mounts: the newest session's tree |
+| `merge` | every session; for a path present in several, the newest version wins; files that only exist in older sessions stay visible |
+| `all` | like merge, but a replaced file keeps its older version as `name (session N)` |
+| `each` | one directory per session (`session 1`, `session 2`...) |
+
+Limit: on overwritable media (DVD+RW, BD-RE) a new session overwrites the volume descriptor at sector 16, so older trees are no longer
+reachable by their descriptors; only the newest tree is found there (carving orphaned directories is not done). WinFS never shipped as an on-disk format (it was a store layered over NTFS), so there is nothing to read.
 
 `-D DEV[:MNT]` scans a whole disk or disk image: MBR (with logical partitions), GPT (512/4096-byte sectors) and Apple Partition Map are
 read, and each partition with a supported filesystem is stored under `MNT/<partition name>` (nested tables one level deep).

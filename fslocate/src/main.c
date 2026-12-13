@@ -41,6 +41,11 @@ static void usage(FILE *o) {
 "  -D, --disk DEV[:MNT]    a whole disk or disk image: every partition (MBR, GPT, Apple map) with a\n"
 "                          supported filesystem is scanned as MNT/<partition name> (MNT defaults to /)\n"
 "  -a, --auto              all mounted local volumes (raw parsing only)\n"
+"      CD/DVD/BD/HD DVD images and drives (ISO 9660 + Joliet + Rock Ridge, UDF 1.02-2.60; 2048/2352/2336/2448-byte\n"
+"      sectors) are read like any other volume; for multi-session discs:\n"
+"      --sessions MODE         last (default, what an OS mounts) | merge (all sessions, newer replaces older) |\n"
+"                              all (merge, and keep replaced versions as 'name (session N)') | each (a directory per session)\n"
+"  -M, --media-info DEV    describe a disc image or drive (layout, sessions, filesystems, disc type), then exit\n"
 "  -t, --walk-fallback     volumes of -a, and /dev nodes of -d, that have an unknown filesystem or\n"
 "                          cannot be opened (e.g. insufficient rights) fall back to a tree walk\n"
 "  -w, --walk DIR          always use the plain directory walk for DIR (POSIX only)\n"
@@ -81,7 +86,7 @@ static void print_cb(const char *p, void *ud) {
 }
 
 /* ---- scanning ---- */
-static int (*const backends[])(blk_t *, scan_t *) = { ntfs_scan, fat_scan, ext_scan, btrfs_scan, xfs_scan, hfs_scan, apfs_scan, zfs_scan };
+static int (*const backends[])(blk_t *, scan_t *) = { ntfs_scan, fat_scan, ext_scan, btrfs_scan, xfs_scan, hfs_scan, apfs_scan, zfs_scan, refs_scan, optical_scan };
 
 /* 0 = scanned, 1 = no known filesystem, -1 = error */
 static int try_backends(blk_t *b, scan_t *s) {
@@ -292,6 +297,23 @@ int main(int argc, char **argv) {
         else if (IS("-v", "--verbose")) g_verbose = 1;
         else if (IS("-o", "--output")) out = ARG();
         else if (IS("-I", "--input")) input = ARG();
+        else if (!strcmp(a, "--sessions")) {
+            const char *sv = ARG();
+            if (!strcmp(sv, "last")) g_sessions = SESS_LAST;
+            else if (!strcmp(sv, "merge")) g_sessions = SESS_MERGE;
+            else if (!strcmp(sv, "all")) g_sessions = SESS_ALL;
+            else if (!strcmp(sv, "each")) g_sessions = SESS_EACH;
+            else die("unknown --sessions mode '%s' (last|merge|all|each)", sv);
+        }
+        else if (IS("-M", "--media-info")) {
+            const char *dev = ARG();
+            char *raw = raw_dev_path(dev);
+            blk_t *bm = blk_open(raw);
+            if (!bm) die("cannot open %s", dev);
+            int r = optical_info(bm, stdout);
+            if (r) fprintf(stderr, "fslocate: %s is not a recognized optical disc image\n", dev);
+            return r ? 1 : 0;
+        }
         else if (IS("-f", "--format")) {
             const char *f = ARG();
             if (!strcmp(f, "gnu")) fmt = FMT_GNU;
