@@ -266,7 +266,6 @@ class SpriterCodec(BaseCodec):
             ET.SubElement(k_el, "object", folder="0", file=str(s_idx))
 
         ET.indent(root, space="  ")
-        xml_str = '<?xml version="1.0" encoding="UTF-8"?>
-' + ET.tostring(root, encoding="unicode")
+        xml_str = '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")
         p.write_text(xml_str, encoding="utf-8")
         return p

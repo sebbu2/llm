@@ -95,6 +95,5 @@ class GodotSkeleton2DCodec(BaseCodec):
             lines.append(f'[node name="{s.name}" type="Polygon2D" parent="{parent_str}"]')
             lines.append("")
 
-        p.write_text("
-".join(lines), encoding="utf-8")
+        p.write_text("\n".join(lines), encoding="utf-8")
         return p

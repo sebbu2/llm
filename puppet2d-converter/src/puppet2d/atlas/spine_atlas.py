@@ -42,7 +42,7 @@ def unpack_spine_atlas(
         if is_rotated:
             cropped = cropped.rotate(270, expand=True)
 
-        clean_name = current_entry.replace("\", "/").split("/")[-1]
+        clean_name = current_entry.replace("\\", "/").split("/")[-1]
         out_path = out_root / f"{clean_name}.png"
         cropped.save(out_path)
         extracted.append(out_path)
@@ -130,9 +130,7 @@ def pack_spine_atlas(
         )
 
     sheet.save(png_file)
-    atlas_file.write_text("
-".join(atlas_lines) + "
-", encoding="utf-8")
+    atlas_file.write_text("\n".join(atlas_lines) + "\n", encoding="utf-8")
     return atlas_file
 
 

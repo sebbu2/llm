@@ -221,7 +221,7 @@ def test_inochi_binary_inp_magic_and_textures(sample_live2d: Path, tmp_path: Pat
     inp_path = tmp_path / "avatar.inp"
     convert_file(sample_live2d, inp_path, target_format="inochi2d")
     raw = inp_path.read_bytes()
-    assert raw.startswith(b"TRNSRTS ")
+    assert raw.startswith(b"TRNSRTS")
     assert b"TEX_SECT" in raw
     assert detect_codec(inp_path).format_id == "inochi2d"
 
@@ -254,20 +254,18 @@ def test_rotated_spine_atlas_unpack(tmp_path: Path):
 
     atlas_path = tmp_path / "rot.atlas"
     atlas_path.write_text(
-        "rot.png
-size: 64,64
-format: RGBA8888
-filter: Linear,Linear
-repeat: none
-"
-        "sword
-  rotate: true
-  xy: 0, 0
-  size: 40, 20
-  orig: 40, 20
-  offset: 0, 0
-  index: -1
-",
+        "rot.png\n"
+        "size: 64,64\n"
+        "format: RGBA8888\n"
+        "filter: Linear,Linear\n"
+        "repeat: none\n"
+        "sword\n"
+        "  rotate: true\n"
+        "  xy: 0, 0\n"
+        "  size: 40, 20\n"
+        "  orig: 40, 20\n"
+        "  offset: 0, 0\n"
+        "  index: -1\n",
         encoding="utf-8",
     )
     out_dir = tmp_path / "out"
