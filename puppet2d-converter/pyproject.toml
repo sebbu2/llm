@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "puppet2d-converter"
+version = "0.1.0"
+description = "Bidirectional 2D skeletal & mesh-deformation rigging converter across Live2D, Spine, Inochi2D, Ayagami, Ayatsuri2D, DragonBones, Spriter, Creature2D, CoaTools, and Godot."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+    {name = "sebbu"}
+]
+keywords = [
+    "live2d", "spine", "inochi2d", "ayagami", "ayatsuri2d", "dragonbones",
+    "spriter", "creature2d", "coatools", "godot", "2d-animation", "rigging",
+    "vtuber", "converter", "atlas"
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Multimedia :: Graphics :: 3D Modeling",
+    "Topic :: Games/Entertainment",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = [
+    "Pillow>=10.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pyinstaller>=6.0",
+    "build>=1.0",
+    "twine>=5.0",
+]
+
+[project.scripts]
+puppet2d = "puppet2d.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
