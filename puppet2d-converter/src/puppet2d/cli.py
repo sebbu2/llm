@@ -2,9 +2,19 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from . import __version__
-from .engine import convert_file, list_supported_formats, validate_file
-from .atlas import unpack_spine_atlas, pack_spine_atlas
+from pathlib import Path
+
+if __package__ in (None, ""):
+    _src_dir = str(Path(__file__).resolve().parent.parent)
+    if _src_dir not in sys.path:
+        sys.path.insert(0, _src_dir)
+    from puppet2d import __version__
+    from puppet2d.engine import convert_file, list_supported_formats, validate_file
+    from puppet2d.atlas import unpack_spine_atlas, pack_spine_atlas
+else:
+    from . import __version__
+    from .engine import convert_file, list_supported_formats, validate_file
+    from .atlas import unpack_spine_atlas, pack_spine_atlas
 
 
 def build_parser() -> argparse.ArgumentParser:
