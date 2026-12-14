@@ -16,6 +16,10 @@ from typing import Any, Dict, List, Optional
 from . import ir
 from .errors import Unsupported
 
+# safety net against until-conditions that never match; exported so tests
+# can lower it instead of waiting out five million iterations
+MAX_REPEAT_ITEMS = 5_000_000
+
 
 @dataclass
 class Node:
@@ -27,6 +31,9 @@ class Node:
     children: List["Node"] = field(default_factory=list)
     enum_name: Optional[str] = None
     doc: Optional[str] = None
+    endian: Optional[str] = None   # byte order the value was read with (editing)
+    scope: Any = None              # the Scope this node was parsed into (until conditions)
+    errors: List[str] = field(default_factory=list)  # tolerant-parse diagnostics (root)
 
     def get(self, name):
         for c in self.children:
@@ -93,11 +100,16 @@ class Scope:
 
 
 class Interpreter:
-    def __init__(self, schema: ir.Schema, data: bytes):
+    def __init__(self, schema: ir.Schema, data: bytes, collect_errors: bool = False):
         self.schema = schema
         self.r = Reader(data)
         self.data = data
         self.globals: Dict[str, Any] = {}
+        # tolerant mode: a field that fails becomes an "error" node in the
+        # tree (and an entry in self.errors) instead of aborting the parse,
+        # so a broken template still shows how far it got
+        self.collect_errors = collect_errors
+        self.errors: List[str] = []
 
     # -- expression evaluation -------------------------------------------------
     def ev(self, e, scope: Scope):
@@ -213,16 +225,39 @@ class Interpreter:
         raw = self.r.read(size)
         return struct.unpack(fmt, raw)[0]
 
+    def _record_error(self, parent: Node, where: str, start: int, e) -> None:
+        """Tolerant mode: pin the failure to its place in the file and the
+        template, leave an error node in the tree, and keep going."""
+        msg = (f"{where}: {type(e).__name__}: {e} "
+               f"(bytes {start}..{self.r.pos} of the region)")
+        self.errors.append(msg)
+        parent.children.append(Node(f"!error:{where}", "error",
+                                    f"{type(e).__name__}: {e}", start,
+                                    max(self.r.pos - start, 0)))
+
     def parse_struct(self, st: ir.Struct, endian: str, name: str, parent: Scope = None) -> Node:
         node = Node(name=name, type=st.name, offset=self.r.pos)
         scope = Scope(self, node, parent)
+        node.scope = scope
         for f in st.fields:
+            field_start = self.r.pos
             try:
                 self.parse_field(f, scope, endian, node)
             except EOFError:
                 if f.ext.get("optional"):
                     break
+                if self.collect_errors:
+                    self._record_error(node, f"{st.name}.{f.name or '<anon>'}",
+                                       field_start, EOFError("unexpected end of data"))
+                    break
                 raise
+            except Exception as e:
+                if not self.collect_errors:
+                    raise
+                self._record_error(node, f"{st.name}.{f.name or '<anon>'}", field_start, e)
+                # the cursor may be anywhere now; the next field starts from
+                # there, so one bad field does not hide the rest of the tree
+                continue
         node.size = self.r.pos - node.offset
         return node
 
@@ -251,16 +286,32 @@ class Interpreter:
                     break
                 if rep.count is None and self.r.pos >= len(self.data):
                     break
-                item_node = self.parse_one(f, scope, endian, i)
+                try:
+                    item_node = self.parse_one(f, scope, endian, i)
+                except Exception as e:
+                    if not self.collect_errors:
+                        raise
+                    self._record_error(scope.node, f"{scope.node.type}.{f.name or '<anon>'}[{i}]",
+                                       self.r.pos, e)
+                    break
                 items.append(item_node)
                 i += 1
                 if rep.until is not None:
-                    scope.vars["_index"] = i - 1
-                    scope.vars["_"] = item_node.value if item_node.children == [] else item_node
-                    if self.ev(rep.until, scope):
+                    us = item_node.scope or scope
+                    us.vars["_index"] = i - 1
+                    us.vars["_"] = item_node.value if item_node.children == [] else item_node
+                    if self.ev(rep.until, us):
                         break
-                if i > 5_000_000:
-                    raise Unsupported("runaway array")
+                if i > MAX_REPEAT_ITEMS:
+                    msg = (f"runaway array in {scope.node.type}.{f.name or '<anon>'}: "
+                           f"stopped after {i} items (bytes {start}..{self.r.pos} "
+                           f"of the region); the until condition never matched")
+                    if self.collect_errors:
+                        self.errors.append(msg)
+                        items.append(Node(f"!error:{f.name or 'array'}[{i}]", "error",
+                                          msg, self.r.pos, 0))
+                        break
+                    raise Unsupported(msg)
             arr = Node(f.name or "", "array", None, start, self.r.pos - start, items)
             parent.children.append(arr)
             if f.name:
@@ -284,8 +335,10 @@ class Interpreter:
             return Node(name, "bytes", raw, start, size)
 
         if t.kind == "prim":
-            v = self.read_prim(t.name, t.endian or endian)
+            e = t.endian or endian
+            v = self.read_prim(t.name, e)
             n = Node(name, t.name, v, start, ir.prim_size(t.name))
+            n.endian = e
         elif t.kind == "str":
             enc = f.encoding or t.encoding or "utf-8"
             term = f.terminator if f.terminator is not None else t.terminator
@@ -337,14 +390,33 @@ class Interpreter:
                 if count is None and self.r.pos >= len(self.data):
                     break
                 sub = ir.Field(name=name, type=t.elem, encoding=f.encoding)
-                items.append(self.parse_one(sub, scope, endian, i))
+                try:
+                    item = self.parse_one(sub, scope, endian, i)
+                except Exception as e:
+                    if not self.collect_errors:
+                        raise
+                    self._record_error(scope.node, f"{scope.node.type}.{name}[{i}]",
+                                       self.r.pos, e)
+                    break
+                items.append(item)
                 i += 1
                 if t.until is not None:
-                    scope.vars["_index"] = i - 1
-                    if self.ev(t.until, scope):
+                    # ir.Field carries no scope; the parsed node does
+                    us = item.scope or scope
+                    us.vars["_index"] = i - 1
+                    us.vars["_"] = item.value if item.children == [] else item
+                    if self.ev(t.until, us):
                         break
-                if i > 5_000_000:
-                    raise Unsupported("runaway array")
+                if i > MAX_REPEAT_ITEMS:
+                    msg = (f"runaway array in {scope.node.type}.{name}: "
+                           f"stopped after {i} items (bytes {start}..{self.r.pos} "
+                           f"of the region); the until condition never matched")
+                    if self.collect_errors:
+                        self.errors.append(msg)
+                        items.append(Node(f"!error:{name}[{i}]", "error",
+                                          msg, self.r.pos, 0))
+                        break
+                    raise Unsupported(msg)
             n = Node(name, "array", None, start, self.r.pos - start, items)
         elif t.kind == "switch":
             on = self.ev(t.on, scope)
@@ -389,8 +461,12 @@ class Interpreter:
         return self.parse_struct(st, self.schema.endian, name)
 
 
-def parse(schema: ir.Schema, data: bytes, type_name: str = None) -> Node:
-    return Interpreter(schema, data).run(type_name)
+def parse(schema: ir.Schema, data: bytes, type_name: str = None,
+          collect_errors: bool = False) -> Node:
+    interp = Interpreter(schema, data, collect_errors=collect_errors)
+    root = interp.run(type_name)
+    root.errors = list(interp.errors)
+    return root
 
 
 def flatten(node: Node) -> Dict[str, Any]:

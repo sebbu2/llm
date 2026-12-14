@@ -13,10 +13,10 @@ import json
 import os
 import sys
 
-from . import batch, catalog, coverage, crossmatrix, lint, samples, testkit, validate
+from . import batch, catalog, coverage, crossmatrix, crypto, datatypes, digest, explore, lint, samples, testkit, validate
 from .convert import LANG_ALIASES, PARSERS, TARGETS, convert, to_ir
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 FROM_CHOICES = sorted(set(PARSERS) | set(LANG_ALIASES) | {"json"})
 
@@ -183,6 +183,59 @@ def cmd_lint(args):
     return 0
 
 
+def cmd_gui(args):
+    """`hfb gui FILE` -- open the template explorer."""
+    try:
+        from . import guiapp
+    except ImportError as e:
+        raise SystemExit(f"hfb: the explorer needs tkinter: {e}")
+    session = None
+    if args.file:
+        if not os.path.isfile(args.file):
+            raise SystemExit(f"hfb: no such file: {args.file}")
+        session = explore.Session(open(args.file, "rb").read(), args.file)
+        _note(args, f"loaded {len(session.data)} bytes")
+    for spec in (args.template or []):
+        lang, _, fname = spec.partition(":")
+        if not fname:
+            fname, lang = lang, None
+        sch = session.add_template_file(fname, lang)
+        _note(args, f"template {sch.id} loaded ({lang or 'guessed'})")
+    guiapp.launch(session=session, path=args.file)
+    return 0
+
+
+def cmd_dt(args):
+    """`hfb dt VALUE --from SPEC --to SPEC` -- convert one value."""
+    raw = datatypes.encode_text(args.from_spec, args.value)
+    value = datatypes.decode_bytes(args.to_spec, raw)
+    from datetime import datetime as _dt
+    print(value.isoformat() if isinstance(value, _dt) else value)
+    return 0
+
+
+def cmd_hash(args):
+    data = args.text.encode("utf-8") if args.text is not None \
+        else open(args.file, "rb").read()
+    if args.algo in digest.HASH_ALGOS:
+        print(digest.hash_hex(data, args.algo))
+    else:
+        width = digest.crc_width(args.algo)
+        print("0x%0*x" % ((width + 7) // 8, digest.checksum(data, args.algo)))
+    return 0
+
+
+def cmd_crypt(args):
+    data = open(args.file, "rb").read()
+    key = crypto.load_secret(args.key)
+    iv = crypto.load_secret(args.iv) if args.iv else None
+    out = crypto.transform(data, args.alg, key, iv, decrypt=args.decrypt)
+    out_path = args.output or (args.file + ".out")
+    open(out_path, "wb").write(out)
+    print(out_path)
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         prog="hfb",
@@ -253,6 +306,38 @@ def main(argv=None):
     p.add_argument("--outdir")
     p.add_argument("--limit", type=int)
     p.set_defaults(func=cmd_lint)
+
+    p = sub.add_parser("gui", help="explore a file with one or several templates (tkinter)",
+                       parents=[common])
+    p.add_argument("file", nargs="?")
+    p.add_argument("--template", action="append", metavar="[LANG:]FILE",
+                   help="load a template, e.g. kaitai:png.ksy")
+    p.set_defaults(func=cmd_gui)
+
+    p = sub.add_parser("dt", help="convert a value between representations", parents=[common])
+    p.add_argument("value")
+    p.add_argument("--from", dest="from_spec", required=True, metavar="SPEC",
+                   help="e.g. u32le, f64be, posit16e1, unix_ms, filetime, utf-16-le")
+    p.add_argument("--to", dest="to_spec", required=True, metavar="SPEC")
+    p.set_defaults(func=cmd_dt)
+
+    p = sub.add_parser("hash", help="hash or checksum a file / text", parents=[common])
+    p.add_argument("file", nargs="?")
+    p.add_argument("--text")
+    p.add_argument("--algo", default="sha256",
+                   help="any hashlib name, any RevEng catalogue CRC name "
+                        "(crc32, CRC-32/ISO-HDLC, CRC-64/XZ, ...), or "
+                        "adler32, fletcher16/32, sum8/16/32, xor8, tar")
+    p.set_defaults(func=cmd_hash)
+
+    p = sub.add_parser("crypt", help="encrypt / decrypt a file", parents=[common])
+    p.add_argument("file")
+    p.add_argument("--alg", default="aes-128-cbc", choices=crypto.ALGORITHMS)
+    p.add_argument("--key", required=True, help="hex:ABCD, text:..., b64:... or pass:...")
+    p.add_argument("--iv", help="hex:ABCD or text:... (16 bytes AES, 12 bytes chacha20)")
+    p.add_argument("--decrypt", action="store_true")
+    p.add_argument("-o", "--output")
+    p.set_defaults(func=cmd_crypt)
 
     args = ap.parse_args(argv)
     # `-v` is a global flag, so let it follow the subcommand too
