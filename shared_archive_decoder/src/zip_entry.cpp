@@ -1,4 +1,5 @@
 #include "arcidx/zip_entry.hpp"
+#include "arcidx/zstd_frames.hpp"
 #include <zlib.h>
 #include <bzlib.h>
 #include <lzma.h>
@@ -168,6 +169,64 @@ std::vector<uint8_t> zip_lzma_decode(const std::vector<uint8_t>&in,uint64_t expe
  while(rc==LZMA_OK){st.next_out=buf.data();st.avail_out=buf.size();rc=lzma_code(&st,LZMA_FINISH);size_t made=buf.size()-st.avail_out;if(made>expected-out.size()){lzma_end(&st);throw std::runtime_error("ZIP-LZMA output exceeds declared size");}out.insert(out.end(),buf.begin(),buf.begin()+made);if(rc==LZMA_OK&&st.avail_in==0&&made==0){lzma_end(&st);throw std::runtime_error("truncated ZIP-LZMA payload");}}
  bool consumed=st.avail_in==0;lzma_end(&st);if(rc!=LZMA_STREAM_END)throw std::runtime_error("invalid ZIP-LZMA payload");if(!consumed)throw std::runtime_error("trailing bytes in ZIP-LZMA payload");if(out.size()!=expected)throw std::runtime_error("ZIP-LZMA uncompressed size mismatch");return out;
 }
+// File-backed range extraction for ZIP-LZMA (method 14) and XZ (method 95).
+// Compressed input and discarded output are bounded to 64 KiB buffers. This is
+// still a sequential decode from the stream start, not a persistent checkpoint.
+std::vector<uint8_t> lzma_range_file(std::ifstream& file,uint64_t data_offset,
+                                     uint64_t compressed_size,const ZipEntry& e,
+                                     uint64_t offset,uint64_t length,bool xz,
+                                     bool verify_crc){
+ if(length>SIZE_MAX) throw std::runtime_error("requested ZIP range too large");
+ uint64_t prefix=xz?0:9;
+ if(compressed_size<prefix) throw std::runtime_error("truncated ZIP-LZMA/XZ payload");
+ lzma_stream st=LZMA_STREAM_INIT;
+ lzma_filter filters[2]={{LZMA_FILTER_LZMA1,nullptr},{LZMA_VLI_UNKNOWN,nullptr}};
+ uint64_t input_pos=prefix;
+ if(xz){
+   if(lzma_stream_decoder(&st,UINT64_MAX,LZMA_TELL_UNSUPPORTED_CHECK)!=LZMA_OK)
+     throw std::runtime_error("XZ decoder initialization failed");
+ }else{
+   auto hdr=read_exact(file,data_offset,9);
+   uint16_t version=u16(hdr.data()), props=u16(hdr.data()+2);
+   if(version!=0 || props!=5) throw std::runtime_error("unsupported ZIP-LZMA header");
+   if(lzma_properties_decode(&filters[0],nullptr,hdr.data()+4,props)!=LZMA_OK)
+     throw std::runtime_error("invalid ZIP-LZMA properties");
+   lzma_ret init=lzma_raw_decoder(&st,filters);
+   lzma_filters_free(filters,nullptr);
+   if(init!=LZMA_OK) throw std::runtime_error("ZIP-LZMA decoder initialization failed");
+ }
+ std::vector<uint8_t> selected; selected.reserve((size_t)length);
+ std::array<uint8_t,65536> input{}, output{};
+ uint64_t output_pos=0; lzma_ret rc=LZMA_OK; uLong crc=crc32(0L,Z_NULL,0);
+ while(rc!=LZMA_STREAM_END){
+   if(st.avail_in==0 && input_pos<compressed_size){
+     size_t n=(size_t)std::min<uint64_t>(input.size(),compressed_size-input_pos);
+     file.clear(); file.seekg((std::streamoff)(data_offset+input_pos));
+     file.read((char*)input.data(),(std::streamsize)n);
+     if((size_t)file.gcount()!=n){lzma_end(&st);throw std::runtime_error("truncated ZIP-LZMA/XZ input");}
+     st.next_in=input.data(); st.avail_in=n; input_pos+=n;
+   }
+   st.next_out=output.data(); st.avail_out=output.size();
+   rc=lzma_code(&st,LZMA_FINISH);
+   size_t made=output.size()-st.avail_out;
+   if(rc!=LZMA_OK && rc!=LZMA_STREAM_END){lzma_end(&st);throw std::runtime_error(xz?"invalid XZ payload":"invalid ZIP-LZMA payload");}
+   if(output_pos>e.uncompressed_size || made>e.uncompressed_size-output_pos){lzma_end(&st);throw std::runtime_error("ZIP output exceeds declared size");}
+   if(verify_crc && made) crc=crc32(crc,output.data(),(uInt)made);
+   uint64_t chunk_end=output_pos+made, wanted_end=offset+length;
+   uint64_t begin=std::max(output_pos,offset), end=std::min(chunk_end,wanted_end);
+   if(end>begin){size_t at=(size_t)(begin-output_pos), n=(size_t)(end-begin);selected.insert(selected.end(),output.begin()+at,output.begin()+at+n);}
+   output_pos=chunk_end;
+   if(rc==LZMA_OK && st.avail_in==0 && input_pos==compressed_size && made==0){lzma_end(&st);throw std::runtime_error("truncated ZIP-LZMA/XZ stream");}
+ }
+ bool consumed=(input_pos-st.avail_in)==compressed_size;
+ lzma_end(&st);
+ if(!consumed) throw std::runtime_error("trailing bytes in ZIP-LZMA/XZ payload");
+ if(output_pos!=e.uncompressed_size) throw std::runtime_error("ZIP uncompressed size mismatch");
+ if(selected.size()!=length) throw std::runtime_error("LZMA/XZ range extraction produced an incomplete range");
+ if(verify_crc && (uint32_t)crc!=e.crc32) throw std::runtime_error("ZIP CRC-32 mismatch");
+ return selected;
+}
+
 std::vector<uint8_t> zstd_decode(const std::vector<uint8_t>&in,uint64_t expected){if(expected>SIZE_MAX)throw std::runtime_error("Zstandard output too large");std::vector<uint8_t>out((size_t)expected);size_t n=ZSTD_decompress(out.data(),out.size(),in.data(),in.size());if(ZSTD_isError(n))throw std::runtime_error(std::string("Zstandard decode failed: ")+ZSTD_getErrorName(n));if(n!=expected)throw std::runtime_error("Zstandard uncompressed size mismatch");return out;}
 // libarchive's ZIP reader includes a PPMd8 decoder. Use it as a narrow
 // compatibility backend for method 98 instead of embedding a second PPMd
@@ -221,6 +280,16 @@ std::vector<uint8_t> read_zip_entry_range(const std::filesystem::path&p,const Zi
  if(e.method==0&&!e.encrypted){std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("cannot open ZIP");auto po=payload_offset(f,e);if(opt.verify_crc)return stored_range_file(f,po.offset,e,off,len,true);if(len>SIZE_MAX)throw std::runtime_error("requested ZIP range too large");return read_exact(f,po.offset+off,(size_t)len);}
  uint16_t method=e.aes?e.aes_method:e.method;
  if(method==12 && !e.encrypted && !e.aes){std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("cannot open ZIP");auto po=payload_offset(f,e);return bzip2_range_file(f,po.offset,e.compressed_size,e,off,len,opt.verify_crc);}
+ if((method==93||method==20) && !e.encrypted && !e.aes && !e.strong_encryption){
+   std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("cannot open ZIP");
+   auto po=payload_offset(f,e);auto frames=scan_zstd_frames_file(p,po.offset,e.compressed_size);
+   return read_zstd_range_file(p,po.offset,frames,e.uncompressed_size,e.crc32,off,len,opt.verify_crc);
+ }
+ if((method==14||method==95) && !e.encrypted && !e.aes && !e.strong_encryption){
+   std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("cannot open ZIP");
+   auto po=payload_offset(f,e);
+   return lzma_range_file(f,po.offset,e.compressed_size,e,off,len,method==95,opt.verify_crc);
+ }
  if(method==8 && !e.strong_encryption){
    if(e.uncompressed_size>SIZE_MAX||e.compressed_size>SIZE_MAX)throw std::runtime_error("ZIP entry too large for address space");
    std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("cannot open ZIP");auto po=payload_offset(f,e);

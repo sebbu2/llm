@@ -1,0 +1,21 @@
+title: "llm"
+description: "Contains all my llm-generated projects"
+author: "sebbu"
+email: "zsbe17fr@yahoo.fr"
+username: sebbu2
+repository: "sebbu2/llm"
+include:
+  - "_*.json"
+  - "**/*.json"
+  - "*.csv"
+  - "**/*.csv"
+encoding: "utf-8"
+safe: true
+
+plugins:
+  - github-pages
+  - jekyll-readme-index
+  - jekyll-gist
+  - jekyll-sitemap
+  - jekyll-paginate
+  - jekyll-include-cache
