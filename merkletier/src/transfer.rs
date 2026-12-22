@@ -40,14 +40,24 @@ pub fn build_client(cfg: &crate::config::EffectiveConfig) -> Result<Client> {
         }
     }
 
-    if let Some(ref ca_path) = cfg.ca_cert_path {
-        let pem = fs::read(ca_path)?;
-        let cert = reqwest::Certificate::from_pem(&pem)?;
-        builder = builder.add_root_certificate(cert);
+    #[cfg(feature = "tls")]
+    {
+        if let Some(ref ca_path) = cfg.ca_cert_path {
+            let pem = fs::read(ca_path)?;
+            let cert = reqwest::Certificate::from_pem(&pem)?;
+            builder = builder.add_root_certificate(cert);
+        }
+
+        if cfg.insecure_skip_verify {
+            builder = builder.danger_accept_invalid_certs(true);
+        }
     }
 
-    if cfg.insecure_skip_verify {
-        builder = builder.danger_accept_invalid_certs(true);
+    #[cfg(not(feature = "tls"))]
+    {
+        if cfg.ca_cert_path.is_some() || cfg.insecure_skip_verify {
+            bail!("TLS options require rebuilding with --features tls");
+        }
     }
 
     Ok(builder.build()?)
@@ -73,6 +83,41 @@ fn coalesce_ranges(missing: &[&crate::manifest::ChunkEntry]) -> Vec<(u64, u64)> 
         }
     }
     merged
+}
+
+#[cfg(feature = "http3")]
+fn build_http3_root_store(cfg: &crate::config::EffectiveConfig) -> Result<rustls::RootCertStore> {
+    let mut roots = rustls::RootCertStore::empty();
+
+    if let Some(ref ca_path) = cfg.ca_cert_path {
+        let pem = fs::read(ca_path)?;
+        let mut reader = std::io::BufReader::new(pem.as_slice());
+        let mut added = 0usize;
+        for cert in rustls_pemfile::certs(&mut reader) {
+            roots.add(cert?)?;
+            added += 1;
+        }
+        if added == 0 {
+            bail!("no PEM certificates found in {}", ca_path.display());
+        }
+        return Ok(roots);
+    }
+
+    // 1. Platform native store (also respects SSL_CERT_FILE / SSL_CERT_DIR)
+    let native = rustls_native_certs::load_native_certs();
+    let mut native_added = 0usize;
+    for cert in native.certs {
+        if roots.add(cert).is_ok() {
+            native_added += 1;
+        }
+    }
+
+    // 2. Fallback to Mozilla/WebPKI roots if native store is empty
+    if native_added == 0 {
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    }
+
+    Ok(roots)
 }
 
 #[cfg(feature = "http3")]
@@ -103,21 +148,13 @@ async fn fetch_range_http3(
         .next()
         .ok_or_else(|| anyhow::anyhow!("failed to resolve {host}:{port}"))?;
 
-    let mut roots = rustls::RootCertStore::empty();
-    if let Some(ref ca_path) = cfg.ca_cert_path {
-        let pem = fs::read(ca_path)?;
-        let mut reader = std::io::BufReader::new(pem.as_slice());
-        for cert in rustls_pemfile::certs(&mut reader) {
-            roots.add(cert?)?;
-        }
-    }
-
     let mut tls_config = if cfg.insecure_skip_verify {
         rustls::ClientConfig::builder()
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(SkipServerVerification))
             .with_no_client_auth()
     } else {
+        let roots = build_http3_root_store(cfg)?;
         rustls::ClientConfig::builder()
             .with_root_certificates(roots)
             .with_no_client_auth()
@@ -223,6 +260,11 @@ pub async fn update_to_target_version(
     base_url: &str,
     out_file: &Path,
 ) -> Result<()> {
+    #[cfg(not(feature = "tls"))]
+    if base_url.to_ascii_lowercase().starts_with("https://") {
+        bail!("HTTPS URL requires rebuilding with --features tls");
+    }
+
     let client = build_client(cfg)?;
     if let Some(parent) = out_file.parent() {
         fs::create_dir_all(parent)?;
