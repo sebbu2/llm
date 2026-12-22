@@ -63,6 +63,46 @@ pub fn build_client(cfg: &crate::config::EffectiveConfig) -> Result<Client> {
     Ok(builder.build()?)
 }
 
+fn is_connection_refused_error(err: &anyhow::Error) -> bool {
+    let msg = format!("{err:#}").to_ascii_lowercase();
+    msg.contains("connection refused")
+        || msg.contains("os error 10061") // Windows WSAECONNREFUSED
+        || msg.contains("os error 111")   // Linux ECONNREFUSED
+        || msg.contains("os error 61")    // macOS/BSD ECONNREFUSED
+}
+
+async fn send_with_refused_retry<F, Fut, T>(
+    protocol_label: &str,
+    max_retries: usize,
+    mut op: F,
+) -> Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+{
+    let mut attempt = 0usize;
+    loop {
+        match op().await {
+            Ok(val) => return Ok(val),
+            Err(err) => {
+                if is_connection_refused_error(&err) {
+                    if attempt < max_retries {
+                        attempt += 1;
+                        let backoff_ms = 250u64 * (1u64 << attempt.min(4));
+                        eprintln!(
+                            "{protocol_label}: connection refused, retrying ({attempt}/{max_retries}) in {backoff_ms}ms"
+                        );
+                        tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+                        continue;
+                    }
+                    bail!("{protocol_label}: connection refused after {max_retries} retry(ies): {err}");
+                }
+                return Err(err);
+            }
+        }
+    }
+}
+
 fn coalesce_ranges(missing: &[&crate::manifest::ChunkEntry]) -> Vec<(u64, u64)> {
     if missing.is_empty() {
         return vec![];
@@ -103,7 +143,6 @@ fn build_http3_root_store(cfg: &crate::config::EffectiveConfig) -> Result<rustls
         return Ok(roots);
     }
 
-    // 1. Platform native store (also respects SSL_CERT_FILE / SSL_CERT_DIR)
     let native = rustls_native_certs::load_native_certs();
     let mut native_added = 0usize;
     for cert in native.certs {
@@ -112,7 +151,6 @@ fn build_http3_root_store(cfg: &crate::config::EffectiveConfig) -> Result<rustls
         }
     }
 
-    // 2. Fallback to Mozilla/WebPKI roots if native store is empty
     if native_added == 0 {
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     }
@@ -121,11 +159,10 @@ fn build_http3_root_store(cfg: &crate::config::EffectiveConfig) -> Result<rustls
 }
 
 #[cfg(feature = "http3")]
-async fn fetch_range_http3(
+async fn fetch_url_http3(
     cfg: &crate::config::EffectiveConfig,
     url_str: &str,
-    start: u64,
-    finish: u64,
+    range: Option<(u64, u64)>,
 ) -> Result<(u16, Vec<u8>)> {
     use bytes::Buf;
     use futures::future;
@@ -174,8 +211,10 @@ async fn fetch_range_http3(
     });
 
     let mut req_builder = Request::builder().method("GET").uri(path_and_query);
-    if cfg.use_ranges {
-        req_builder = req_builder.header("range", format!("bytes={start}-{finish}"));
+    if let Some((start, finish)) = range {
+        if cfg.use_ranges {
+            req_builder = req_builder.header("range", format!("bytes={start}-{finish}"));
+        }
     }
     let req = req_builder.body(())?;
 
@@ -243,95 +282,34 @@ impl rustls::client::danger::ServerCertVerifier for SkipServerVerification {
     }
 }
 
-pub async fn download_manifest_chunks(
+async fn fetch_url_bytes(
     cfg: &crate::config::EffectiveConfig,
-    manifest: &crate::manifest::Manifest,
-    base_url: &str,
-    out_file: &Path,
-) -> Result<()> {
-    update_to_target_version(cfg, manifest, None, None, base_url, out_file).await
-}
-
-pub async fn update_to_target_version(
-    cfg: &crate::config::EffectiveConfig,
-    target_manifest: &crate::manifest::Manifest,
-    base_file: Option<&Path>,
-    base_manifest: Option<&crate::manifest::Manifest>,
-    base_url: &str,
-    out_file: &Path,
-) -> Result<()> {
+    client: &Client,
+    url_str: &str,
+    range: Option<(u64, u64)>,
+) -> Result<(StatusCode, Vec<u8>)> {
     #[cfg(not(feature = "tls"))]
-    if base_url.to_ascii_lowercase().starts_with("https://") {
+    if url_str.to_ascii_lowercase().starts_with("https://") {
         bail!("HTTPS URL requires rebuilding with --features tls");
     }
 
-    let client = build_client(cfg)?;
-    if let Some(parent) = out_file.parent() {
-        fs::create_dir_all(parent)?;
+    #[cfg(feature = "http3")]
+    if cfg.http_version == "http3" {
+        let (code, body) = send_with_refused_retry("http3", 3, || {
+            fetch_url_http3(cfg, url_str, range)
+        })
+        .await?;
+        return Ok((StatusCode::from_u16(code)?, body));
     }
 
-    let mut out = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(out_file)?;
-    out.set_len(target_manifest.file_size)?;
-
-    let local_index: HashMap<String, (u64, u64)> = match base_manifest {
-        Some(m) => crate::manifest::index_local_chunks_from_manifest(m),
-        None => HashMap::new(),
+    let label = if cfg.http_version == "http2" {
+        "http2"
+    } else {
+        "http1"
     };
 
-    let mut reused_bytes = 0u64;
-    if let Some(bf_path) = base_file {
-        if !local_index.is_empty() {
-            let mut src = File::open(bf_path)?;
-            for chunk in &target_manifest.chunks {
-                if let Some(&(old_off, old_len)) = local_index.get(&chunk.hash_hex) {
-                    if old_len == chunk.length {
-                        src.seek(SeekFrom::Start(old_off))?;
-                        let mut buf = vec![0u8; chunk.length as usize];
-                        src.read_exact(&mut buf)?;
-                        out.seek(SeekFrom::Start(chunk.offset))?;
-                        out.write_all(&buf)?;
-                        reused_bytes += chunk.length;
-                    }
-                }
-            }
-        }
-    }
-
-    let missing = crate::manifest::diff_missing_chunks(target_manifest, &local_index);
-    let merged_ranges = coalesce_ranges(&missing);
-
-    eprintln!(
-        "direct update: reused {} bytes locally, fetching {} missing chunk(s) in {} range request(s)",
-        reused_bytes,
-        missing.len(),
-        merged_ranges.len()
-    );
-
-    for (start, end_excl) in merged_ranges {
-        let finish = end_excl.saturating_sub(1);
-
-        #[cfg(feature = "http3")]
-        if cfg.http_version == "http3" {
-            let (status_code, body) = fetch_range_http3(cfg, base_url, start, finish).await?;
-            let status = StatusCode::from_u16(status_code)?;
-            if status == StatusCode::PARTIAL_CONTENT {
-                out.seek(SeekFrom::Start(start))?;
-                out.write_all(&body)?;
-                continue;
-            } else if status == StatusCode::OK {
-                out.seek(SeekFrom::Start(0))?;
-                out.write_all(&body)?;
-                break;
-            } else {
-                bail!("unexpected HTTP/3 status {status} for range {start}-{finish}");
-            }
-        }
-
-        let mut req = client.get(base_url);
+    send_with_refused_retry(label, 3, || async {
+        let mut req = client.get(url_str);
         match cfg.http_version.as_str() {
             "http1" | "http0.9" | "http1.0" | "http1.1" => {
                 req = req.version(Version::HTTP_11);
@@ -349,13 +327,128 @@ pub async fn update_to_target_version(
                 }
             }
         }
-        if cfg.use_ranges {
-            req = req.header(RANGE, format!("bytes={start}-{finish}"));
+        if let Some((start, finish)) = range {
+            if cfg.use_ranges {
+                req = req.header(RANGE, format!("bytes={start}-{finish}"));
+            }
         }
-
         let resp = req.send().await?;
         let status = resp.status();
-        let body = resp.bytes().await?;
+        let body = resp.bytes().await?.to_vec();
+        Ok((status, body))
+    })
+    .await
+}
+
+pub async fn update_to_target_version(
+    cfg: &crate::config::EffectiveConfig,
+    target_manifest: &crate::manifest::Manifest,
+    base_file: Option<&Path>,
+    base_manifest: Option<&crate::manifest::Manifest>,
+    base_url: &str,
+    bundle_urls: Option<&[String]>,
+    out_file: &Path,
+) -> Result<()> {
+    let client = build_client(cfg)?;
+    if let Some(parent) = out_file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    let mut out = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(out_file)?;
+    out.set_len(target_manifest.file_size)?;
+
+    let outboard_dir = cfg.state_dir.join("outboard");
+
+    let local_index: HashMap<String, (u64, u64)> = match base_manifest {
+        Some(m) => crate::manifest::index_local_chunks_from_manifest(m),
+        None => HashMap::new(),
+    };
+
+    let mut reused_bytes = 0u64;
+
+    if let Some(bf_path) = base_file {
+        if !local_index.is_empty() {
+            let mut src = File::open(bf_path)?;
+            for chunk in &target_manifest.chunks {
+                if let Some(&(old_off, old_len)) = local_index.get(&chunk.hash_hex) {
+                    if old_len == chunk.length {
+                        src.seek(SeekFrom::Start(old_off))?;
+                        let mut buf = vec![0u8; chunk.length as usize];
+                        src.read_exact(&mut buf)?;
+                        let ob_path = outboard_dir.join(format!("{}.bao", chunk.hash_hex));
+                        crate::bao_layer::verify_chunk_bao_and_blake3(
+                            &buf,
+                            &chunk.hash_hex,
+                            &chunk.bao_root_hex,
+                            ob_path.exists().then_some(ob_path.as_path()),
+                        )?;
+                        out.seek(SeekFrom::Start(chunk.offset))?;
+                        out.write_all(&buf)?;
+                        reused_bytes += chunk.length;
+                    }
+                }
+            }
+        }
+    }
+
+    let missing = crate::manifest::diff_missing_chunks(target_manifest, &local_index);
+    let mut still_missing_hashes: std::collections::HashSet<String> =
+        missing.iter().map(|c| c.hash_hex.clone()).collect();
+
+    // 1. Bundle fetching path (when --bundle-urls is provided)
+    if let Some(urls) = bundle_urls {
+        for b_url in urls {
+            if still_missing_hashes.is_empty() {
+                break;
+            }
+            let (status, body) = fetch_url_bytes(cfg, &client, b_url, None).await?;
+            if status != StatusCode::OK {
+                bail!("unexpected HTTP status {status} fetching bundle {b_url}");
+            }
+            let unpacked = crate::bundle::unpack_bundle_bytes(&body)?;
+            for chunk in &missing {
+                if !still_missing_hashes.contains(&chunk.hash_hex) {
+                    continue;
+                }
+                if let Some(data) = unpacked.get(&chunk.hash_hex) {
+                    let ob_path = outboard_dir.join(format!("{}.bao", chunk.hash_hex));
+                    crate::bao_layer::verify_chunk_bao_and_blake3(
+                        data,
+                        &chunk.hash_hex,
+                        &chunk.bao_root_hex,
+                        ob_path.exists().then_some(ob_path.as_path()),
+                    )?;
+                    out.seek(SeekFrom::Start(chunk.offset))?;
+                    out.write_all(data)?;
+                    still_missing_hashes.remove(&chunk.hash_hex);
+                }
+            }
+        }
+    }
+
+    // 2. Fallback / direct HTTP Range fetching for any remaining missing chunks
+    let remaining_chunks: Vec<&crate::manifest::ChunkEntry> = missing
+        .into_iter()
+        .filter(|c| still_missing_hashes.contains(&c.hash_hex))
+        .collect();
+    let merged_ranges = coalesce_ranges(&remaining_chunks);
+
+    eprintln!(
+        "direct update: reused {} bytes locally, {} chunk(s) left for {} range request(s)",
+        reused_bytes,
+        remaining_chunks.len(),
+        merged_ranges.len()
+    );
+
+    let mut full_file_fallback = false;
+    for (start, end_excl) in merged_ranges {
+        let finish = end_excl.saturating_sub(1);
+        let (status, body) =
+            fetch_url_bytes(cfg, &client, base_url, Some((start, finish))).await?;
 
         if status == StatusCode::PARTIAL_CONTENT {
             out.seek(SeekFrom::Start(start))?;
@@ -363,6 +456,7 @@ pub async fn update_to_target_version(
         } else if status == StatusCode::OK {
             out.seek(SeekFrom::Start(0))?;
             out.write_all(&body)?;
+            full_file_fallback = true;
             break;
         } else {
             bail!("unexpected HTTP status {status} for range {start}-{finish}");
@@ -370,5 +464,34 @@ pub async fn update_to_target_version(
     }
 
     out.flush()?;
+
+    // 3. Final verification of every target chunk in out_file
+    let mut reader = File::open(out_file)?;
+    for chunk in &target_manifest.chunks {
+        reader.seek(SeekFrom::Start(chunk.offset))?;
+        let mut buf = vec![0u8; chunk.length as usize];
+        reader.read_exact(&mut buf)?;
+        let ob_path = outboard_dir.join(format!("{}.bao", chunk.hash_hex));
+        crate::bao_layer::verify_chunk_bao_and_blake3(
+            &buf,
+            &chunk.hash_hex,
+            &chunk.bao_root_hex,
+            ob_path.exists().then_some(ob_path.as_path()),
+        )?;
+    }
+
+    let computed_root = crate::bao_layer::compute_layer2_root(&target_manifest.chunks);
+    if computed_root != target_manifest.merkle_root_hex {
+        bail!(
+            "Layer 2 root mismatch: expected {}, got {}",
+            target_manifest.merkle_root_hex,
+            computed_root
+        );
+    }
+
+    if full_file_fallback {
+        eprintln!("note: server ignored Range and returned full file (200 OK)");
+    }
+
     Ok(())
 }

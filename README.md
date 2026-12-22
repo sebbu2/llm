@@ -15,6 +15,7 @@ Contains all my llm-generated projects
 | [fslocate](fslocate/) | c | locate implementation that reads a disk filesystem header / FAT instead of browsing directories so it's very fast |
 | [list-mobile-apps](list-mobile-apps/) | python | from a desktop, list apps installed on android / ios |
 | [list-mobile-backups](list-mobile-backups/) | python | list mobile backups (android adb, apple icloud, apple itunes, google one, helium backup) |
+| [merkletier](merkletier/) | rust | tool implementing a **Two-Layer Merkle Tree** using `fastcdc` (v2020) and `bao` (BLAKE3 outboard mode) for incremental hashing, delta bundling, and direct multi-version updates |
 | [omnimail](omnimail) | python | cli mail (pop3/imap4/smtp/jmap) client that can act as a fake sieve server, or apply thunderbird filters. include a repl. |
 | [php-infos](php-infos/) | php | php script that lists extensions and their metadata, dependencies, version, constant, ini entries, classes and functions. Uses reflection for it. can also compare it to the official documentation |
 | [puppet2d-converter](puppet2d-converter/) | python | convert between the different alterntives libs for Live2D and Spine |

@@ -50,19 +50,26 @@ async fn main() -> Result<()> {
             out_file,
             base_file,
             base_manifest,
-            bundle_urls: _,
+            bundle_urls,
         } => {
             let target: manifest::Manifest =
                 serde_json::from_str(&fs::read_to_string(manifest_path)?)?;
             let prev: Option<manifest::Manifest> = base_manifest
                 .map(|p| -> Result<_> { Ok(serde_json::from_str(&fs::read_to_string(p)?)?) })
                 .transpose()?;
+            let parsed_bundle_urls: Option<Vec<String>> = bundle_urls.map(|raw| {
+                raw.split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            });
             transfer::update_to_target_version(
                 &cfg,
                 &target,
                 base_file.as_deref(),
                 prev.as_ref(),
                 &base_url,
+                parsed_bundle_urls.as_deref(),
                 &out_file,
             )
             .await?;

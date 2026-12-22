@@ -1,8 +1,8 @@
-use anyhow::Result;
+use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -82,4 +82,29 @@ pub fn pack_bundles(
     )?;
 
     Ok(paths)
+}
+
+/// Unpacks an `MTBNDL01` byte buffer into a map of `blake3_hash_hex -> chunk_bytes`,
+/// verifying each chunk's BLAKE3 hash as it is read.
+pub fn unpack_bundle_bytes(bundle_bytes: &[u8]) -> Result<HashMap<String, Vec<u8>>> {
+    if bundle_bytes.len() < 8 || &bundle_bytes[0..8] != b"MTBNDL01" {
+        bail!("invalid bundle magic header (expected MTBNDL01)");
+    }
+
+    let mut cursor = Cursor::new(&bundle_bytes[8..]);
+    let mut chunks = HashMap::new();
+
+    while (cursor.position() as usize) < cursor.get_ref().len() {
+        let mut len_buf = [0u8; 8];
+        if cursor.read_exact(&mut len_buf).is_err() {
+            bail!("truncated length header in bundle");
+        }
+        let len = u64::from_le_bytes(len_buf) as usize;
+        let mut data = vec![0u8; len];
+        cursor.read_exact(&mut data)?;
+        let hash_hex = blake3::hash(&data).to_hex().to_string();
+        chunks.insert(hash_hex, data);
+    }
+
+    Ok(chunks)
 }

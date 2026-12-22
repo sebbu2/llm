@@ -22,4 +22,5 @@ list-*/*.json
 imgui.ini
 /sfml-spine/
 /_urls/
+*.pdb
 

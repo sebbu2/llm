@@ -85,15 +85,42 @@ pub fn build_manifest_incremental(
         .with_context(|| format!("stat failed for {}", file_path.display()))?;
     let file_size = meta.len();
 
+    // Fast whole-file skip: if prev_manifest matches size & CDC params and all outboards exist,
+    // reuse it directly without re-running FastCDC or BLAKE3.
+    if let Some(prev) = prev_manifest {
+        if prev.file_size == file_size
+            && prev.cdc_min == min_bytes
+            && prev.cdc_avg == avg_bytes
+            && prev.cdc_max == max_bytes
+            && !prev.chunks.is_empty()
+        {
+            let outboard_dir = state_dir.join("outboard");
+            let all_exist = prev
+                .chunks
+                .iter()
+                .all(|c| outboard_dir.join(format!("{}.bao", c.hash_hex)).exists());
+            if all_exist {
+                eprintln!(
+                    "manifest: unchanged file ({} bytes), skipping FastCDC & BLAKE3 re-hash",
+                    file_size
+                );
+                return Ok(prev.clone());
+            }
+        }
+    }
+
     let index_path = state_dir.join("chunk_index.json");
     let mut index = ChunkIndex::load_or_new(&index_path)?;
     let outboard_dir = state_dir.join("outboard");
     fs::create_dir_all(&outboard_dir)?;
 
-    // Seed lookup from previous manifest (offset-independent by hash)
+    // Offset & length hint map from prev_manifest so identical chunks at the same
+    // (offset, length) can skip BLAKE3 re-hashing when their outboard already exists.
+    let mut prev_by_span: HashMap<(u64, u64), &ChunkEntry> = HashMap::new();
     let mut prev_by_hash: HashMap<String, &ChunkEntry> = HashMap::new();
     if let Some(prev) = prev_manifest {
         for c in &prev.chunks {
+            prev_by_span.insert((c.offset, c.length), c);
             prev_by_hash.insert(c.hash_hex.clone(), c);
         }
     }
@@ -110,11 +137,46 @@ pub fn build_manifest_incremental(
     let mut chunks = Vec::new();
     let mut reused = 0usize;
     let mut hashed = 0usize;
+    let mut skipped_hash = 0usize;
 
     for (idx, item) in chunker.enumerate() {
         let chunk = item?;
         let offset = chunk.offset as u64;
         let length = chunk.length as u64;
+
+        // Skip BLAKE3 re-hash if previous manifest had the same (offset, length) and cached outboard
+        if let Some(prev_c) = prev_by_span.get(&(offset, length)) {
+            let out_path = outboard_dir.join(format!("{}.bao", prev_c.hash_hex));
+            if out_path.exists() {
+                reader.seek(SeekFrom::Start(offset))?;
+                let mut buf = vec![0u8; length as usize];
+                reader.read_exact(&mut buf)?;
+                if crate::bao_layer::verify_chunk_bao_and_blake3(
+                    &buf,
+                    &prev_c.hash_hex,
+                    &prev_c.bao_root_hex,
+                    Some(&out_path),
+                )
+                .is_ok()
+                {
+                    skipped_hash += 1;
+                    reused += 1;
+                    index.known.insert(
+                        prev_c.hash_hex.clone(),
+                        (length, prev_c.bao_root_hex.clone(), prev_c.outboard_len),
+                    );
+                    chunks.push(ChunkEntry {
+                        index: idx,
+                        offset,
+                        length,
+                        hash_hex: prev_c.hash_hex.clone(),
+                        bao_root_hex: prev_c.bao_root_hex.clone(),
+                        outboard_len: prev_c.outboard_len,
+                    });
+                    continue;
+                }
+            }
+        }
 
         reader.seek(SeekFrom::Start(offset))?;
         let mut buf = vec![0u8; length as usize];
@@ -165,9 +227,10 @@ pub fn build_manifest_incremental(
     index.save(&index_path)?;
 
     eprintln!(
-        "manifest: {} chunks, {} reused existing bao outboards, {} hashed",
+        "manifest: {} chunks, {} reused existing bao outboards, {} skipped re-hash, {} hashed",
         chunks.len(),
         reused,
+        skipped_hash,
         hashed
     );
 
