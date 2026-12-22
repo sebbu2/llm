@@ -48,11 +48,29 @@ async fn main() -> Result<()> {
             manifest: manifest_path,
             base_url,
             out_file,
+            base_file,
+            base_manifest,
             bundle_urls: _,
         } => {
-            let m: manifest::Manifest = serde_json::from_str(&fs::read_to_string(manifest_path)?)?;
-            transfer::download_manifest_chunks(&cfg, &m, &base_url, &out_file).await?;
-            println!("fetched to {}", out_file.display());
+            let target: manifest::Manifest =
+                serde_json::from_str(&fs::read_to_string(manifest_path)?)?;
+            let prev: Option<manifest::Manifest> = base_manifest
+                .map(|p| -> Result<_> { Ok(serde_json::from_str(&fs::read_to_string(p)?)?) })
+                .transpose()?;
+            transfer::update_to_target_version(
+                &cfg,
+                &target,
+                base_file.as_deref(),
+                prev.as_ref(),
+                &base_url,
+                &out_file,
+            )
+            .await?;
+            println!(
+                "updated to {} (root={})",
+                out_file.display(),
+                target.merkle_root_hex
+            );
         }
         Commands::Sync {
             file,

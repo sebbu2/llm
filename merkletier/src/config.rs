@@ -67,7 +67,7 @@ pub enum Commands {
         #[arg(long)]
         prev_manifest: Option<PathBuf>,
     },
-    /// Step 5: Download needed chunks/bundles over HTTP (Range + TLS/QUIC options)
+    /// Step 5: Update directly from any older version (or fresh download) to target manifest
     Fetch {
         #[arg(long)]
         manifest: PathBuf,
@@ -75,11 +75,17 @@ pub enum Commands {
         base_url: String,
         #[arg(long)]
         out_file: PathBuf,
-        /// Optional bundle URLs (comma-separated) if fetching bundles instead of raw ranges
+        /// Existing local file from any earlier version (e.g., v1.bin)
+        #[arg(long)]
+        base_file: Option<PathBuf>,
+        /// Manifest corresponding to --base-file (e.g., m1.json)
+        #[arg(long)]
+        base_manifest: Option<PathBuf>,
+        /// Optional bundle URLs (comma-separated)
         #[arg(long)]
         bundle_urls: Option<String>,
     },
-    /// Run manifest + bundle (or fetch) in one invocation
+    /// Run manifest + bundle in one invocation
     Sync {
         #[arg(long)]
         file: PathBuf,
@@ -167,10 +173,6 @@ impl EffectiveConfig {
         if let Some(v) = cli.ca_cert_path.clone() { cfg.ca_cert_path = Some(v); }
         if let Some(v) = cli.insecure_skip_verify { cfg.insecure_skip_verify = v; }
 
-        if cfg.no_pipelining && cfg.concurrency > 1 {
-            // Keep explicit concurrency if user wants bounded parallel connections
-            // without HTTP/1.1 pipelining; 1 is strictest.
-        }
         Ok(cfg)
     }
 }
