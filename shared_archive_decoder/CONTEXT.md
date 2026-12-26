@@ -1,96 +1,47 @@
-# Project Context and Handoff
+# Project context and handoff
 
-## 1. Project identity
+## Goal
+Build a shared C++ unarchiver core with five thin integrations: SDL 1.2, SDL 2, SDL 3, SFML 2, and SFML 3. Expose seekable archive-entry streams suitable for graphics assets.
 
-This repository is a C++ archive decoder prototype named `arcidx`. Its long-term purpose is to let graphics applications read assets directly from archives through a shared stream interface.
+## Required coverage
+- **ZIP/ZIP64:** Stored, DEFLATE, BZIP2, ZIP-LZMA, XZ, Zstandard, PPMd, other selected methods; ZipCrypto and password-based WinZip AES.
+- **7z:** solid archives; LZMA/LZMA2, PPMd, Copy; Delta, BCJ, BCJ2, ARM, ARM64, ARMT, PPC, IA64, SPARC, RISC-V filters.
+- **RAR:** solid RAR3, RAR4, RAR5.
 
-## 2. Long-term user requirements
+## Key architecture constraint
+Solid random access must use persistent decoder checkpoints, not persistent decompressed blocks/folders. Build indexes when missing, validate them against every volume, and invalidate them when archives change.
 
-The intended deliverables are five framework integrations sharing one backend:
+## Current snapshot
+This is a ZIP-focused C++20 prototype containing ZIP/ZIP64 central-directory parsing; Stored, DEFLATE, BZIP2, ZIP-LZMA, Zstandard, and XZ paths; selected libarchive fallbacks; ZipCrypto and WinZip AES-128/192/256 password decryption; PKWARE Strong Encryption metadata parsing only; transient Zstandard frame-based range reads; and a generic opaque index prototype.
 
-- SDL 1.2
-- SDL 2
-- SDL 3
-- SFML 2
-- SFML 3
+Not implemented: real codec checkpoint save/restore, solid 7z/RAR random access, 7z/RAR frontends, SDL/SFML adapters. Multi-disk ZIP and complete data-descriptor validation are also outstanding.
 
-The archive backend is expected to cover ZIP/ZIP64, 7z, and RAR3/4/5, including solid archives. Required 7z methods/filters include LZMA, LZMA2, PPMd, Copy, Delta, BCJ, BCJ2, ARM, ARM64, ARMT, PPC, IA64, SPARC, and RISC-V.
+## Dependencies and build
+CMake currently discovers C++20, zlib, BZip2, liblzma, OpenSSL, libarchive, pkg-config, and libzstd.
 
-The core performance requirement is persistent random access into compressed members and solid streams. Persistent indexes must store decoder checkpoints, not decompressed blocks or extracted-file caches.
-
-The user prefers unmodified system libarchive for archive parsing where it can support the necessary stream/memory input model. UnRAR is acceptable for an unarchiver if licence conditions are addressed.
-
-Password-based ZIP encryption is the current scope: traditional PKWARE ZipCrypto and WinZip AES. Certificate-based processing is deferred.
-
-## 3. Current repository snapshot
-
-This source tree contains:
-- ZIP/ZIP64 central-directory parser.
-- ZIP extraction for Stored, DEFLATE, BZIP2, ZIP-LZMA, Zstandard, and XZ.
-- Selected legacy ZIP-method fallback through installed libarchive.
-- ZipCrypto and WinZip AES AE-1/AE-2 decryption.
-- PKWARE Strong Encryption metadata parsing with explicit fail-closed behavior.
-- Streaming range readers for Stored, DEFLATE, BZIP2, ZIP-LZMA, XZ, and Zstandard.
-- Zstandard concatenated-frame scanning and cross-frame range reads.
-- A generic SHA-256/size/mtime fingerprint and opaque checkpoint-file prototype.
-- One assertion-based CTest executable.
-
-## 4. What is not implemented
-
-Do not infer these from the project goals:
-- 7z parser/decoder.
-- RAR3/4/5 parser/decoder.
-- Solid archive decoding.
-- Codec checkpoint export/import.
-- Persistent Zstandard frame index.
-- Integrated persistent random-access index.
-- SDL or SFML adapters.
-- ZIP multi-disk support.
-- Data-descriptor parsing/validation.
-- PKWARE Strong Encryption password decryption.
-- Certificate encryption.
-- Positive interoperability fixtures for all delegated legacy ZIP methods.
-
-## 5. Latest implementation increment
-
-The latest source snapshot includes file-backed Zstandard frame scanning and range extraction. It uses fixed 64 KiB input/output buffers, supports concatenated frames and frames without content-size metadata, and can read a slice crossing a frame boundary. With CRC verification enabled, it decodes all frames to verify the whole entry.
-
-The frame index is rebuilt for each range request; it is not persisted. This is not checkpoint-based random access.
-
-## 6. Build and verification
-
-Dependencies:
-- CMake 3.20+
-- C++20 compiler
-- zlib
-- bzip2
-- liblzma
-- OpenSSL Crypto
-- libarchive
-- pkg-config
-- libzstd
-
-Commands:
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
+cmake -S . -B build
+cmake --build build --config Release
 ctest --test-dir build --output-on-failure
 ```
 
-The source snapshot was configured and built with GNU C++ 14.2.0 on Linux against zlib 1.3.1, bzip2 1.0.8, liblzma 5.8.1, OpenSSL 3.5.7, libarchive 3.7.4, and libzstd 1.5.7. CTest passed: 1/1 test. OpenSSL 3 deprecation warnings remain for the low-level SHA-256 API used by `index.cpp`.
+A successful build/test of this snapshot does not imply the unimplemented target features are supported.
 
-This verification is limited to that environment; it is not a Windows/macOS build matrix.
+## Recommended next steps
+1. Improve ZIP correctness: parse/validate data descriptors; add multi-disk only with comprehensive fixtures.
+2. Add a format/backend capability registry and structured errors.
+3. Design a portable, checksummed index with per-volume fingerprints and bounded records.
+4. Select an instrumentable solid-archive decoder and prototype explicit checkpoint/restore for one codec.
+5. Prove restored decoding equals uninterrupted decoding.
+6. Implement remaining codecs/filters and RAR after documenting backend and licensing choices.
+7. Add five independent SDL/SFML adapters over the common stream abstraction.
+8. Add external fixtures, fuzzing, sanitizers, and cross-platform CI.
 
-## 7. Next recommended engineering steps
-
-1. Persist and validate the Zstandard frame table separately from decoder checkpoints, keyed by archive fingerprint and member identity.
-2. Harden and redesign the generic index serialization (fixed endian, checksums, codec identifiers, multi-volume identity, durable atomic replacement).
-3. Define a format-neutral stream/entry API.
-4. Decide how to meet the libarchive-first parsing requirement without replacing it with an unsupported custom parser.
-5. Prototype a real codec checkpoint export/restore path and prove resumed output against uninterrupted decoding.
-6. Investigate 7z solid-stream integration and RAR/UnRAR licensing before claiming coverage.
-7. Add SDL/SFML adapters only after the core stream contract is stable.
-
-## 8. Documentation rule
-
-The `docs/` files distinguish current behavior from target requirements. Update the status tables whenever code changes. A feature must not be promoted from “planned” or “delegated” to “implemented” without source, positive fixtures, and verified tests.
+## Documentation map
+- [Architecture](docs/ARCHITECTURE.md)
+- [Formats and feature support](docs/FORMATS.md)
+- [Specifications and acceptance criteria](docs/SPECIFICATIONS.md)
+- [Implementation internals](docs/internals.md)
+- [Implementation choices](docs/implementation-choices.md)
+- [Memory and checkpoint policy](docs/MEMORY.md)
+- [Developer skills and workflow](docs/SKILLS.md)

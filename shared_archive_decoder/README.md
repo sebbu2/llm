@@ -74,12 +74,12 @@ continue through the existing whole-payload decryption/extraction path.
 ## Project documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
-- [Format support matrix](docs/FORMATS.md)
-- [Requirements and acceptance criteria](docs/SPECIFICATIONS.md)
+- [Formats and feature support](docs/FORMATS.md)
+- [Specifications and acceptance criteria](docs/SPECIFICATIONS.md)
 - [Implementation internals](docs/internals.md)
-- [Implementation decisions](docs/implementation-choices.md)
-- [Decoder memory and checkpoint policy](docs/MEMORY.md)
+- [Implementation choices](docs/implementation-choices.md)
+- [Memory and checkpoint policy](docs/MEMORY.md)
 - [Developer skills and workflow](docs/SKILLS.md)
 - [Project context and handoff](CONTEXT.md)
 
-The documentation explicitly separates implemented behavior from target requirements and known gaps.
+These documents distinguish current implementation from target requirements and known gaps.
