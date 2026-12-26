@@ -4,8 +4,8 @@ $shell = New-Object -ComObject WScript.Shell
 $nwjsRoot = 'C:\nwjs'
 $nwjsExe = Join-Path $nwjsRoot 'nw.exe'
 
-# Use '.' (relative to WorkingDirectory) or '"' + $folderPath + '"' for full path
-$useFullPathArg = $false
+# Always quote the full folder path so NW.js resolves the app folder regardless of launch context
+$useFullPathArg = $true
 
 function Convert-NwjsPath {
     param([string]$PathValue)
@@ -54,9 +54,13 @@ function Update-PackageHtmlEntry {
         if ($currentMain -ne $expectedMain) {
             $pkg.main = $expectedMain
             $updatedJson = ($pkg | ConvertTo-Json -Depth 20) + [Environment]::NewLine
-            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-            [System.IO.File]::WriteAllText($packagePath, $updatedJson, $utf8NoBom)
-            Write-Output "  Updated package.json 'main': '$currentMain' -> '$expectedMain'"
+
+            # Only write if the serialized text actually differs from the file on disk
+            if ($updatedJson -cne $rawJson) {
+                $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+                [System.IO.File]::WriteAllText($packagePath, $updatedJson, $utf8NoBom)
+                Write-Output "  Updated package.json 'main': '$currentMain' -> '$expectedMain'"
+            }
         }
     }
 }
@@ -117,7 +121,8 @@ Get-ChildItem -Directory | Where-Object { $_.Name -notlike '_*' } | ForEach-Obje
     }
 
     # 4. NW.js folder parameter (Arguments)
-    $expectedArg = if ($useFullPathArg) { '"' + $folder.FullName + '"' } else { '.' }
+    $cleanFolderPath = $folder.FullName.TrimEnd('\')
+    $expectedArg = if ($useFullPathArg) { '"' + $cleanFolderPath + '"' } else { '.' }
     if ($shortcut.Arguments -ne $expectedArg) {
         $shortcut.Arguments = $expectedArg
         $changed = $true
