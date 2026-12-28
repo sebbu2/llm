@@ -4,45 +4,46 @@ version = "0.1.0"
 edition = "2021"
 
 [features]
-default = ["http2", "tls"]
-http2 = ["reqwest/http2"]
-tls = ["reqwest/rustls-tls"]
+default = ["tls", "http2"]
+tls = [
+    "dep:rustls",
+    "dep:rustls-native-certs",
+    "dep:rustls-pemfile",
+    "dep:tokio-rustls",
+    "dep:webpki-roots",
+]
+http2 = ["dep:reqwest", "reqwest/http2"]
 http3 = [
     "tls",
-    "dep:rustls",
-    "dep:rustls-pemfile",
-    "dep:rustls-native-certs",
-    "dep:webpki-roots",
+    "dep:bytes",
+    "dep:futures",
     "dep:h3",
     "dep:h3-quinn",
-    "dep:quinn",
     "dep:http",
-    "dep:futures",
+    "dep:quinn",
 ]
 
 [dependencies]
 anyhow = "1"
 bao = "0.12"
 blake3 = "1"
-bytes = "1"
+bytes = { version = "1", optional = true }
 clap = { version = "4", features = ["derive"] }
-fastcdc = "5"
-reqwest = { version = "0.12", default-features = false, features = ["stream"] }
+fastcdc = "3"
+futures = { version = "0.3", optional = true }
+http = { version = "1", optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "stream"], optional = true }
 rust-ini = "0.21"
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"], optional = true }
+rustls-native-certs = { version = "0.8", optional = true }
+rustls-pemfile = { version = "2", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
-
-# HTTP/3 over QUIC + rustls root store dependencies (only activated by --features http3)
-futures = { version = "0.3", optional = true }
-h3 = { version = "0.0.6", optional = true }
-h3-quinn = { version = "0.0.7", optional = true }
-http = { version = "1", optional = true }
-quinn = { version = "0.11", optional = true }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
-rustls-pemfile = { version = "2", optional = true }
-rustls-native-certs = { version = "0.8", optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12", "ring"], optional = true }
 webpki-roots = { version = "0.26", optional = true }
 
-[lints.cargo]
-unused_dependencies = "allow"
+# Keep aligned with your resolved quinn / h3-quinn versions in Cargo.lock
+h3 = { version = "0.0.6", optional = true }
+h3-quinn = { version = "0.0.7", optional = true }
+quinn = { version = "0.11", optional = true }

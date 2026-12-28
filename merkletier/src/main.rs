@@ -16,14 +16,29 @@ async fn main() -> Result<()> {
     let cfg = EffectiveConfig::from_cli(&cli)?;
 
     match cli.command {
-        Commands::Manifest { file, out } => {
+    Commands::Manifest {
+            file,
+            out,
+            prev_manifest,
+        } => {
+            let prev: Option<manifest::Manifest> = match prev_manifest {
+                Some(p) => Some(serde_json::from_str(&fs::read_to_string(p)?)?),
+                None => {
+                    let default_prev = cfg.state_dir.join("manifest.json");
+                    if default_prev.exists() {
+                        serde_json::from_str(&fs::read_to_string(default_prev)?).ok()
+                    } else {
+                        None
+                    }
+                }
+            };
             let m = manifest::build_manifest_incremental(
                 &file,
                 cfg.min_bytes,
                 cfg.avg_bytes,
                 cfg.max_bytes,
                 &cfg.state_dir,
-                None,
+                prev.as_ref(),
             )?;
             let out_path = out.unwrap_or_else(|| cfg.state_dir.join("manifest.json"));
             fs::write(&out_path, serde_json::to_string_pretty(&m)?)?;

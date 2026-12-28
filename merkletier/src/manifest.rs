@@ -3,8 +3,10 @@ use fastcdc::v2020::StreamCDC;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
+use std::thread;
+use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChunkEntry {
@@ -36,7 +38,8 @@ pub struct ChunkIndex {
 impl ChunkIndex {
     pub fn load_or_new(path: &Path) -> Result<Self> {
         if path.exists() {
-            let data = fs::read_to_string(path)?;
+            let data = fs::read_to_string(path)
+                .with_context(|| format!("failed to read chunk index {}", path.display()))?;
             Ok(serde_json::from_str(&data)?)
         } else {
             Ok(Self::default())
@@ -45,9 +48,11 @@ impl ChunkIndex {
 
     pub fn save(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
+            fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create dir {}", parent.display()))?;
         }
-        fs::write(path, serde_json::to_string_pretty(self)?)?;
+        fs::write(path, serde_json::to_string_pretty(self)?)
+            .with_context(|| format!("failed to write chunk index {}", path.display()))?;
         Ok(())
     }
 }
@@ -73,6 +78,26 @@ pub fn diff_missing_chunks<'a>(
         .collect()
 }
 
+fn open_file_for_read(path: &Path, purpose: &str) -> Result<File> {
+    let mut last_err = None;
+    for attempt in 0..4u64 {
+        match File::open(path) {
+            Ok(f) => return Ok(f),
+            Err(e) => {
+                let retryable = e.kind() == ErrorKind::PermissionDenied || e.raw_os_error() == Some(5);
+                last_err = Some(e);
+                if retryable && attempt < 3 {
+                    thread::sleep(Duration::from_millis(75 * (attempt + 1)));
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+    Err(last_err.unwrap())
+        .with_context(|| format!("failed to open {} for {purpose}", path.display()))
+}
+
 pub fn build_manifest_incremental(
     file_path: &Path,
     min_bytes: u32,
@@ -85,8 +110,6 @@ pub fn build_manifest_incremental(
         .with_context(|| format!("stat failed for {}", file_path.display()))?;
     let file_size = meta.len();
 
-    // Fast whole-file skip: if prev_manifest matches size & CDC params and all outboards exist,
-    // reuse it directly without re-running FastCDC or BLAKE3.
     if let Some(prev) = prev_manifest {
         if prev.file_size == file_size
             && prev.cdc_min == min_bytes
@@ -112,10 +135,9 @@ pub fn build_manifest_incremental(
     let index_path = state_dir.join("chunk_index.json");
     let mut index = ChunkIndex::load_or_new(&index_path)?;
     let outboard_dir = state_dir.join("outboard");
-    fs::create_dir_all(&outboard_dir)?;
+    fs::create_dir_all(&outboard_dir)
+        .with_context(|| format!("failed to create outboard dir {}", outboard_dir.display()))?;
 
-    // Offset & length hint map from prev_manifest so identical chunks at the same
-    // (offset, length) can skip BLAKE3 re-hashing when their outboard already exists.
     let mut prev_by_span: HashMap<(u64, u64), &ChunkEntry> = HashMap::new();
     let mut prev_by_hash: HashMap<String, &ChunkEntry> = HashMap::new();
     if let Some(prev) = prev_manifest {
@@ -125,32 +147,42 @@ pub fn build_manifest_incremental(
         }
     }
 
-    let file = File::open(file_path)?;
-    let chunker = StreamCDC::new(
-        file,
-        min_bytes as usize,
-        avg_bytes as usize,
-        max_bytes as usize,
-    );
+    // Pass 1: collect chunk boundaries using a single File handle, then drop it.
+    let boundaries: Vec<(u64, u64)> = {
+        let cdc_file = open_file_for_read(file_path, "FastCDC")?;
+        let chunker = StreamCDC::new(
+            cdc_file,
+            min_bytes as usize,
+            avg_bytes as usize,
+            max_bytes as usize,
+        );
+        let mut out = Vec::new();
+        for item in chunker {
+            let chunk = item?;
+            out.push((chunk.offset as u64, chunk.length as u64));
+        }
+        out
+    };
 
-    let mut reader = File::open(file_path)?;
-    let mut chunks = Vec::new();
+    // Pass 2: open once for reading chunks & verifying/encoding outboards.
+    let mut reader = open_file_for_read(file_path, "chunk reading")?;
+
+    let mut chunks = Vec::with_capacity(boundaries.len());
     let mut reused = 0usize;
     let mut hashed = 0usize;
     let mut skipped_hash = 0usize;
 
-    for (idx, item) in chunker.enumerate() {
-        let chunk = item?;
-        let offset = chunk.offset as u64;
-        let length = chunk.length as u64;
-
-        // Skip BLAKE3 re-hash if previous manifest had the same (offset, length) and cached outboard
+    for (idx, (offset, length)) in boundaries.into_iter().enumerate() {
         if let Some(prev_c) = prev_by_span.get(&(offset, length)) {
             let out_path = outboard_dir.join(format!("{}.bao", prev_c.hash_hex));
             if out_path.exists() {
-                reader.seek(SeekFrom::Start(offset))?;
+                reader
+                    .seek(SeekFrom::Start(offset))
+                    .with_context(|| format!("seek failed at {offset} in {}", file_path.display()))?;
                 let mut buf = vec![0u8; length as usize];
-                reader.read_exact(&mut buf)?;
+                reader
+                    .read_exact(&mut buf)
+                    .with_context(|| format!("read failed at {offset} in {}", file_path.display()))?;
                 if crate::bao_layer::verify_chunk_bao_and_blake3(
                     &buf,
                     &prev_c.hash_hex,
@@ -178,9 +210,13 @@ pub fn build_manifest_incremental(
             }
         }
 
-        reader.seek(SeekFrom::Start(offset))?;
+        reader
+            .seek(SeekFrom::Start(offset))
+            .with_context(|| format!("seek failed at {offset} in {}", file_path.display()))?;
         let mut buf = vec![0u8; length as usize];
-        reader.read_exact(&mut buf)?;
+        reader
+            .read_exact(&mut buf)
+            .with_context(|| format!("read failed at {offset} in {}", file_path.display()))?;
 
         let hash = blake3::hash(&buf);
         let hash_hex = hash.to_hex().to_string();

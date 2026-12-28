@@ -1,7 +1,8 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use ini::Ini;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Parser, Debug)]
 #[command(name = "merkletier", about = "Two-layer FastCDC + Bao Merkle CLI")]
@@ -52,6 +53,9 @@ pub enum Commands {
         file: PathBuf,
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Optional baseline manifest to diff/skip re-hashing against
+        #[arg(long)]
+        prev_manifest: Option<PathBuf>,
     },
     /// Step 4: Pack missing/changed chunks into N bundles
     Bundle {
@@ -116,11 +120,57 @@ pub struct EffectiveConfig {
     pub insecure_skip_verify: bool,
 }
 
+fn clean_ini_value(raw: &str) -> &str {
+    let without_comment = raw.split(['#', ';']).next().unwrap_or(raw);
+    without_comment.trim().trim_matches('"').trim_matches('\'')
+}
+
+fn parse_ini_u32(section: &str, key: &str, raw: &str) -> Result<u32> {
+    let val = clean_ini_value(raw);
+    val.parse::<u32>()
+        .with_context(|| format!("invalid [{section}].{key} value {val:?} (expected integer bytes)"))
+}
+
+fn parse_ini_usize(section: &str, key: &str, raw: &str) -> Result<usize> {
+    let val = clean_ini_value(raw);
+    val.parse::<usize>()
+        .with_context(|| format!("invalid [{section}].{key} value {val:?} (expected integer)"))
+}
+
+fn parse_ini_bool(section: &str, key: &str, raw: &str) -> Result<bool> {
+    let val = clean_ini_value(raw);
+    val.parse::<bool>()
+        .with_context(|| format!("invalid [{section}].{key} value {val:?} (expected true/false)"))
+}
+
+fn count_path_segments(path: &Path) -> usize {
+    path.components()
+        .filter(|c| matches!(c, Component::Normal(_)))
+        .count()
+}
+
+fn ensure_dir_with_warning(label: &str, dir: &Path) -> Result<()> {
+    if dir.exists() {
+        return Ok(());
+    }
+    if count_path_segments(dir) > 1 {
+        eprintln!(
+            "warning: {label} '{}' does not exist and spans multiple folders; creating missing parent folders automatically. Confirm if you intended to create multiple folders.",
+            dir.display()
+        );
+    } else {
+        eprintln!("info: creating missing {label} '{}'", dir.display());
+    }
+    fs::create_dir_all(dir)
+        .with_context(|| format!("failed to create {label} {}", dir.display()))?;
+    Ok(())
+}
+
 impl EffectiveConfig {
     pub fn from_cli(cli: &Cli) -> Result<Self> {
         let mut cfg = Self {
             min_bytes: 512 * 1024,
-            avg_bytes: 1024 * 1024, // 1 MiB default
+            avg_bytes: 1024 * 1024,
             max_bytes: 4 * 1024 * 1024,
             state_dir: PathBuf::from("./.mt_state"),
             bundle_dir: PathBuf::from("./bundles"),
@@ -138,40 +188,96 @@ impl EffectiveConfig {
             let ini = Ini::load_from_file(path)
                 .with_context(|| format!("failed to read ini file {}", path.display()))?;
             if let Some(sec) = ini.section(Some("chunking")) {
-                if let Some(v) = sec.get("min_bytes") { cfg.min_bytes = v.parse()?; }
-                if let Some(v) = sec.get("avg_bytes") { cfg.avg_bytes = v.parse()?; }
-                if let Some(v) = sec.get("max_bytes") { cfg.max_bytes = v.parse()?; }
+                if let Some(v) = sec.get("min_bytes") {
+                    cfg.min_bytes = parse_ini_u32("chunking", "min_bytes", v)?;
+                }
+                if let Some(v) = sec.get("avg_bytes") {
+                    cfg.avg_bytes = parse_ini_u32("chunking", "avg_bytes", v)?;
+                }
+                if let Some(v) = sec.get("max_bytes") {
+                    cfg.max_bytes = parse_ini_u32("chunking", "max_bytes", v)?;
+                }
             }
             if let Some(sec) = ini.section(Some("paths")) {
-                if let Some(v) = sec.get("state_dir") { cfg.state_dir = PathBuf::from(v); }
-                if let Some(v) = sec.get("bundle_dir") { cfg.bundle_dir = PathBuf::from(v); }
-                if let Some(v) = sec.get("max_bundles") { cfg.max_bundles = v.parse()?; }
+                if let Some(v) = sec.get("state_dir") {
+                    let cleaned = clean_ini_value(v);
+                    if !cleaned.is_empty() {
+                        cfg.state_dir = PathBuf::from(cleaned);
+                    }
+                }
+                if let Some(v) = sec.get("bundle_dir") {
+                    let cleaned = clean_ini_value(v);
+                    if !cleaned.is_empty() {
+                        cfg.bundle_dir = PathBuf::from(cleaned);
+                    }
+                }
+                if let Some(v) = sec.get("max_bundles") {
+                    cfg.max_bundles = parse_ini_usize("paths", "max_bundles", v)?;
+                }
             }
             if let Some(sec) = ini.section(Some("transfer")) {
-                if let Some(v) = sec.get("http_version") { cfg.http_version = v.to_string(); }
-                if let Some(v) = sec.get("no_pipelining") { cfg.no_pipelining = v.parse()?; }
-                if let Some(v) = sec.get("concurrency") { cfg.concurrency = v.parse()?; }
-                if let Some(v) = sec.get("use_ranges") { cfg.use_ranges = v.parse()?; }
+                if let Some(v) = sec.get("http_version") {
+                    let cleaned = clean_ini_value(v);
+                    if !cleaned.is_empty() {
+                        cfg.http_version = cleaned.to_string();
+                    }
+                }
+                if let Some(v) = sec.get("no_pipelining") {
+                    cfg.no_pipelining = parse_ini_bool("transfer", "no_pipelining", v)?;
+                }
+                if let Some(v) = sec.get("concurrency") {
+                    cfg.concurrency = parse_ini_usize("transfer", "concurrency", v)?;
+                }
+                if let Some(v) = sec.get("use_ranges") {
+                    cfg.use_ranges = parse_ini_bool("transfer", "use_ranges", v)?;
+                }
                 if let Some(v) = sec.get("ca_cert_path") {
-                    if !v.is_empty() { cfg.ca_cert_path = Some(PathBuf::from(v)); }
+                    let cleaned = clean_ini_value(v);
+                    if !cleaned.is_empty() {
+                        cfg.ca_cert_path = Some(PathBuf::from(cleaned));
+                    }
                 }
                 if let Some(v) = sec.get("insecure_skip_verify") {
-                    cfg.insecure_skip_verify = v.parse()?;
+                    cfg.insecure_skip_verify =
+                        parse_ini_bool("transfer", "insecure_skip_verify", v)?;
                 }
             }
         }
 
         // 2. CLI overrides
-        if let Some(v) = cli.state_dir.clone() { cfg.state_dir = v; }
-        if let Some(v) = cli.avg_bytes { cfg.avg_bytes = v; }
-        if let Some(v) = cli.min_bytes { cfg.min_bytes = v; }
-        if let Some(v) = cli.max_bytes { cfg.max_bytes = v; }
-        if let Some(v) = cli.http_version.clone() { cfg.http_version = v; }
-        if let Some(v) = cli.no_pipelining { cfg.no_pipelining = v; }
-        if let Some(v) = cli.concurrency { cfg.concurrency = v; }
-        if let Some(v) = cli.use_ranges { cfg.use_ranges = v; }
-        if let Some(v) = cli.ca_cert_path.clone() { cfg.ca_cert_path = Some(v); }
-        if let Some(v) = cli.insecure_skip_verify { cfg.insecure_skip_verify = v; }
+        if let Some(v) = cli.state_dir.clone() {
+            cfg.state_dir = v;
+        }
+        if let Some(v) = cli.avg_bytes {
+            cfg.avg_bytes = v;
+        }
+        if let Some(v) = cli.min_bytes {
+            cfg.min_bytes = v;
+        }
+        if let Some(v) = cli.max_bytes {
+            cfg.max_bytes = v;
+        }
+        if let Some(v) = cli.http_version.clone() {
+            cfg.http_version = v;
+        }
+        if let Some(v) = cli.no_pipelining {
+            cfg.no_pipelining = v;
+        }
+        if let Some(v) = cli.concurrency {
+            cfg.concurrency = v;
+        }
+        if let Some(v) = cli.use_ranges {
+            cfg.use_ranges = v;
+        }
+        if let Some(v) = cli.ca_cert_path.clone() {
+            cfg.ca_cert_path = Some(v);
+        }
+        if let Some(v) = cli.insecure_skip_verify {
+            cfg.insecure_skip_verify = v;
+        }
+
+        ensure_dir_with_warning("state_dir", &cfg.state_dir)?;
+        ensure_dir_with_warning("bundle_dir", &cfg.bundle_dir)?;
 
         Ok(cfg)
     }
