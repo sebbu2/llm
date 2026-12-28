@@ -4,9 +4,43 @@ use ini::Ini;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+#[cfg(all(feature = "tls", feature = "http2", feature = "http3"))]
+const LONG_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (features: tls, http2, http3)");
+
+#[cfg(all(feature = "tls", feature = "http2", not(feature = "http3")))]
+const LONG_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (features: tls, http2)");
+
+#[cfg(all(feature = "tls", not(feature = "http2"), feature = "http3"))]
+const LONG_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (features: tls, http3)");
+
+#[cfg(all(feature = "tls", not(feature = "http2"), not(feature = "http3")))]
+const LONG_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (features: tls)");
+
+#[cfg(all(not(feature = "tls"), feature = "http2", feature = "http3"))]
+const LONG_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (features: http2, http3)");
+
+#[cfg(all(not(feature = "tls"), feature = "http2", not(feature = "http3")))]
+const LONG_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (features: http2)");
+
+#[cfg(all(not(feature = "tls"), not(feature = "http2"), feature = "http3"))]
+const LONG_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (features: http3)");
+
+#[cfg(all(not(feature = "tls"), not(feature = "http2"), not(feature = "http3")))]
+const LONG_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (features: none)");
+
 #[derive(Parser, Debug)]
-#[command(name = "merkletier", about = "Two-layer FastCDC + Bao Merkle CLI")]
+#[command(
+    name = "merkletier",
+    about = "Two-layer FastCDC + Bao Merkle CLI",
+    version = env!("CARGO_PKG_VERSION"),
+    long_version = LONG_VERSION,
+    disable_version_flag = true
+)]
 pub struct Cli {
+    /// Print version and compiled features
+    #[arg(short = 'V', long = "version", action = clap::ArgAction::Version)]
+    pub version: Option<bool>,
+
     /// Path to .ini config (loaded before CLI overrides)
     #[arg(long, global = true)]
     pub config: Option<PathBuf>,

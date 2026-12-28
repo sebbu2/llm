@@ -168,7 +168,8 @@ pub fn build_manifest_incremental(
     let mut reader = open_file_for_read(file_path, "chunk reading")?;
 
     let mut chunks = Vec::with_capacity(boundaries.len());
-    let mut reused = 0usize;
+    let mut reused_outboard = 0usize;
+    let mut reused_prev_manifest = 0usize;
     let mut hashed = 0usize;
     let mut skipped_hash = 0usize;
 
@@ -192,7 +193,8 @@ pub fn build_manifest_incremental(
                 .is_ok()
                 {
                     skipped_hash += 1;
-                    reused += 1;
+                    reused_prev_manifest += 1;
+                    reused_outboard += 1;
                     index.known.insert(
                         prev_c.hash_hex.clone(),
                         (length, prev_c.bao_root_hex.clone(), prev_c.outboard_len),
@@ -224,7 +226,7 @@ pub fn build_manifest_incremental(
 
         let out_path = outboard_dir.join(format!("{hash_hex}.bao"));
         let (bao_root_hex, outboard_len) = if out_path.exists() {
-            reused += 1;
+            reused_outboard += 1;
             let existing = index
                 .known
                 .get(&hash_hex)
@@ -236,7 +238,7 @@ pub fn build_manifest_incremental(
         } else if let Some(prev_c) = prev_by_hash.get(&hash_hex) {
             let candidate = outboard_dir.join(format!("{}.bao", prev_c.hash_hex));
             if candidate.exists() {
-                reused += 1;
+                reused_outboard += 1;
                 (prev_c.bao_root_hex.clone(), prev_c.outboard_len)
             } else {
                 crate::bao_layer::encode_outboard_chunk(&buf, &out_path)?
@@ -263,9 +265,10 @@ pub fn build_manifest_incremental(
     index.save(&index_path)?;
 
     eprintln!(
-        "manifest: {} chunks, {} reused existing bao outboards, {} skipped re-hash, {} hashed",
+        "manifest: {} chunks, {} reused bao outboards, {} matched prev-manifest spans, {} skipped re-hash, {} blake3-hashed",
         chunks.len(),
-        reused,
+        reused_outboard,
+        reused_prev_manifest,
         skipped_hash,
         hashed
     );

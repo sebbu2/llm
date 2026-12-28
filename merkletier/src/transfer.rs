@@ -1,7 +1,7 @@
 use anyhow::{bail, Result};
 use reqwest::header::RANGE;
 use reqwest::{Client, ClientBuilder, StatusCode, Version};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -169,6 +169,7 @@ async fn fetch_url_http3(
     use http::{Request, Uri};
     use std::net::ToSocketAddrs;
     use std::sync::Arc;
+    use std::task::Poll;
 
     let uri: Uri = url_str.parse()?;
     let host = uri
@@ -185,14 +186,17 @@ async fn fetch_url_http3(
         .next()
         .ok_or_else(|| anyhow::anyhow!("failed to resolve {host}:{port}"))?;
 
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
     let mut tls_config = if cfg.insecure_skip_verify {
-        rustls::ClientConfig::builder()
+        rustls::ClientConfig::builder_with_provider(provider.into())
+            .with_safe_default_protocol_versions()?
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(SkipServerVerification))
             .with_no_client_auth()
     } else {
         let roots = build_http3_root_store(cfg)?;
-        rustls::ClientConfig::builder()
+        rustls::ClientConfig::builder_with_provider(provider.into())
+            .with_safe_default_protocol_versions()?
             .with_root_certificates(roots)
             .with_no_client_auth()
     };
@@ -207,7 +211,11 @@ async fn fetch_url_http3(
     let (mut driver, mut send_request) = h3::client::new(h3_conn).await?;
 
     let driver_task = tokio::spawn(async move {
-        let _: Result<(), _> = future::poll_fn(|cx| driver.poll_close(cx)).await;
+        future::poll_fn(|cx| {
+            let _ = driver.poll_close(cx);
+            Poll::Ready(())
+        })
+        .await;
     });
 
     let mut req_builder = Request::builder().method("GET").uri(path_and_query);
@@ -396,7 +404,7 @@ pub async fn update_to_target_version(
     }
 
     let missing = crate::manifest::diff_missing_chunks(target_manifest, &local_index);
-    let mut still_missing_hashes: std::collections::HashSet<String> =
+    let mut still_missing_hashes: HashSet<String> =
         missing.iter().map(|c| c.hash_hex.clone()).collect();
 
     // 1. Bundle fetching path (when --bundle-urls is provided)
